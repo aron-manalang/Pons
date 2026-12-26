@@ -1283,6 +1283,20 @@ pub const SECRET_SOURCE: &str = "secret";
 
 // ---------- reading ----------
 
+/// Status only. Do not carry card details or lane requests into the catalog.
+pub(super) fn waiting_roots(now: i64) -> impl Iterator<Item = PathBuf> {
+    read_store()
+        .unwrap_or_default()
+        .requests
+        .into_iter()
+        .filter(move |r| {
+            r.lane.is_none()
+                && r.status == RequestStatus::Open
+                && r.expires_at.is_none_or(|at| at > now)
+        })
+        .map(|r| PathBuf::from(r.repo))
+}
+
 /// A chat's requests for its status and cards: open and saved ones, then
 /// the latest closed ones, oldest first. Only reads.
 pub fn for_chat(root: &Path, lane: Option<&str>) -> Vec<SecretRequest> {

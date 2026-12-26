@@ -8312,3 +8312,10 @@ A thread target belongs inside chat_threads params.operation. Combining
 that method with @general, adding a target beside the operation or adding
 a thread target to a legacy request is an error. Message bodies and nested
 tool inputs remain opaque to this check.
+
+### Conversation waiting indicators (#312, #316)
+
+The catalog and thread snapshot count only open, unexpired secret and
+connector requests for that chat. Lane cards remain with their lane.
+Resolved cards remain in history. Each catalog poll reads each shared
+request store once and retains only matching paths for that poll.

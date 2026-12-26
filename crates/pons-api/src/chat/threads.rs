@@ -133,6 +133,32 @@ struct PendingSend {
     title: Option<String>,
 }
 
+/// One read of each shared store per refresh. Match the card stores' path
+/// semantics even if PONS_HOME was opened through a symlink. Never cache
+/// between polls, since expiry alone can change the answer.
+struct WaitingRoots(std::collections::HashSet<PathBuf>);
+
+impl WaitingRoots {
+    fn read() -> Self {
+        let now = now_ms();
+        let mut roots: std::collections::HashSet<_> = secrets::waiting_roots(now)
+            .chain(connector_requests::waiting_roots(now))
+            .collect();
+        let canonical: Vec<_> = roots
+            .iter()
+            .filter_map(|r| pons_platform::paths::canonicalize(r).ok())
+            .collect();
+        roots.extend(canonical);
+        Self(roots)
+    }
+
+    fn contains(&self, root: &Path) -> bool {
+        !self.0.is_empty()
+            && (self.0.contains(root)
+                || pons_platform::paths::canonicalize(root).is_ok_and(|p| self.0.contains(&p)))
+    }
+}
+
 impl Record {
     fn first_title(&self, id: u64, text: &str) -> Option<String> {
         (!self.custom_title
@@ -177,7 +203,7 @@ impl Record {
         }
     }
 
-    fn summary(&self, base: &Path) -> Value {
+    fn summary(&self, base: &Path, waiting: &WaitingRoots) -> Value {
         let mut v = json!(self.thread);
         if self.legacy_root.is_some() {
             v["legacy_route"] = json!(self.thread.repo.as_deref().unwrap_or(general::GENERAL_ID));
@@ -192,8 +218,7 @@ impl Record {
         v["blocked"] = json!(
             !approvals::pending(&state).is_empty()
                 || !decisions::open(&state).is_empty()
-                || !secrets::for_chat(&root, None).is_empty()
-                || !connector_requests::for_chat(&root, None).is_empty()
+                || waiting.contains(&root)
         );
         v
     }
@@ -513,11 +538,12 @@ pub fn dispatch(
         }
         records.sort_by_key(|r| std::cmp::Reverse(r.thread.created_ms));
         drop(lock);
+        let waiting = WaitingRoots::read();
         return Ok(json!(
             records
                 .iter()
                 .filter(|r| allowed(r))
-                .map(|r| r.summary(&base))
+                .map(|r| r.summary(&base, &waiting))
                 .collect::<Vec<_>>()
         ));
     }
@@ -1273,8 +1299,7 @@ fn snapshot(
         || landings.as_ref().is_some_and(|l| l.unverified > 0)
         || !approvals.is_empty()
         || !decisions.is_empty()
-        || !secrets::for_chat(root, None).is_empty()
-        || !connector_requests::for_chat(root, None).is_empty();
+        || WaitingRoots::read().contains(root);
     let phase = if blocked {
         "blocked"
     } else if state.running.is_some() {
@@ -1460,6 +1485,54 @@ mod tests {
             assert_ne!(first["cursor"], changed["cursor"]);
             assert!(changed["held"].is_boolean());
         }
+    }
+
+    #[test]
+    fn resolved_cards_remain_in_history_without_blocking_the_conversation() {
+        let _guard = super::super::tests::general_lock();
+        let home = super::super::tests::temp_home();
+        let created = serve(Operation::Create {
+            request_id: new_session_id(),
+            repo: None,
+            message: None,
+        })
+        .unwrap();
+        let id = created["thread_id"].as_str().unwrap().to_owned();
+        let root = home.join("threads").join(&id);
+        let card = secrets::ask(
+            &shell::Target::Main(root.clone()),
+            "FIXTURE_TOKEN",
+            "private reason",
+            None,
+            Some("agent:fixture"),
+        )
+        .unwrap()
+        .request;
+        let check = |blocked: bool| {
+            let list = serve(Operation::List {}).unwrap();
+            let row = list
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["thread_id"] == id)
+                .unwrap();
+            assert_eq!(row["blocked"], blocked);
+            assert!(!row.to_string().contains("private reason"));
+            let snapshot = serve(Operation::Snapshot {
+                thread_id: id.clone(),
+                cursor: None,
+            })
+            .unwrap();
+            assert_eq!(snapshot["phase"] == "blocked", blocked);
+        };
+        check(true);
+        secrets::decline(&root, card.id, Some("human:fixture")).unwrap();
+        assert!(
+            secrets::for_chat(&root, None)
+                .iter()
+                .any(|r| r.id == card.id && r.status == secrets::RequestStatus::Declined)
+        );
+        check(false);
     }
 
     #[test]
