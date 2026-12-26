@@ -2340,6 +2340,8 @@ Unsupported live flags use the existing one-process-per-turn fallback.
 
 A running task transition that matches its local task, stage, repository,
 lane and notification body becomes a task_progress activity entry.
+Each delivery reads one project task snapshot for all such transitions.
+Unreadable or ambiguous records leave the batch actionable.
 A bounded replay cursor coalesces repeated activity without creating
 model input. Unknown events, failures and final results keep the normal
 delivery path. Repeated stall observations coalesce by run.

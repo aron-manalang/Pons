@@ -854,6 +854,18 @@ pub fn task_get(repo: &Path, id: &str) -> Result<Task, String> {
     read_file(&root)?.get(id).cloned()
 }
 
+/// Index a single persisted revision without refreshing or advancing tasks.
+/// Ambiguous records cannot establish that a notification is routine.
+pub(crate) fn task_snapshot(repo: &Path) -> Result<HashMap<String, Task>, String> {
+    let mut index = HashMap::new();
+    for task in read_file(&root_of(repo)?)?.tasks {
+        if normalize_id(&task.id) != task.id || index.insert(task.id.clone(), task).is_some() {
+            return Err("invalid or duplicate task identity".into());
+        }
+    }
+    Ok(index)
+}
+
 /// `pons task tree`: every root task with its sub-tasks, newest first.
 pub async fn task_tree(repo: &Path) -> Result<Vec<TaskView>, String> {
     let root = root_of(repo)?;

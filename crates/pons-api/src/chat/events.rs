@@ -413,12 +413,16 @@ const PAUSED: &str = "Pons events paused";
 const TASK_PROGRESS: &str = "task_progress";
 const RECENT_TASKS: usize = 256;
 
-fn running_task(root: &Path, n: &Notification) -> Option<String> {
+fn running_task(
+    root: &Path,
+    n: &Notification,
+    tasks: &std::collections::HashMap<String, crate::tasks::Task>,
+) -> Option<String> {
     if n.kind != NotifyKind::TaskStatus || Path::new(&n.repo) != root {
         return None;
     }
     let id = n.title.strip_prefix("Task ")?.split_once(' ')?.0;
-    let task = crate::tasks::task_get(root, id).ok()?;
+    let task = tasks.get(id)?;
     if task.id != id
         || task.status != crate::tasks::TaskStatus::Running
         || task.lane != n.lane
@@ -461,6 +465,10 @@ fn record_progress(root: &Path, events: &mut Vec<Notification>) -> Result<(), St
     if !events.iter().any(|n| n.kind == NotifyKind::TaskStatus) {
         return Ok(());
     }
+    // Leave the entire batch actionable if local evidence is unavailable.
+    let Ok(tasks) = crate::tasks::task_snapshot(root) else {
+        return Ok(());
+    };
     let mut updates = Vec::new();
     let mut seen = BTreeSet::new();
     events.retain(|n| {
@@ -476,7 +484,7 @@ fn record_progress(root: &Path, events: &mut Vec<Notification>) -> Result<(), St
         if seen.contains(&key) {
             return false;
         }
-        let Some(cursor) = running_task(root, n) else {
+        let Some(cursor) = running_task(root, n, &tasks) else {
             return true;
         };
         seen.insert(key);
@@ -881,6 +889,80 @@ mod tests {
         for cue in ["failed", "unknown", "Approval needed"] {
             assert!(queue[1].text.contains(cue));
         }
+    }
+
+    #[test]
+    fn distinct_task_burst_refreshes_between_deliveries() {
+        use crate::chat;
+        let home = chat::tests::temp_home();
+        let root = home.join("distinct-burst");
+        std::fs::create_dir_all(root.join(".pons")).unwrap();
+        std::fs::write(root.join(".pons/config.toml"), "").unwrap();
+        let root = pons_platform::paths::canonicalize(&root).unwrap();
+        let tasks = home.join("tasks");
+        std::fs::create_dir_all(&tasks).unwrap();
+        let key = crate::agents::key(&root.to_string_lossy(), "tasks");
+        let file = tasks.join(format!("{key}.json"));
+        let mut rows = Vec::new();
+        let mut batch = Vec::new();
+        for i in 1..=128 {
+            rows.push(json!({
+                "id":format!("t{i}"),"goal":"Review changes","layer":1,"kind":"root","lane":"x",
+                "max_attempts":2,"status":"running","step":"reviewer","created_by":"human:owner",
+                "created_at":42,"updated_at":100
+            }));
+            let mut n = note(NotifyKind::TaskStatus, "x");
+            n.repo = root.to_string_lossy().into_owned();
+            n.title = format!("Task t{i} reviewer running");
+            n.body = "Review changes".into();
+            batch.push(n);
+        }
+        let save = |rows: &[serde_json::Value]| {
+            std::fs::write(&file, json!({"tasks":rows}).to_string()).unwrap()
+        };
+        save(&rows);
+        chat::open(&root, None).unwrap();
+        let owner = chat::send(
+            &root,
+            &ChatSendOptions {
+                text: "Quick update".into(),
+                from: Some("human:owner".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let start = std::time::Instant::now();
+        for i in 1..=128 {
+            crate::tasks::task_get(&root, &format!("t{i}")).unwrap();
+        }
+        let reads = start.elapsed();
+        let start = std::time::Instant::now();
+        assert!(deliver(&root, &batch, &[]).unwrap().is_none());
+        eprintln!(
+            "distinct burst old reads {reads:?} full delivery {:?}",
+            start.elapsed()
+        );
+        chat::open(&root, None).unwrap();
+        assert!(deliver(&root, &batch, &[]).unwrap().is_none());
+        assert_eq!(
+            chat::read_entries(&chat_dir(&root))
+                .iter()
+                .filter(
+                    |e| matches!(&e.entry,ChatEntryKind::Event{source,..} if source==TASK_PROGRESS)
+                )
+                .count(),
+            128
+        );
+        rows[0]["status"] = json!("failed");
+        save(&rows);
+        let sent = deliver(&root, &batch, &[]).unwrap().unwrap();
+        assert_eq!(sent.status.queue.len(), 2);
+        assert_eq!(sent.status.queue[0].id, owner.id);
+        rows.push(rows[1].clone());
+        save(&rows);
+        let mut ambiguous = vec![batch[1].clone()];
+        record_progress(&root, &mut ambiguous).unwrap();
+        assert_eq!(ambiguous.len(), 1);
     }
 
     #[test]
