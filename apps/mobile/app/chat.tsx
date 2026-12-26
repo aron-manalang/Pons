@@ -18,8 +18,9 @@ import { ProjectWorkers } from "../components/ProjectWorkers";
 import { Decisions } from "../components/Decisions";
 import { Running } from "../components/Running";
 import { active as exitActive, ask as askExit, ExitRow } from "../components/Exit";
-import { headerAction } from "../components/ui";
+import { Empty, Spinner, headerAction } from "../components/ui";
 import { choose, confirm } from "../lib/confirm";
+import { earlierTarget, sameHost } from "../lib/inboxRequests";
 import { sessionKey, threadMemory } from "../lib/threadMemory";
 import { useHandoff } from "../lib/useHandoff";
 import { useFollowChat } from "../lib/chat";
@@ -28,6 +29,28 @@ import { canAdmin, canWrite, useClient, useSession } from "../lib/session";
 import { space, useTheme } from "../lib/theme";
 
 export default function MainChat() {
+  const { host, client, me } = useSession();
+  const { hostId, repo, legacyId } = useLocalSearchParams<{ hostId?: string; repo: string; legacyId?: string }>();
+  if (!sameHost(hostId, host?.id) || (legacyId !== undefined && (!hostId || !legacyId))) {
+    return <Empty>Open this chat from its paired host.</Empty>;
+  }
+  const key = JSON.stringify([sessionKey(client), me?.id, me?.effective, repo, legacyId]);
+  return legacyId ? <EarlierChat key={key} repo={repo} id={legacyId} /> : <ChatSession key={key} />;
+}
+
+function EarlierChat({ repo, id }: { repo: string; id: string }) {
+  const client = useClient();
+  const check = usePoll(async () => {
+    if (!client.threads) return false;
+    const catalog = await client.threads.list();
+    return earlierTarget(catalog, repo) === id;
+  }, [repo, id]);
+  if (check.loading) return <Spinner />;
+  if (check.error || !check.data) return <Empty>Couldn’t verify this chat. Reopen it from the Inbox.</Empty>;
+  return <ChatSession />;
+}
+
+function ChatSession() {
   const t = useTheme();
   const [focusRequest, setFocusRequest] = useState<{ id: number }>();
   const [details, setDetails] = useState(false);

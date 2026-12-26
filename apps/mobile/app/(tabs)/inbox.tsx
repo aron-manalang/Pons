@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { SecretRequestCard, secretActions } from "../../components/Secrets";
 import { ThreadRequest } from "../../components/ThreadRequest";
-import { conversationInbox, inboxRequests, requestExpiry, requestKey } from "../../lib/inboxRequests";
+import { earlierTarget, conversationInbox, inboxRequests, requestExpiry, requestKey } from "../../lib/inboxRequests";
 import { Decisions } from "../../components/Decisions";
 import { sessionKey } from "../../lib/threadMemory";
 import { ApprovalCard } from "../../components/Chat";
@@ -62,7 +62,7 @@ function HostInbox() {
     async (): Promise<Waiting> => {
       const active = generation.current;
       const [repos, chats] = await Promise.all([
-        client.repos(), admin ? conversationInbox(client, GENERAL_CHAT) : { rows: [], earlier: false, incomplete: false },
+        client.repos(), admin ? conversationInbox(client, GENERAL_CHAT) : { rows: [], catalog: [], earlier: false, incomplete: false },
       ]);
       // The old host chat can still have pending cards. It has no lanes.
       const routes = repos.filter(repo => repo.path !== GENERAL_CHAT);
@@ -116,13 +116,22 @@ function HostInbox() {
   const requests = data?.chats.rows.filter(row => visible(row, row.card.expires_at)) ?? [];
   const approvals = data?.approvals.filter(row => visible(row, row.approval.expires_at)) ?? [];
   const secrets = data?.secrets.filter(row => visible(row, row.request.expires_at)) ?? [];
+  const openChat = (repo: string) => {
+    if (!fresh) return;
+    const legacyId = earlierTarget(data.chats.catalog, repo);
+    if (legacyId === null) return;
+    router.push({ pathname: "/chat", params: { repo, hostId: host?.id, legacyId } });
+  };
+  const openButton = (repo: string) => earlierTarget(data?.chats.catalog ?? [], repo) === null
+    ? <Text style={{ color: t.text2 }}>Ambiguous chat</Text>
+    : <Button title="Open chat" disabled={!fresh} onPress={() => openChat(repo)} />;
   const origin = (repo: RepoEntry, lane: string | null | undefined, expiry: string) => (
     <View style={s.row}>
       <Text style={{ flex: 1, color: t.text2 }}>{[host?.label ?? "Demo", repo.name, lane].filter(Boolean).join(" · ")}</Text>
       {!!expiry && <Text style={{ color: t.accText }}>{expiry}</Text>}
-      <Button title="Open chat" onPress={() => router.push(lane
-        ? { pathname: "/agent", params: { repo: repo.path, lane } }
-        : { pathname: "/chat", params: { repo: repo.path } })} />
+      {lane ? <Button title="Open chat" onPress={() => router.push({
+        pathname: "/agent", params: { repo: repo.path, lane, hostId: host?.id },
+      })} /> : openButton(repo.path)}
     </View>
   );
 
@@ -155,14 +164,14 @@ function HostInbox() {
           <View key={repo.path} style={[s.card, { backgroundColor: t.raised, borderColor: t.border }]}>
             <View style={s.row}>
               <Text style={{ flex: 1, color: t.text2 }}>{repo.name}</Text>
-              <Button title="Open chat" onPress={() => router.push({ pathname: "/chat", params: { repo: repo.path } })} />
+              {openButton(repo.path)}
             </View>
             {canWrite(me, demo) ? <Decisions inline repo={repo.path} decisions={cards}
               answer={async (id, choice) => {
                 const active = generation.current;
                 await client.decisionAnswer(repo.path, id, choice);
                 if (active !== generation.current) return;
-                if ("clarify" in choice) router.push({ pathname: "/chat", params: { repo: repo.path } });
+                if ("clarify" in choice) openChat(repo.path);
                 else await reload();
               }}
               dismiss={async id => {
@@ -239,7 +248,7 @@ function HostInbox() {
               last={i === feed.length - 1}
               onPress={() =>
                 n.kind === "chat_reply"
-                  ? router.push({ pathname: "/chat", params: { repo: n.repo } })
+                  ? openChat(n.repo)
                   : n.lane
                     ? router.push({ pathname: "/lane", params: { repo: n.repo, lane: n.lane } })
                     : router.push({ pathname: "/project", params: { repo: n.repo } })

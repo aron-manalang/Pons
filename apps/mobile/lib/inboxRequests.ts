@@ -40,14 +40,28 @@ type ThreadRow = {
   offset: number;
 };
 
+// A project can have many independent conversations. Only an explicit,
+// unique history route identifies the original owner of an older request.
+export function earlierTarget(catalog: ChatThread[], route: string): string | null | undefined {
+  const matches = catalog.filter(t => t.legacy_route === route);
+  if (!matches.length) return undefined;
+  const id = matches[0]?.thread_id;
+  if (!id || matches.length !== 1 || catalog.filter(t => t.thread_id === id).length !== 1) return null;
+  return id;
+}
+
+export function sameHost(expected: string | undefined, current: string | undefined) {
+  return expected === undefined || (!!expected && expected === current);
+}
+
 // Reuse the catalog read for earlier history. Limit simultaneous requests
 // even if a host has many blocked conversations.
 export async function conversationInbox(client: Pick<PonsClient, "threads">, legacy: string) {
   const api = client.threads;
   const rows: ThreadRow[] = [];
-  if (!api) return { rows, earlier: true, incomplete: false };
+  if (!api) return { rows, catalog: [], earlier: true, incomplete: false };
   const catalog = await api.list().catch(() => null);
-  if (!catalog) return { rows, earlier: true, incomplete: true };
+  if (!catalog) return { rows, catalog: [], earlier: true, incomplete: true };
   const earlier = catalog.some(t => t.legacy_route === legacy);
   const blocked = catalog.filter(t => !t.legacy_route && t.blocked);
   let incomplete = false;
@@ -65,5 +79,5 @@ export async function conversationInbox(client: Pick<PonsClient, "threads">, leg
     }));
     rows.push(...batch.flat());
   }
-  return { rows, earlier, incomplete };
+  return { rows, catalog, earlier, incomplete };
 }

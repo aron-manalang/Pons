@@ -9,7 +9,9 @@ import { Markdown } from "../components/Markdown";
 import { chatReport } from "../lib/chatActivity";
 import { ChatView } from "../components/Chat";
 import { secretActions } from "../components/Secrets";
-import { Dot, ErrorBox, headerAction, Spinner } from "../components/ui";
+import { sameHost } from "../lib/inboxRequests";
+import { sessionKey } from "../lib/threadMemory";
+import { Empty, Dot, ErrorBox, headerAction, Spinner } from "../components/ui";
 import { useFollowChat } from "../lib/chat";
 import { confirm } from "../lib/confirm";
 import { usePoll } from "../lib/hooks";
@@ -59,6 +61,13 @@ function AgentReport({ repo, lane, running, onChat, onStop }: {
 }
 
 export default function AgentChat() {
+  const { client, host, me } = useSession();
+  const { hostId, repo, lane } = useLocalSearchParams<{ hostId?: string; repo: string; lane: string }>();
+  if (!sameHost(hostId, host?.id)) return <Empty>Open this chat from its paired host.</Empty>;
+  return <LaneChat key={JSON.stringify([sessionKey(client), me?.id, me?.effective, repo, lane])} />;
+}
+
+function LaneChat() {
   const t = useTheme();
   const router = useRouter();
   const client = useClient();

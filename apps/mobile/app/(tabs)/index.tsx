@@ -83,7 +83,7 @@ function ChatList() {
       const memory = threadMemory(client, thread.thread_id);
       memory.seen = thread.last_seq;
       memory.title = thread.title;
-      router.push({ pathname: "/chat", params: { repo: thread.legacy_route, legacyId: thread.thread_id } });
+      router.push({ pathname: "/chat", params: { repo: thread.legacy_route, legacyId: thread.thread_id, hostId: host?.id } });
     } else if (host) {
       router.push({ pathname: "/thread", params: { id: thread.thread_id, hostId: host.id } });
     }
@@ -107,7 +107,7 @@ function ChatList() {
       {catalog.error && <ErrorBox message={catalog.error} />}
       {action.error && <ErrorBox message={action.error} />}
       {catalog.data?.legacy && (
-        <Pressable accessibilityRole="button" style={s.row} onPress={() => router.push({ pathname: "/chat", params: { repo: GENERAL_CHAT } })}>
+        <Pressable accessibilityRole="button" style={s.row} onPress={() => router.push({ pathname: "/chat", params: { repo: GENERAL_CHAT, hostId: host?.id } })}>
           <Text style={[s.name, { color: t.text }]}>Earlier conversations</Text>
           <Text style={[s.meta, { color: t.accText }]}>{chatState(catalog.data.legacy)}</Text>
         </Pressable>

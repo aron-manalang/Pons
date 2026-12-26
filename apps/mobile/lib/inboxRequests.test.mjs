@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { conversationInbox, inboxRequests, requestKey, requestExpiry } from "./inboxRequests.ts";
+import { earlierTarget, sameHost, conversationInbox, inboxRequests, requestKey, requestExpiry } from "./inboxRequests.ts";
 
 const common = { id: 1, created_at: 1 };
 const open = { ...common, repo: "/host/local", lane: "agent", status: "open" };
@@ -98,4 +98,18 @@ test("phone Inbox reads blocked chats only, preserves origin and reports partial
   assert.equal(result.earlier, true);
   assert.deepEqual(result.rows.map(row => row.card.receipt), ["a","c","d","e","f"]);
   for (const row of result.rows) assert.equal(row.thread.thread_id, row.card.receipt);
+});
+
+test("Inbox routes retain the issuing host and only one original chat", () => {
+  const project = { thread_id: "first", repo: "/r", legacy_route: "/r" };
+  const linked = { thread_id: "second", repo: "/r" };
+  assert.equal(earlierTarget([linked, project], "/r"), "first");
+  assert.equal(earlierTarget([linked], "/r"), undefined);
+  assert.equal(earlierTarget([project, { ...linked, legacy_route: "/r" }], "/r"), null);
+  assert.equal(earlierTarget([project, { thread_id: "first" }], "/r"), null);
+  assert.equal(earlierTarget([{ legacy_route: "@general", thread_id: "old" }], "@general"), "old");
+  assert.equal(sameHost("a", "a"), true);
+  assert.equal(sameHost("a", "b"), false);
+  assert.equal(sameHost("a", undefined), false);
+  assert.equal(sameHost(undefined, "a"), true);
 });

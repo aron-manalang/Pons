@@ -8332,3 +8332,10 @@ with that summary. Pending approvals set truncated because their cards
 remain on the original route. Answering through the new thread endpoint
 is refused. Duplicate IDs, ambiguous earlier roots, lost registration and
 mismatched state ownership prevent routing.
+
+The phone Inbox pins chat links to the issuing host. A catalog match uses
+the unique legacy route and durable ID. Before loading that history the
+phone checks the binding again. Duplicate routes or IDs block navigation.
+Linked chats never substitute for the original project. Hosts without a
+catalog retain their original project links. Changing the paired session
+remounts the chat controls and discards the previous view.
