@@ -145,8 +145,7 @@ impl Launch {
         )
         .map_err(|_| "invalid catalog")?;
         let record = records
-            .iter()
-            .find(|r| r.thread.thread_id == thread_id)
+            .get(unique_owner(&records, thread_id)?)
             .filter(|r| {
                 r.legacy_root.is_none()
                     && r.pending_send.is_none()
@@ -424,15 +423,9 @@ pub(in crate::chat) async fn delegate(
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or("invalid conversation")?;
-    let records: Vec<Record> = serde_json::from_slice(
-        &fs::read(registry::pons_home().join("threads/catalog.json"))
-            .map_err(|_| "catalog unavailable")?,
-    )
-    .map_err(|_| "invalid catalog")?;
-    let repo = records
-        .into_iter()
-        .find(|r| r.thread.thread_id == id)
-        .and_then(|r| r.thread.repo)
+    let repo = own_record(root)?
+        .thread
+        .repo
         .ok_or("connect a repository first")?;
     let project = Path::new(&repo);
     let mut launch = Launch::capture(project, id)?;

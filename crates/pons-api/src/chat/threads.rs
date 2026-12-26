@@ -121,6 +121,29 @@ struct Record {
     pending_send: Option<PendingSend>,
 }
 
+// Resolve identity before filtering by visibility, activation or repository.
+// A second match cannot be ignored just because it is currently inaccessible.
+fn unique_owner(records: &[Record], id: &str) -> Result<usize, String> {
+    let mut matches = records
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.thread.thread_id == id);
+    let (index, _) = matches.next().ok_or("unknown conversation")?;
+    if matches.next().is_some() {
+        return Err("unknown conversation".into());
+    }
+    Ok(index)
+}
+
+fn duplicate_ids(records: &[Record]) -> std::collections::HashSet<String> {
+    let mut seen = std::collections::HashSet::new();
+    records
+        .iter()
+        .filter(|r| !seen.insert(r.thread.thread_id.as_str()))
+        .map(|r| r.thread.thread_id.clone())
+        .collect()
+}
+
 /// Written before committing a message that also changes catalog metadata.
 /// Only the matching receipt in chat.json commits these changes. Never
 /// resolve a name again after a crash or copy the message into this record.
@@ -470,6 +493,8 @@ pub fn recover() -> Result<Vec<PathBuf>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(e.to_string()),
     };
+    let duplicates = duplicate_ids(&records);
+    records.retain(|r| !duplicates.contains(&r.thread.thread_id));
     for record in &mut records {
         record.reconcile(&base);
     }
@@ -510,9 +535,17 @@ pub fn dispatch(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
         Err(e) => return Err(e.to_string()),
     };
+    // Never rewrite or reconcile ambiguous records. Preserve them for repair.
+    let duplicates = if matches!(op, Operation::List {} | Operation::Create { .. })
+        || records.iter().any(|r| r.pending_send.is_some())
+    {
+        duplicate_ids(&records)
+    } else {
+        Default::default()
+    };
     let mut repaired = false;
     for record in &mut records {
-        if record.pending_send.is_some() {
+        if record.pending_send.is_some() && !duplicates.contains(&record.thread.thread_id) {
             record.reconcile(&base);
             repaired |= record.pending_send.is_none();
         }
@@ -542,7 +575,7 @@ pub fn dispatch(
         return Ok(json!(
             records
                 .iter()
-                .filter(|r| allowed(r))
+                .filter(|r| !duplicates.contains(&r.thread.thread_id) && allowed(r))
                 .map(|r| r.summary(&base, &waiting))
                 .collect::<Vec<_>>()
         ));
@@ -558,26 +591,26 @@ pub fn dispatch(
         }
         let key = fingerprint(&request_id);
         let args = fingerprint(&json!([repo, message]).to_string());
-        for r in &records {
-            if let Some((id, original)) = &r.creation
-                && id == &key
-            {
-                if !allowed(r) {
-                    return Err("unknown conversation".into());
-                }
-                if original != &args {
-                    return Err("creation request already used with different arguments".into());
-                }
-                let result = json!(r.thread);
-                if r.activated
-                    && let Some(start) = run
-                {
-                    let root = r.root(&base);
-                    drop(lock);
-                    start(&root);
-                }
-                return Ok(result);
+        let mut retries = records.iter().filter_map(|r| {
+            let (id, original) = r.creation.as_ref()?;
+            (id == &key).then_some((r, original))
+        });
+        if let Some((r, original)) = retries.next() {
+            if retries.next().is_some() || duplicates.contains(&r.thread.thread_id) || !allowed(r) {
+                return Err("unknown conversation".into());
             }
+            if original != &args {
+                return Err("creation request already used with different arguments".into());
+            }
+            let result = json!(r.thread);
+            if r.activated
+                && let Some(start) = run
+            {
+                let root = r.root(&base);
+                drop(lock);
+                start(&root);
+            }
+            return Ok(result);
         }
         let repo = repo.as_deref().map(registered).transpose()?;
         if !repo.as_deref().is_none_or(authorized) {
@@ -653,14 +686,9 @@ pub fn dispatch(
         | Operation::Connect { thread_id, .. } => thread_id,
         _ => unreachable!(),
     };
-    // A damaged catalog must never select the first of two owners, even
-    // if the caller can see only one of them.
-    let mut matches = records
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| &r.thread.thread_id == id);
-    let (index, target) = matches.next().ok_or("unknown conversation")?;
-    if matches.next().is_some() || !allowed(target) {
+    let index = unique_owner(&records, id)?;
+    let target = &records[index];
+    if !allowed(target) {
         return Err("unknown conversation".into());
     }
     if matches!(op, Operation::Waiting { .. })
@@ -1180,14 +1208,19 @@ fn own_record(root: &Path) -> Result<Record, String> {
         return Err("not an independent chat".into());
     }
     let base = registry::pons_home().join("threads");
-    let records: Vec<Record> = serde_json::from_slice(
+    let mut records: Vec<Record> = serde_json::from_slice(
         &fs::read(base.join("catalog.json")).map_err(|_| "conversation catalog unavailable")?,
     )
     .map_err(|_| "conversation catalog unreadable")?;
-    let mut record = records
-        .into_iter()
-        .find(|r| r.legacy_root.is_none() && r.root(&base) == root)
-        .ok_or("conversation unavailable")?;
+    let id = root
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid conversation")?;
+    let index = unique_owner(&records, id)?;
+    let mut record = records.swap_remove(index);
+    if record.legacy_root.is_some() || record.root(&base) != root {
+        return Err("conversation unavailable".into());
+    }
     record.reconcile(&base);
     if record.pending_send.is_some() {
         return Err("conversation metadata unavailable".into());
@@ -1863,6 +1896,24 @@ mod tests {
         assert!(work_target(msg, Some("/other"), &|_| true).is_err());
         registry::remove(&a_path).unwrap();
         registry::remove(&b_path).unwrap();
+    }
+
+    #[test]
+    fn duplicate_owners_cannot_be_disambiguated_by_access_or_activity() {
+        let record = |id: &str, active: bool| -> Record {
+            serde_json::from_value(
+                json!({"thread":{"thread_id":id,"created_ms":1,"title":"Example",
+                "repo":if active { "/project" } else { "/other" }}, "activated":active}),
+            )
+            .unwrap()
+        };
+        let rows = [record("a", true), record("b", true), record("a", false)];
+        assert!(unique_owner(&rows, "a").is_err());
+        assert!(unique_owner(&rows, "missing").is_err());
+        assert_eq!(unique_owner(&rows, "b").unwrap(), 1);
+        let duplicates = duplicate_ids(&rows);
+        assert_eq!(duplicates.len(), 1);
+        assert!(duplicates.contains("a"));
     }
 
     #[test]

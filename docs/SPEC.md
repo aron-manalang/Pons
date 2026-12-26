@@ -8339,3 +8339,12 @@ phone checks the binding again. Duplicate routes or IDs block navigation.
 Linked chats never substitute for the original project. Hosts without a
 catalog retain their original project links. Changing the paired session
 remounts the chat controls and discards the previous view.
+
+### Ambiguous worker ownership (#312, #314)
+
+Catalog IDs must be unique before access filtering. Duplicate IDs are
+excluded from listing and automatic recovery. Their pending messages and
+worker results remain in place until the catalog is repaired. Bound status
+reads, worker starts and result delivery reject an ambiguous owner. Create
+retries cannot resume a chat if the retry key matches multiple records.
+Other conversations continue independently.

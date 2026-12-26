@@ -42,14 +42,12 @@ fn owner(path: &Path) -> Result<(PathBuf, String, String), String> {
     let records: Vec<Record> =
         serde_json::from_slice(&fs::read(base.join("catalog.json")).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
-    let record = records
-        .into_iter()
-        .find(|r| {
-            r.thread.thread_id == thread && r.legacy_root.is_none() && r.pending_send.is_none()
-        })
-        .ok_or("return owner unavailable")?;
+    let record = &records[unique_owner(&records, &thread)?];
+    if record.legacy_root.is_some() || record.pending_send.is_some() {
+        return Err("return owner unavailable".into());
+    }
     let root = record.root(&base);
-    let repo = record.thread.repo.ok_or("missing checkout")?;
+    let repo = record.thread.repo.clone().ok_or("missing checkout")?;
     if !workspace(&root) || registered(&repo)? != repo || !has_checkout_marker(Path::new(&repo)) {
         return Err("checkout unavailable".into());
     }
