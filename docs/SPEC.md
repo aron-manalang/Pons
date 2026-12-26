@@ -8306,3 +8306,9 @@ The CLI rejects --general combined with threads. Legacy MCP chat, decision
 and General tools reject thread targets before policy prompts or dispatch.
 A legacy send cannot accept a thread retry key. Catalog list accepts no
 target, so a mistaken scoped read cannot turn into a full catalog read.
+
+The daemon checks both socket and paired HTTP requests before dispatch.
+A thread target belongs inside chat_threads params.operation. Combining
+that method with @general, adding a target beside the operation or adding
+a thread target to a legacy request is an error. Message bodies and nested
+tool inputs remain opaque to this check.

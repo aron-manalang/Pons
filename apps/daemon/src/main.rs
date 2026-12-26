@@ -21,6 +21,7 @@ mod peers;
 mod push;
 mod remote;
 mod repo_actor;
+mod rpc;
 mod trunk;
 mod watch;
 
@@ -585,7 +586,7 @@ async fn serve_connection(daemon: Daemon, stream: Stream) -> Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        let reply = match serde_json::from_str::<Envelope>(&line) {
+        let reply = match rpc::decode(line.as_bytes()) {
             Ok(mut envelope) => {
                 let id = envelope.id;
                 envelope.request.arrived_locally(peer);

@@ -176,6 +176,22 @@ async fn remote_transport_authenticates_and_enforces_scopes() {
     assert_eq!(status, 200, "{body}");
     assert!(body["result"].is_array(), "{body}");
 
+    for (method, params) in [
+        ("chat_send", json!({"text":"private","thread_id":"other"})),
+        ("chat_log", json!({"threadId":"other"})),
+        ("chat_threads", json!({"operation":{"op":"list"}})),
+    ] {
+        let (status, _) = rpc(
+            addr,
+            Some(&owner.token),
+            Path::new("@general"),
+            method,
+            params,
+        )
+        .await;
+        assert_eq!(status, 400, "{method}");
+    }
+
     // No token, or a wrong one: 401.
     let (status, body) = rpc(addr, None, &root, "lanes", Value::Null).await;
     assert_eq!(status, 401, "{body}");

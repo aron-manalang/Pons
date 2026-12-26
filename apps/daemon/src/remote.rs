@@ -645,7 +645,10 @@ impl Remote {
                 })),
                 Err(response) => response,
             },
-            (Method::POST, "/v1/rpc") => match read_json::<Envelope>(req).await {
+            (Method::POST, "/v1/rpc") => match read_body(req).await.and_then(|bytes| {
+                crate::rpc::decode(&bytes)
+                    .map_err(|e| error(StatusCode::BAD_REQUEST, &format!("bad request: {e}")))
+            }) {
                 Ok(envelope) => self.rpc(&caller, envelope).await,
                 Err(response) => response,
             },
@@ -1857,7 +1860,7 @@ fn names_local_path(attachments: &[pons_api::chat::AttachmentInput]) -> bool {
         .any(|a| a.path.as_deref().is_some_and(|p| !p.is_empty()))
 }
 
-async fn read_json<T: serde::de::DeserializeOwned>(req: HttpRequest) -> Result<T, HttpResponse> {
+async fn read_body(req: HttpRequest) -> Result<Bytes, HttpResponse> {
     let bytes = Limited::new(req.into_body(), MAX_BODY)
         .collect()
         .await
@@ -1868,6 +1871,11 @@ async fn read_json<T: serde::de::DeserializeOwned>(req: HttpRequest) -> Result<T
     } else {
         bytes
     };
+    Ok(bytes)
+}
+
+async fn read_json<T: serde::de::DeserializeOwned>(req: HttpRequest) -> Result<T, HttpResponse> {
+    let bytes = read_body(req).await?;
     serde_json::from_slice(&bytes)
         .map_err(|e| error(StatusCode::BAD_REQUEST, &format!("bad request: {e}")))
 }
