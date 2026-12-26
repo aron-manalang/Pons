@@ -47,6 +47,20 @@ fn poll(
         Err(e) => return Err(e),
     };
     let open = |slot| private::append(&dir.join(format!("ticket-{slot}")));
+    // A live waiter ahead of us makes election impossible. Probe just
+    // that ticket instead of locking every file on every follower poll.
+    // Arrivals, the head and anyone observing a dead head still reap all
+    // tickets under the gate before allocating or counting capacity.
+    if let Some((slot, _)) = claim.as_ref()
+        && let Some(head) = queue.iter().find(|t| !t.starting)
+        && head.slot != *slot
+    {
+        match open(head.slot)?.try_lock() {
+            Ok(()) => (),
+            Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
+            Err(std::fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
     let before = queue.len();
     let mut active = Vec::new();
     for ticket in queue {
@@ -114,14 +128,67 @@ mod tests {
         let dir = temp.path();
         let mut claims = [None, None, None, None, None];
         for (i, owner) in ["a", "a", "cancel", "b", "b"].iter().enumerate() {
-            assert!(!poll(dir, owner, &mut claims[i], || LIMIT).unwrap());
+            until(|| {
+                assert!(!poll(dir, owner, &mut claims[i], || LIMIT).unwrap());
+                claims[i].is_some()
+            });
         }
         claims[2] = None;
         for (i, owner) in [(0, "a"), (3, "b"), (1, "a"), (4, "b")] {
-            assert!(poll(dir, owner, &mut claims[i], || LIMIT - 1).unwrap());
-            assert!(!poll(dir, "c", &mut claims[2], || LIMIT - 1).unwrap());
+            until(|| poll(dir, owner, &mut claims[i], || LIMIT - 1).unwrap());
+            until(|| {
+                assert!(!poll(dir, "c", &mut claims[2], || LIMIT - 1).unwrap());
+                claims[2].is_some()
+            });
             claims[2] = None;
             claims[i] = None;
         }
+    }
+
+    // A busy gate returns false even before a ticket is registered.
+    // Follow the same polling contract as acquire, with a bounded deadline.
+    fn until(mut ready: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !ready() {
+            assert!(start.elapsed() < Duration::from_secs(2));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn saturated_waiters_preserve_fifo_after_the_head_exits() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let owners: Vec<_> = (0..MAX_TICKETS)
+            .map(|i| fingerprint(&(i / 4).to_string()))
+            .collect();
+        let mut claims = Vec::new();
+        for owner in &owners {
+            let mut claim = None;
+            until(|| {
+                assert!(!poll(dir, owner, &mut claim, || LIMIT).unwrap());
+                claim.is_some()
+            });
+            claims.push(claim);
+        }
+        let mut overflow = None;
+        until(|| match poll(dir, "overflow", &mut overflow, || LIMIT) {
+            Ok(false) if overflow.is_none() => false,
+            Err(e) if e.to_string() == "host worker queue full" => true,
+            other => panic!("unexpected overflow result: {other:?}"),
+        });
+        let start = Instant::now();
+        for i in 1..MAX_TICKETS {
+            assert!(!poll(dir, &owners[i], &mut claims[i], || panic!("not the head")).unwrap());
+        }
+        eprintln!("saturated follower pass {:?}", start.elapsed());
+        // Simulate a process exit. The next ticket in that chat wins,
+        // then the next chat gets a turn before the third sibling.
+        claims[0] = None;
+        until(|| poll(dir, &owners[1], &mut claims[1], || LIMIT - 1).unwrap());
+        assert!(!poll(dir, &owners[4], &mut claims[4], || LIMIT - 1).unwrap());
+        claims[1] = None;
+        assert!(!poll(dir, &owners[2], &mut claims[2], || 0).unwrap());
+        until(|| poll(dir, &owners[4], &mut claims[4], || LIMIT - 1).unwrap());
     }
 }

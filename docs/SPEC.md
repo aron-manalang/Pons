@@ -8263,7 +8263,9 @@ and outstanding results. After approval, both delegated and local owner
 starts share six launch or running slots per Pons home. Waiting chats take
 turns, FIFO within each chat. The private queue stores hashed chat identities
 and lock numbers only. A cancelled or dead caller loses its reservation.
-The next election discards stale entries. At most 64 tickets can be active.
+A queued follower checks only the first waiting ticket while that caller
+is alive. New arrivals and elections still discard stale entries before
+counting or reserving capacity. At most 64 tickets can be active.
 The wait ends after 30 seconds or earlier on expiry or revocation. No lane
 is created on timeout. Retry explicitly. Existing work is never preempted.
 
