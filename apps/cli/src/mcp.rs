@@ -268,7 +268,7 @@ pub struct ChatLogArgs {
 pub struct ThreadArgs {
     /// create, list, open, waiting, snapshot, preflight, checkpoint, observe, hold, release_reviewed, release_hold, send, stop, stop_worker, archive, restore, rename or connect.
     op: String,
-    /// Stable retry key for create or send. Use a fresh key per intentional chat.
+    /// Stable retry key for create or send. Use a fresh key per intentional chat or message.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     request_id: Option<String>,
@@ -296,7 +296,7 @@ pub struct ThreadArgs {
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     repo: Option<String>,
-    /// Opening message to queue on creation.
+    /// Optional opening message for create. Required for send.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
@@ -4269,10 +4269,7 @@ Only for apps acting for a human; refused for the main chat and agents."
     }
 
     #[tool(
-        description = "Send the repo's main chat (a Claude Code orchestrator that works only through Pons) a message. \
-It runs as the next turn, queued behind a running one. Returns the message id; follow the answer with pons_chat_log since=id-1. \
-repo=\"@general\" talks to the general chat instead (not tied to a repo; it works in ~/.pons/general and reaches any registered \
-repo through Pons); every pons_chat_* tool takes it."
+        description = "Queue a message in an existing project chat. Use pons_chat_threads with op create for New Chat or op send with a thread_id and request_id for an independent conversation. The @general route is for existing legacy work only. Follow project replies with pons_chat_log."
     )]
     async fn pons_chat_send(
         &self,
@@ -4323,7 +4320,7 @@ repo through Pons); every pons_chat_* tool takes it."
     }
 
     #[tool(
-        description = "Local owner conversation catalog. Create, list, open, snapshot, preflight, checkpoint, observe, hold, release_reviewed, release_hold, send, stop, stop_worker, archive, restore, rename or connect. Messages run on the local daemon. Archiving preserves work."
+        description = "New Chat for the local owner. Use op create with a fresh request_id and optional message or registered repo. Reuse the key only for retries. Use the returned thread_id for open or send. Never pass it as a repo. Also supports list, waiting, snapshot, preflight, checkpoint, observe, hold, release_reviewed, release_hold, stop, stop_worker, archive, restore, rename or connect. Messages run on the local daemon. Archiving preserves work."
     )]
     async fn pons_chat_threads(
         &self,
@@ -4341,10 +4338,7 @@ repo through Pons); every pons_chat_* tool takes it."
     }
 
     #[tool(
-        description = "Open the main chat: creates its current session if there isn't one (created=true) and returns the \
-session's last `limit` entries (default 200) and status. Doesn't start the agent or cost anything: the selected provider runs when the \
-first message is sent with pons_chat_send (status.agent_started says whether it has run this session). repo=\"@general\" \
-opens the general chat (status.general is true)."
+        description = "Open a project chat session and read its recent entries without starting a provider. @general reads earlier history without creating a session. For an independent conversation use pons_chat_threads with op open and thread_id."
     )]
     async fn pons_chat_open(
         &self,
@@ -6507,6 +6501,25 @@ impl ServerHandler for PonsMcp {
             }
             // An MCP connection's tool (L127): its arguments are the server's.
             let connection_tool = connections::split_tool(&request.name).is_some();
+            // Legacy argument structs tolerate extra fields. Never let a thread
+            // target disappear and silently select the server's default project.
+            let name = request.name.as_ref();
+            if !connection_tool
+                && name != "pons_chat_threads"
+                && (name.starts_with("pons_chat_")
+                    || name.starts_with("pons_general_")
+                    || name.starts_with("pons_decision"))
+                && request.arguments.as_ref().is_some_and(|args| {
+                    ["thread_id", "threadId", "legacy_route"]
+                        .iter()
+                        .any(|key| args.contains_key(*key))
+                        || (name == "pons_chat_send" && args.contains_key("request_id"))
+                })
+            {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    "Use pons_chat_threads for a thread_id. Do not combine thread and legacy routes.",
+                )]).into());
+            }
             if approvals::in_run()
                 && !connection_tool
                 && let Some(args) = request.arguments.as_mut()

@@ -492,11 +492,8 @@ enum Command {
     /// Start coding agents in their own lanes and watch them work.
     #[command(subcommand)]
     Agent(AgentCommand),
-    /// The repo's main chat: a Claude Code conversation that works only
-    /// through Pons (lanes, agents, review, test, land, issues). Each message
-    /// runs as one turn; messages sent during a turn queue behind it.
-    /// `--general` talks to the general chat instead: one not tied to a
-    /// repo (its workspace is ~/.pons/general).
+    /// Start an independent conversation with `pons chat threads create --request-id <key>`.
+    /// Project commands manage existing work. Use --general for earlier history.
     Chat(ChatArgs),
     /// Compatibility controls for existing cross-project watches and messages.
     /// Use `pons chat threads` for independent conversations.
@@ -3611,7 +3608,12 @@ async fn run(cli: Cli) -> Result<()> {
                     *path = cwd.join(&*path);
                 }
             }
-            let dir = if !general || matches!(command, ChatCommand::Threads(_)) {
+            if general && matches!(command, ChatCommand::Threads(_)) {
+                anyhow::bail!(
+                    "Do not combine --general with threads. Use chat --general open for history or chat threads without --general."
+                );
+            }
+            let dir = if !general {
                 cwd.clone()
             } else if matches!(
                 command,

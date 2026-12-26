@@ -3587,6 +3587,38 @@ fn handoff_end_is_self_only_and_next_turn_is_briefed() {
 fn thread_catalog_retries_across_clients_and_refuses_run_access() {
     let env = Env::new();
     let (mut server, mut mcp) = start_mcp(&env, &[]);
+    for (tool, args) in [
+        (
+            "pons_chat_send",
+            json!({"message":"private fixture","thread_id":"other"}),
+        ),
+        (
+            "pons_chat_send",
+            json!({"message":"private fixture","repo":"@general","request_id":"retry"}),
+        ),
+        ("pons_chat_open", json!({"threadId":"other"})),
+        ("pons_chat_log", json!({"thread_id":"other"})),
+        ("pons_chat_stop", json!({"thread_id":"other"})),
+        ("pons_decision_answer", json!({"id":1,"thread_id":"other"})),
+    ] {
+        let (error, result) = mcp.call_tool(tool, args);
+        assert!(error && result.contains("pons_chat_threads"), "{result}");
+    }
+    let mixed = env.run(&[
+        "chat",
+        "threads",
+        "create",
+        "--general",
+        "--request-id",
+        "ignored",
+    ]);
+    assert!(!mixed.status.success());
+    assert!(String::from_utf8_lossy(&mixed.stderr).contains("combine --general"));
+    assert!(
+        !env.run(&["chat", "threads", "list", "--thread-id", "other"])
+            .status
+            .success()
+    );
     let (error, result) = mcp.call_tool(
         "pons_chat_threads",
         json!({"op":"create","request_id":"first","message":"private fixture"}),

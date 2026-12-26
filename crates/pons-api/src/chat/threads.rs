@@ -23,7 +23,8 @@ pub enum Operation {
         repo: Option<String>,
         message: Option<String>,
     },
-    List,
+    // An empty struct rejects extra targets that a unit variant would ignore.
+    List {},
     Waiting {
         thread_id: String,
     },
@@ -496,7 +497,7 @@ pub fn dispatch(
         // The durable proposal is safe to reconcile again on the next read.
         let _ = persist(&path, &records);
     }
-    if matches!(op, Operation::List) {
+    if matches!(op, Operation::List {}) {
         let before = records.len();
         import(
             &mut records,
@@ -1507,7 +1508,7 @@ mod tests {
         .unwrap();
         assert_eq!(evidence["thread_id"], thread_id);
         assert_eq!(evidence["current"]["held"], true);
-        let rows = serve(Operation::List).unwrap();
+        let rows = serve(Operation::List {}).unwrap();
         for expected in [&a, &b] {
             let row = rows
                 .as_array()
@@ -1791,7 +1792,7 @@ mod tests {
         let file = chat_dir(&root).join("chat.json");
         let before = fs::read(&file).unwrap();
         let find = || {
-            serve(Operation::List)
+            serve(Operation::List {})
                 .unwrap()
                 .as_array()
                 .unwrap()

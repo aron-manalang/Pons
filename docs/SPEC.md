@@ -8298,3 +8298,11 @@ Opening via MCP, the CLI or a paired client reads the old transcript and
 returns created=false. A fresh profile gets an empty history. Settled history
 cannot invoke or enumerate MCP connections. Existing watches and outstanding
 work use the original identity. Explicit legacy writes remain compatible.
+
+### Explicit conversation targets (#312)
+
+Use pons_chat_threads for New Chat and follow-up messages by durable ID.
+The CLI rejects --general combined with threads. Legacy MCP chat, decision
+and General tools reject thread targets before policy prompts or dispatch.
+A legacy send cannot accept a thread retry key. Catalog list accepts no
+target, so a mistaken scoped read cannot turn into a full catalog read.
