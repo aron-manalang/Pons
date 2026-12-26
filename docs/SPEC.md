@@ -8321,3 +8321,14 @@ The catalog and thread snapshot count only open, unexpired secret and
 connector requests for that chat. Lane cards remain with their lane.
 Resolved cards remain in history. Each catalog poll reads each shared
 request store once and retains only matching paths for that poll.
+
+### Earlier work in the conversation Inbox (#312)
+
+The owner can use chat_threads waiting with a durable earlier conversation
+ID. The earlier field names the original route and reports counts of pending
+approvals, decisions, watches, replies and queued work, plus running and
+access request flags. No card, receipt, watched target or transcript travels
+with that summary. Pending approvals set truncated because their cards
+remain on the original route. Answering through the new thread endpoint
+is refused. Duplicate IDs, ambiguous earlier roots, lost registration and
+mismatched state ownership prevent routing.

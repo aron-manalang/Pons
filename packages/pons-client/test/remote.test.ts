@@ -396,3 +396,13 @@ test("independent worker controls never look up a project or transfer between ho
   await assert.rejects(a.stopWorker(row));
   assert.equal(calls.length, 2);
 });
+
+test("earlier conversation summaries cannot issue an answerable card", async () => {
+  const earlier = { route: "@general", pending_approvals: 1 };
+  const result = { thread_id: "old", earlier, approvals: [] as unknown[] };
+  const { f } = fakeFetch(() => ({ status: 200, body: { result } }));
+  const api = remoteClient("https://host", "test", { fetch: f, actor: "human:phone" }).threads!;
+  assert.deepEqual((await api.waiting("old")).earlier, earlier);
+  result.approvals.push({ id: 1, receipt: "a".repeat(64) });
+  await assert.rejects(api.waiting("old"), /original route/);
+});

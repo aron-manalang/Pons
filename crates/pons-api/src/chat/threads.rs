@@ -653,20 +653,38 @@ pub fn dispatch(
         | Operation::Connect { thread_id, .. } => thread_id,
         _ => unreachable!(),
     };
-    let index = records
+    // A damaged catalog must never select the first of two owners, even
+    // if the caller can see only one of them.
+    let mut matches = records
         .iter()
-        .position(|r| &r.thread.thread_id == id && allowed(r))
-        .ok_or("unknown conversation")?;
+        .enumerate()
+        .filter(|(_, r)| &r.thread.thread_id == id);
+    let (index, target) = matches.next().ok_or("unknown conversation")?;
+    if matches.next().is_some() || !allowed(target) {
+        return Err("unknown conversation".into());
+    }
+    if matches!(op, Operation::Waiting { .. })
+        && let Some(root) = &target.legacy_root
+        && records
+            .iter()
+            .enumerate()
+            .any(|(i, r)| i != index && r.legacy_root.as_ref() == Some(root))
+    {
+        return Err("ambiguous earlier conversation".into());
+    }
     let record = &mut records[index];
     match op {
         Operation::Waiting { .. } | Operation::Answer { .. } => {
-            if record.legacy_root.is_some() {
-                return Err("use the original project for earlier conversations".into());
+            if record.legacy_root.is_some() && matches!(op, Operation::Answer { .. }) {
+                return Err("answer on the original conversation route".into());
             }
             if let Some(path) = &record.thread.repo
                 && registered(path)? != *path
             {
                 return Err("repository is no longer registered".into());
+            }
+            if let Some(root) = &record.legacy_root {
+                return inbox::earlier(root, actor, &record.thread);
             }
             return inbox::handle(&record.root(&base), op, actor, &record.thread);
         }
@@ -1878,6 +1896,26 @@ mod tests {
         };
         let thread_id = find();
         assert_eq!(find(), thread_id);
+        let waiting = Operation::Waiting {
+            thread_id: thread_id.clone(),
+        };
+        let status = serve(waiting.clone()).unwrap();
+        assert_eq!(status["earlier"]["route"], path);
+        assert_eq!(status["earlier"]["queued"], 1);
+        assert_eq!(status["approvals"], json!([]));
+        assert!(!status.to_string().contains("earlier project"));
+        assert!(dispatch(waiting.clone(), None, Some("human:test"), &|_| false).is_err());
+        assert!(dispatch(waiting.clone(), None, Some("agent:test"), &|_| true).is_err());
+        assert!(
+            serve(Operation::Answer {
+                thread_id: thread_id.clone(),
+                id: 1,
+                receipt: "a".repeat(64),
+                allow: false,
+                answers: None
+            })
+            .is_err()
+        );
         let view = serve(Operation::Open {
             thread_id,
             since: None,
@@ -1891,6 +1929,7 @@ mod tests {
         );
         assert_eq!(before, fs::read(file).unwrap());
         registry::remove(&root).unwrap();
+        assert!(serve(waiting).is_err());
     }
 
     #[test]

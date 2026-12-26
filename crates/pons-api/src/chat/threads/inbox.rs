@@ -19,12 +19,7 @@ pub(super) fn binding(thread: &Thread, card: &approvals::Approval, held: bool) -
     json!({"thread_id":thread.thread_id, "receipt":receipt(thread,card),"can_allow":can_allow(thread,card,held)})
 }
 
-pub(super) fn handle(
-    root: &Path,
-    op: Operation,
-    actor: Option<&str>,
-    thread: &Thread,
-) -> Result<Value, String> {
+fn require_owner(actor: Option<&str>) -> Result<(), String> {
     if let Some(by) = actor
         && !by
             .parse::<pons_core::Actor>()
@@ -32,6 +27,41 @@ pub(super) fn handle(
     {
         return Err("owner device required".into());
     }
+    Ok(())
+}
+
+/// Earlier requests stay actionable only on the route that issued them.
+/// Report aggregate work without disclosing the watched projects, card
+/// bodies, numeric IDs or a receipt usable to answer them.
+pub(super) fn earlier(root: &Path, actor: Option<&str>, thread: &Thread) -> Result<Value, String> {
+    require_owner(actor)?;
+    let route = match thread.repo.as_deref() {
+        Some(repo) if Path::new(repo) == root => repo,
+        None if general::is_general(root) => general::GENERAL_ID,
+        _ => return Err("earlier conversation owner mismatch".into()),
+    };
+    let state = checked_state(root)?;
+    let pending = approvals::pending(&state).len();
+    Ok(json!({
+        "thread_id":thread.thread_id, "host_now":now_ms(),
+        "approvals":[], "truncated":pending > 0,
+        "earlier":{
+            "route":route, "pending_approvals":pending,
+            "pending_decisions":decisions::open(&state).len(),
+            "access_requested":WaitingRoots::read().contains(root),
+            "watches":state.watches.len(), "awaiting_replies":state.awaiting.len(),
+            "running":state.running.is_some(), "queued":state.queue.len()
+        }
+    }))
+}
+
+pub(super) fn handle(
+    root: &Path,
+    op: Operation,
+    actor: Option<&str>,
+    thread: &Thread,
+) -> Result<Value, String> {
+    require_owner(actor)?;
     let state = checked_state(root)?;
     let pending = approvals::pending(&state);
     let held = checkpoint::held(root)?;

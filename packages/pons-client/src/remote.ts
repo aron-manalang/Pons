@@ -153,6 +153,7 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
   const waiting = async (thread_id: string): Promise<ThreadWaiting> => {
     const result = await thread<ThreadWaiting>({ op: "waiting", thread_id });
     if (result.thread_id !== thread_id) throw new Error("Host returned a different conversation");
+    if (result.earlier && result.approvals.length) throw new Error("Earlier requests require their original route");
     const approvals = result.approvals.map(row => {
       if (!Number.isSafeInteger(row.id) || row.id <= 0 || !/^[a-f0-9]{64}$/.test(row.receipt)) {
         throw new Error("Invalid conversation request");

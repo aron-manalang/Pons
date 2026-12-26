@@ -753,6 +753,17 @@ export interface ThreadApproval extends ChatApproval {
 }
 
 export interface ThreadWaiting {
+  /** Read-only counts. Resolve requests on the original authenticated route. */
+  earlier?: {
+    route: string;
+    pending_approvals: number;
+    pending_decisions: number;
+    access_requested: boolean;
+    watches: number;
+    awaiting_replies: number;
+    running: boolean;
+    queued: number;
+  };
   thread_id: string;
   host_now: number;
   approvals: ThreadApproval[];
