@@ -8274,7 +8274,12 @@ op project_check and an optional full expected_revision. This runs the
 local status policy, checks the exact registered checkout and both hold
 generations, then revalidates the binding and active turn after the read.
 The result reports the effective worker mode and the local Git HEAD if
-observable. It grants no writes, starts no worker and does not query CI.
+observable. Under a separate pons_trunk_status read decision, cached_ci
+reports only health, revision, source and observation time for that HEAD
+within the last 120 seconds. A policy restriction is explicit. No usable
+observation yields null. A mismatched requested revision never inherits
+the reported health. This grants no writes, starts no worker and never
+contacts the CI provider.
 
 ### Earlier conversations (#312)
 

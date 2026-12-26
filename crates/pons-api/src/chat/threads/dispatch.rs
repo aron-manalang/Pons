@@ -340,6 +340,29 @@ fn claim_proposal(root: &Path, key: &str) -> Result<Option<fs::File>, String> {
     }
 }
 
+// Only disclose the observation for this checkout. Never return check names,
+// provider diagnostics, alert payloads or the last green revision.
+fn local_checks(repo: &Path, head: Option<&str>, mode: ApprovalMode) -> Value {
+    let Some(sha) = head else { return Value::Null };
+    if !matches!(
+        tool_policy::decide(
+            repo,
+            "pons_trunk_status",
+            &json!({"check":false}),
+            &[],
+            mode
+        ),
+        approvals::Decision::Allow
+    ) {
+        return json!({"status":"restricted"});
+    }
+    match checkpoint::cached_ci(repo, sha) {
+        Some((health, checked)) => json!({"source":"trunk_cache","revision":sha,
+            "health":health,"checked_at_secs":checked}),
+        None => Value::Null,
+    }
+}
+
 /// The model can supply a comparison value, never a path, repo or command.
 pub(in crate::chat) async fn project_check(
     root: &Path,
@@ -367,6 +390,7 @@ pub(in crate::chat) async fn project_check(
         return Err("local project status is not allowed".into());
     }
     let head = preflight::revision(repo).ok();
+    let checks = local_checks(repo, head.as_deref(), mode);
     let comparison = match (expected, head.as_deref()) {
         (None, _) => "not_requested",
         (Some(_), None) => "unknown",
@@ -378,7 +402,7 @@ pub(in crate::chat) async fn project_check(
         return Err("conversation turn changed".into());
     }
     Ok(
-        json!({"source":"local_git_head","revision":head,"comparison":comparison,
+        json!({"source":"local_git_head","revision":head,"comparison":comparison,"cached_ci":checks,
         "worker_mode":approval_mode_label(mode),"worker_start":"owner_approval",
         "changes_allowed":false,"rule":"read_only_project_status"}),
     )
@@ -538,6 +562,34 @@ mod tests {
                     }
                 );
             }
+        }
+    }
+
+    #[test]
+    fn local_checks_are_revision_bound_and_redacted() {
+        let _guard = super::super::super::tests::general_lock();
+        let home = super::super::super::tests::temp_home();
+        let repo = home.join(new_session_id());
+        fs::create_dir_all(&repo).unwrap();
+        let sha = "a".repeat(40);
+        let now = pons_core::trunk::now();
+        pons_core::trunk::update_state(&repo, |r| {
+            r.head = Some(sha.clone());
+            r.checked_at = Some(now);
+            r.health = Some(pons_core::trunk::Health::Red);
+            r.failed_checks.push("private".into());
+        })
+        .unwrap();
+        for mode in [ApprovalMode::Ask, ApprovalMode::Auto] {
+            assert_eq!(
+                local_checks(&repo, Some(&sha), mode),
+                json!({"source":"trunk_cache","revision":sha,"health":"red","checked_at_secs":now})
+            );
+            assert_eq!(
+                local_checks(&repo, Some(&"b".repeat(40)), mode),
+                Value::Null
+            );
+            assert_eq!(local_checks(&repo, None, mode), Value::Null);
         }
     }
 
