@@ -83,6 +83,72 @@ impl WorkerPolicy {
     }
 }
 
+// Approve the pool, not the instantaneous load. A second worker may
+// balance to a different provider while the first one is running.
+#[derive(Debug, PartialEq)]
+struct WorkerTarget {
+    subscription: String,
+    model: Option<String>,
+    effort: Option<String>,
+}
+
+impl WorkerTarget {
+    fn configured(repo: &Path) -> Result<Vec<Self>, String> {
+        use pons_core::agent_settings as settings;
+        let config = settings::load(Some(repo)).map_err(|_| "worker settings unavailable")?;
+        let mut targets = Vec::new();
+        for name in settings::SUBSCRIPTIONS {
+            let Some(sub) = config.subscriptions.get(name) else {
+                continue;
+            };
+            if !sub.enabled || !sub.roles.iter().any(|r| r == "worker") {
+                continue;
+            }
+            if let Some(model) = &sub.default_model {
+                config
+                    .check_model(name, model)
+                    .map_err(|_| "worker model unavailable")?;
+            }
+            if let Some(effort) = &sub.default_effort {
+                settings::check_effort(effort).map_err(|_| "worker effort unavailable")?;
+            }
+            targets.push(Self {
+                subscription: name.into(),
+                model: sub.default_model.clone(),
+                effort: sub.default_effort.clone(),
+            });
+        }
+        if targets.is_empty() {
+            return Err("no subscription permits the worker role".into());
+        }
+        Ok(targets)
+    }
+
+    fn label(&self) -> String {
+        let model = match self.model.as_ref() {
+            None => "CLI default".to_string(),
+            Some(m)
+                if pons_core::agent_settings::default_models(&self.subscription).contains(m) =>
+            {
+                m.clone()
+            }
+            Some(m) => format!("custom model #{}", &fingerprint(m)[..12]),
+        };
+        format!(
+            "{} ({model}, effort {})",
+            self.subscription,
+            self.effort.as_deref().unwrap_or("CLI default")
+        )
+    }
+
+    fn matches(&self, choice: &crate::agent_options::AgentChoice) -> bool {
+        choice.role == "worker"
+            && choice.subscription == self.subscription
+            && choice.model == self.model
+            && choice.effort == self.effort
+    }
+}
+
 pub(crate) struct Launch {
     root: PathBuf,
     project: PathBuf,
@@ -174,6 +240,18 @@ impl Launch {
         })
     }
 
+    pub(crate) fn check_choice(
+        &self,
+        choice: &crate::agent_options::AgentChoice,
+    ) -> Result<(), String> {
+        if let Some(binding) = &self.binding
+            && !binding.targets.iter().any(|target| target.matches(choice))
+        {
+            return Err("worker selection outside reviewed options".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn check(&self, repo: &Path) -> Result<(), String> {
         let id = self
             .root
@@ -187,6 +265,11 @@ impl Launch {
                 return Err("project trunk changed. Request a fresh review before starting".into());
             }
             check_revision(repo, &binding.revision)?;
+            if WorkerTarget::configured(repo)? != binding.targets {
+                return Err(
+                    "worker options changed. Request a fresh review before starting".into(),
+                );
+            }
         }
         if self.policy != current.policy {
             return Err(
@@ -283,6 +366,7 @@ fn check_revision(repo: &Path, expected: &str) -> Result<(), String> {
 }
 
 struct Binding {
+    targets: Vec<WorkerTarget>,
     revision: String,
     session: String,
     turn: u64,
@@ -492,6 +576,12 @@ pub(in crate::chat) async fn delegate(
     let _slot = admit(root)?;
     let revision =
         preflight::revision(project).map_err(|_| "cannot read local HEAD for delegation review")?;
+    let targets = WorkerTarget::configured(project)?;
+    let choices = targets
+        .iter()
+        .map(WorkerTarget::label)
+        .collect::<Vec<_>>()
+        .join(" or ");
     let mode = approval_mode_label(launch.worker_mode());
     let approval = approvals::ask(
         &approvals::RunContext::Chat {
@@ -501,7 +591,7 @@ pub(in crate::chat) async fn delegate(
             category: "tool".into(),
             tool: "pons_delegate".into(),
             summary: format!(
-                "Start one worker in {repo} with {mode} permissions. Observed local HEAD {revision}. The worker may edit {}. Requested task — {task}",
+                "Start one worker in {repo} with {mode} permissions. Eligible workers — {choices}. Observed local HEAD {revision}. The worker may edit {}. Requested task — {task}",
                 scope.join(", ")
             ),
             input: input.clone(),
@@ -510,6 +600,7 @@ pub(in crate::chat) async fn delegate(
     )
     .await?;
     launch.binding = Some(Binding {
+        targets,
         revision,
         turn,
         session: session.into(),
@@ -555,6 +646,36 @@ pub(in crate::chat) async fn delegate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reviewed_choices_require_exact_worker_defaults_and_hide_custom_names() {
+        use pons_core::agent_settings as settings;
+        let mut choice = settings::resolve(
+            &settings::AgentSettings::default(),
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap();
+        let target = WorkerTarget {
+            subscription: choice.subscription.clone(),
+            model: None,
+            effort: None,
+        };
+        assert!(target.matches(&choice));
+        choice.effort = Some("high".into());
+        assert!(!target.matches(&choice));
+        choice.effort = None;
+        choice.model = Some("private-custom-name".into());
+        assert!(!target.matches(&choice));
+        let custom = WorkerTarget {
+            model: choice.model.clone(),
+            ..target
+        };
+        assert!(custom.matches(&choice));
+        assert!(!custom.label().contains("private-custom-name"));
+        choice.role = "orchestrator".into();
+        assert!(!custom.matches(&choice));
+    }
 
     #[test]
     fn delegation_requires_the_observed_revision_to_remain_readable_and_equal() {

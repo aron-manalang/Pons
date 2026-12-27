@@ -460,6 +460,9 @@ pub(crate) async fn start_bound(
     // Agent settings (#90): fill in subscription, model and effort, check
     // them, and balance when no subscription was named.
     let choice = crate::agent_options::resolve_agent(Some(repo), &options.request()?)?;
+    if let Some(owner) = owner {
+        owner.check_choice(&choice)?;
+    }
     check_agent(&choice.subscription)?;
     // Free space: low is a warning; below the disk guard's action line
     // (after it cleans finished lanes) a refusal, unless the owner overrides.

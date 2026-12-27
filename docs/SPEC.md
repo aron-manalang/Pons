@@ -2490,7 +2490,13 @@ and scope on a one-use approval along with the observed local Git HEAD.
 Delegation requires a readable revision. A different or unreadable HEAD
 or a changed configured trunk name at a launch check requires fresh review.
 This observation does not verify the lane base, working tree or CI.
-Changing HEAD does not clear a same-turn denial.
+The review lists enabled subscriptions permitting the worker role and
+their configured model and effort defaults. Custom model names appear as
+short fingerprints. A CLI default describes an unset option and cannot
+guarantee a specific provider version. Pons can balance load within the
+reviewed set. A change to the set or those defaults invalidates the
+proposal. No eligible subscription means no prompt or launch.
+Changing HEAD or worker settings does not clear a same-turn denial.
 Concurrent copies of the same proposal
 in one turn return `already_pending` while the first caller owns the
 request. The duplicate receives no card, grant or confirmation of a
