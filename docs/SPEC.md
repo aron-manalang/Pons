@@ -8302,6 +8302,12 @@ only affects presentation. It conveys no authority, stops no work and moves
 no credentials. Explicit compatibility operations remain available to old
 clients. New Chat creates a separate conversation without importing history.
 
+Each earlier ID must match its original project path or General workspace.
+If two records claim the same resolved workspace, both stay out of the list
+and neither ID can open history, change metadata or manage holds. Archived
+records count too. The catalog retains both records for repair. The original
+route remains available and unrelated chats keep working.
+
 ### Legacy alias resolution (#312)
 
 Resolving @general never creates a workspace, including during authorization.

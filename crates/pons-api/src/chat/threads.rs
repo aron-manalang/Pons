@@ -144,6 +144,34 @@ fn duplicate_ids(records: &[Record]) -> std::collections::HashSet<String> {
         .collect()
 }
 
+// Count all owners before filtering archive state or access. An alias
+// through another PONS_HOME spelling must not hide a second claim.
+fn invalid_earlier_ids(records: &[Record]) -> std::collections::HashSet<&str> {
+    let mut owners = std::collections::HashMap::new();
+    let mut invalid = std::collections::HashSet::new();
+    let general =
+        pons_platform::paths::canonicalize(general::dir()).unwrap_or_else(|_| general::dir());
+    for record in records {
+        let Some(root) = record.legacy_root.as_deref() else {
+            continue;
+        };
+        let id = record.thread.thread_id.as_str();
+        let resolved = pons_platform::paths::canonicalize(root).unwrap_or_else(|_| root.to_owned());
+        let matches = match record.thread.repo.as_deref() {
+            Some(repo) => Path::new(repo) == root && resolved != general,
+            None => resolved == general,
+        };
+        if !matches {
+            invalid.insert(id);
+        }
+        if let Some(other) = owners.insert(resolved, id) {
+            invalid.insert(other);
+            invalid.insert(id);
+        }
+    }
+    invalid
+}
+
 /// Written before committing a message that also changes catalog metadata.
 /// Only the matching receipt in chat.json commits these changes. Never
 /// resolve a name again after a crash or copy the message into this record.
@@ -572,10 +600,13 @@ pub fn dispatch(
         records.sort_by_key(|r| std::cmp::Reverse(r.thread.created_ms));
         drop(lock);
         let waiting = WaitingRoots::read();
+        let invalid = invalid_earlier_ids(&records);
         return Ok(json!(
             records
                 .iter()
-                .filter(|r| !duplicates.contains(&r.thread.thread_id) && allowed(r))
+                .filter(|r| !duplicates.contains(&r.thread.thread_id)
+                    && !invalid.contains(r.thread.thread_id.as_str())
+                    && allowed(r))
                 .map(|r| r.summary(&base, &waiting))
                 .collect::<Vec<_>>()
         ));
@@ -691,13 +722,7 @@ pub fn dispatch(
     if !allowed(target) {
         return Err("unknown conversation".into());
     }
-    if matches!(op, Operation::Waiting { .. })
-        && let Some(root) = &target.legacy_root
-        && records
-            .iter()
-            .enumerate()
-            .any(|(i, r)| i != index && r.legacy_root.as_ref() == Some(root))
-    {
+    if target.legacy_root.is_some() && invalid_earlier_ids(&records).contains(id.as_str()) {
         return Err("ambiguous earlier conversation".into());
     }
     let record = &mut records[index];
@@ -1914,6 +1939,27 @@ mod tests {
         let duplicates = duplicate_ids(&rows);
         assert_eq!(duplicates.len(), 1);
         assert!(duplicates.contains("a"));
+    }
+
+    #[test]
+    fn earlier_routes_require_one_matching_owner_even_when_archived() {
+        let record = |id: &str, root: &str, repo: Option<&str>| -> Record {
+            serde_json::from_value(json!({
+                "thread":{"thread_id":id,"created_ms":1,"title":"Old","repo":repo,"archived":id=="b"},
+                "legacy_root":root
+            })).unwrap()
+        };
+        let records = [
+            record("a", "/one", Some("/one")),
+            record("b", "/one", Some("/one")),
+            record("c", "/two", Some("/other")),
+            record("d", "/three", None),
+            record("e", "/four", Some("/four")),
+        ];
+        assert_eq!(
+            invalid_earlier_ids(&records),
+            std::collections::HashSet::from(["a", "b", "c", "d"])
+        );
     }
 
     #[test]
