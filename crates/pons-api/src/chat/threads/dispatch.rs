@@ -87,6 +87,7 @@ pub(crate) struct Launch {
     root: PathBuf,
     project: PathBuf,
     project_id: String,
+    trunk: String,
     binding: Option<Binding>,
     policy: WorkerPolicy,
     generations: (Option<String>, Option<String>),
@@ -133,9 +134,9 @@ impl Launch {
         {
             return Err("the exact registered Pons checkout is required".into());
         }
-        let project_id = pons_core::config::RepoConfig::load(&repo.join(".pons/config.toml"))
-            .map_err(|_| "project configuration unavailable")?
-            .repo_id;
+        let config = pons_core::config::RepoConfig::load(&repo.join(".pons/config.toml"))
+            .map_err(|_| "project configuration unavailable")?;
+        let project_id = config.repo_id;
         if project_id.is_empty() {
             return Err("project identity unavailable".into());
         }
@@ -166,6 +167,7 @@ impl Launch {
             root,
             project,
             project_id,
+            trunk: config.trunk,
             binding: None,
             policy,
             generations,
@@ -181,6 +183,10 @@ impl Launch {
         let current = Self::capture(repo, id)?;
         if let Some(binding) = &self.binding {
             binding.check(&checked_state(&self.root)?)?;
+            if current.trunk != self.trunk {
+                return Err("project trunk changed. Request a fresh review before starting".into());
+            }
+            check_revision(repo, &binding.revision)?;
         }
         if self.policy != current.policy {
             return Err(
@@ -267,7 +273,17 @@ pub(super) fn receipt(root: &Path, run: &agents::AgentRun) -> Option<String> {
         .then(|| identity(root, &run.repo, &run.lane, change, &run.id))
 }
 
+fn check_revision(repo: &Path, expected: &str) -> Result<(), String> {
+    if preflight::revision(repo).ok().as_deref() != Some(expected) {
+        return Err(
+            "local HEAD changed or unavailable. Request a fresh review before starting".into(),
+        );
+    }
+    Ok(())
+}
+
 struct Binding {
+    revision: String,
     session: String,
     turn: u64,
     deadline: i64,
@@ -474,6 +490,8 @@ pub(in crate::chat) async fn delegate(
         return Ok(json!({"status":"already_pending"}));
     }
     let _slot = admit(root)?;
+    let revision =
+        preflight::revision(project).map_err(|_| "cannot read local HEAD for delegation review")?;
     let mode = approval_mode_label(launch.worker_mode());
     let approval = approvals::ask(
         &approvals::RunContext::Chat {
@@ -483,7 +501,7 @@ pub(in crate::chat) async fn delegate(
             category: "tool".into(),
             tool: "pons_delegate".into(),
             summary: format!(
-                "Start one worker in {repo} with {mode} permissions. The worker may edit {}. Requested task — {task}",
+                "Start one worker in {repo} with {mode} permissions. Observed local HEAD {revision}. The worker may edit {}. Requested task — {task}",
                 scope.join(", ")
             ),
             input: input.clone(),
@@ -492,6 +510,7 @@ pub(in crate::chat) async fn delegate(
     )
     .await?;
     launch.binding = Some(Binding {
+        revision,
         turn,
         session: session.into(),
         deadline: approval.expires_at,
@@ -536,6 +555,21 @@ pub(in crate::chat) async fn delegate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delegation_requires_the_observed_revision_to_remain_readable_and_equal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        fs::create_dir(repo.join(".git")).unwrap();
+        let head = repo.join(".git/HEAD");
+        let observed = "a".repeat(40);
+        fs::write(&head, &observed).unwrap();
+        assert!(check_revision(repo, &observed).is_ok());
+        fs::write(&head, "b".repeat(40)).unwrap();
+        assert!(check_revision(repo, &observed).is_err());
+        fs::write(&head, "ref: refs/heads/missing").unwrap();
+        assert!(check_revision(repo, &observed).is_err());
+    }
 
     #[test]
     fn worker_policy_never_inherits_full_or_exceeds_either_ask_setting() {

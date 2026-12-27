@@ -2486,7 +2486,12 @@ The sandbox door cannot upgrade an owner question to an implicit allow
 through the project's Full setting. Pons checks both effective modes
 before creating the lane and again before spawning. A changed mode
 invalidates the proposal. The owner sees the effective mode, task, checkout
-and scope on a one-use approval. Concurrent copies of the same proposal
+and scope on a one-use approval along with the observed local Git HEAD.
+Delegation requires a readable revision. A different or unreadable HEAD
+or a changed configured trunk name at a launch check requires fresh review.
+This observation does not verify the lane base, working tree or CI.
+Changing HEAD does not clear a same-turn denial.
+Concurrent copies of the same proposal
 in one turn return `already_pending` while the first caller owns the
 request. The duplicate receives no card, grant or confirmation of a
 launch. A denial blocks identical proposals for the rest of that turn.
