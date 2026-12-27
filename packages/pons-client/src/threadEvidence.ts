@@ -9,6 +9,7 @@ interface Choice {
 export interface ThreadEvidence {
   thread_id: string;
   release_cursor?: string | null;
+  saved_revision?: string | null;
   current: {
     held: boolean;
     observed_ms: number;
@@ -32,7 +33,7 @@ const reasons = new Map([
 ]);
 
 function revision(value?: string | null) {
-  return value && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value) ? value.slice(0, 12) : null;
+  return typeof value === "string" && !/^0+$/.test(value) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value) ? value.slice(0, 12) : null;
 }
 
 function option(n: number | null) {
@@ -46,7 +47,17 @@ export function describeEvidence(id: string, evidence: ThreadEvidence) {
   if (thread_id !== id || typeof current?.held !== "boolean" || !Number.isSafeInteger(current.observed_ms))
     throw new Error("Could not verify this conversation’s checkpoint.");
   const lines: string[] = [];
-  const source = revision(current.source_revision);
+  const targetIssue = blockers.includes("origin_mismatch")
+    ? "The GitHub repository has changed. Verify the checkout’s origin before continuing."
+    : blockers.includes("origin_unverified")
+      ? "Pons couldn’t verify the GitHub repository. Check that the original checkout is available."
+      : null;
+  if (targetIssue) {
+    lines.push(targetIssue);
+    const saved = revision(evidence.saved_revision);
+    if (saved) lines.push("Last saved checkpoint · " + saved);
+  }
+  const source = targetIssue ? null : revision(current.source_revision);
   if (source) lines.push("Checkout " + source);
   for (const d of current.decisions) {
     if (!option(d.id)) throw new Error("Invalid decision number.");
@@ -68,9 +79,11 @@ export function describeEvidence(id: string, evidence: ThreadEvidence) {
       ? "Landed locally · " + commit : "Landing unverified");
   }
   for (const b of blockers) {
+    if (targetIssue && ["origin_mismatch", "origin_unverified", "unknown_source_revision", "evidence_changed"].includes(b)) continue;
     if (b !== "owner_hold") lines.push(reasons.get(b) ?? "Unrecognized blocker");
   }
   const cursor = evidence.release_cursor;
-  const release = current.held && typeof cursor === "string" && /^[0-9a-f]{64}$/.test(cursor) ? cursor : null;
-  return { held: current.held, at: current.observed_ms, lines, release };
+  const reviewBlocked = !!targetIssue || blockers.includes("interrupted_checkpoint") || blockers.includes("evidence_changed");
+  const release = current.held && !reviewBlocked && typeof cursor === "string" && /^[0-9a-f]{64}$/.test(cursor) ? cursor : null;
+  return { held: current.held, at: current.observed_ms, lines, release, targetIssue };
 }

@@ -370,9 +370,13 @@ test("phone checkpoints only expose display evidence for the requested conversat
   assert.deepEqual(await api.checkpoint("one"), {
     held: true, at: 42, lines: ["Decision 7 · Selected option 2 · Suggested option 1", "Unrecognized blocker"],
   });
+  result = { ...result, blockers: ["origin_mismatch", "unknown_source_revision"] };
+  const changed = await api.checkpoint("one");
+  assert.match(changed.lines[0], /repository has changed/);
+  assert.deepEqual(Object.keys(changed).sort(), ["at", "held", "lines"]);
   result = { ...result, thread_id: "other" };
   await assert.rejects(api.checkpoint("one"), /verify/);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
 
 test("independent worker controls never look up a project or transfer between hosts", async () => {

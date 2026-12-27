@@ -2650,6 +2650,12 @@ decisions and blockers using the desktop projection. The paired client
 discards the release cursor. Failed refreshes hide old evidence. Reading
 never stores an observation, changes a hold or resumes work.
 
+On desktop and phone a changed or unverifiable GitHub origin appears
+before decisions. Only the last saved checkpoint revision is shown in
+that case. The desktop hides release controls for either origin problem,
+changed evidence or an interrupted checkpoint even if a stale cursor is
+present. Decisions and pending approvals remain visible.
+
 The desktop catalog reports holds separately from pending owner requests.
 Opening Operation details reads a timestamped checkpoint for that thread.
 Refresh reads again without saving or resuming. Each reply identifies its

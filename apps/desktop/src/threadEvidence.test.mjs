@@ -9,7 +9,7 @@ const read = (overrides = {}) => describeEvidence("a", { thread_id: "a", current
 test("evidence belongs to the open thread and requires explicit hold state", () => {
   assert.throws(() => read({ thread_id: "b" }));
   assert.throws(() => read({ current: { ...current, held: null } }));
-  assert.deepEqual(read(), { held: true, at: 42, release: null, lines: ["Decision 7 · Selected option 2 · Suggested option 1"] });
+  assert.deepEqual(read(), { held: true, at: 42, release: null, targetIssue: null, lines: ["Decision 7 · Selected option 2 · Suggested option 1"] });
 });
 
 test("withdrawals and custom answers never inherit an option or disclose text", () => {
@@ -36,4 +36,24 @@ test("release requires a held checkpoint and a valid review cursor", () => {
     assert.equal(read({ release_cursor: malformed }).release, null);
   }
   assert.ok(!read({ release_cursor }).lines.join().includes(release_cursor));
+});
+
+test("a changed or unverifiable origin takes priority over stale checkout and release data", () => {
+  for (const [reason, message] of [["origin_mismatch", /repository has changed/], ["origin_unverified", /couldn’t verify/]]) {
+    const report = read({
+      release_cursor: "b".repeat(64), saved_revision: "a".repeat(40),
+      current: { ...current, source_revision: "e".repeat(40) },
+      blockers: ["owner_hold", "evidence_changed", reason, "unknown_source_revision", "pending_approval"],
+    });
+    assert.match(report.lines[0], message);
+    assert.equal(report.release, null);
+    assert.deepEqual(report.lines.slice(1), ["Last saved checkpoint · aaaaaaaaaaaa",
+      "Decision 7 · Selected option 2 · Suggested option 1", "Approval pending"]);
+  }
+  for (const saved_revision of ["0".repeat(40), ["a".repeat(40)], "private"]) {
+    assert.equal(read({ saved_revision, blockers: ["origin_mismatch"] }).lines.length, 2);
+  }
+  for (const blocker of ["evidence_changed", "interrupted_checkpoint"]) {
+    assert.equal(read({ blockers: [blocker], release_cursor: "c".repeat(64) }).release, null);
+  }
 });

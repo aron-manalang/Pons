@@ -116,7 +116,7 @@ function OperationDetails({ thread, reload }: { thread: Conversation; reload: ()
           <span className="muted"> · Checked {new Date(report.at).toLocaleString()}</span>
           {report.lines.map((line, i) => <div key={i}>{line}</div>)}
         </>}
-        {report?.held && !report.release && <div>Review changed or incomplete evidence with the owner’s checkpoint tools before releasing.</div>}
+        {report?.held && !report.release && !report.targetIssue && <div>Review changed or incomplete evidence with the owner’s checkpoint tools before releasing.</div>}
         <ErrorBox error={error} />
         <div className="row">
           <button type="button" className="btn small ghost" disabled={busy} onClick={() => inspect("checkpoint")}>Refresh evidence</button>
