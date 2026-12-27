@@ -385,6 +385,43 @@ mod tests {
     }
 
     #[test]
+    fn local_holds_suppress_suggestions_without_hiding_conflicts() {
+        use Capability::Available;
+        let mut row = device("1");
+        row.module_key = crate::chat::threads::fingerprint("pons-module-v1/");
+        row.recreation = Some(true);
+        row.read_path = Some(ReadPath {
+            device_policy: Available,
+            repository_policy: Available,
+            execution_identity: Available,
+            required_tool: Available,
+            target_reachability: Available,
+            resource_permission: Available,
+        });
+        let rows = [row];
+        for (held, reason) in [
+            (Some(true), "owner_release"),
+            (None, "hold_visibility"),
+            (Some(false), "verified_target_read"),
+        ] {
+            let mut report = json!({"scope":"repository","held":held,"missing_capability":reason});
+            super::super::reconcile(&mut report, None, Some(&"c".repeat(40)), Some(&rows)).unwrap();
+            let comparison = &report["comparison"];
+            assert_eq!(comparison["conflicts"], json!(["suspected_recreation"]));
+            let expected = if held == Some(false) {
+                json!([0])
+            } else {
+                json!([])
+            };
+            assert_eq!(comparison["read_indexes_to_recheck"], expected);
+            assert_eq!(comparison["complete_read_indexes_to_recheck"], expected);
+            if held != Some(false) {
+                assert_eq!(comparison["blocked_by"], reason);
+            }
+        }
+    }
+
+    #[test]
     fn another_lineage_cannot_hide_a_serial_conflict() {
         let mut b = device("2");
         b.serial = Some(9);

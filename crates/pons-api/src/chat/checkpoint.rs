@@ -185,6 +185,17 @@ pub(crate) fn held(root: &Path) -> Result<bool, String> {
     exists(&chat_dir(root).join(HOLD))
 }
 
+/// A known hold still takes priority when its generation is unreadable.
+/// A missing marker alone cannot establish that dispatch can verify history.
+pub(super) fn preflight_hold(root: &Path) -> Option<bool> {
+    let history = generation(root);
+    match held(root) {
+        Ok(true) => Some(true),
+        Ok(false) if history.is_ok() => Some(false),
+        _ => None,
+    }
+}
+
 /// Detect holds placed and then released while a card was awaiting the
 /// owner. A fresh action still requires the normal policy and approval.
 pub(super) fn dispatch_generation(root: &Path) -> Result<Option<String>, String> {
@@ -520,6 +531,10 @@ mod tests {
         assert_ne!(after, dispatch_generation(&root).unwrap());
         fs::write(chat_dir(&root).join(GENERATION), b"partial").unwrap();
         assert!(dispatch_generation(&root).is_err());
+        assert_eq!(preflight_hold(&root), None);
+        fs::write(chat_dir(&root).join(HOLD), b"").unwrap();
+        assert_eq!(preflight_hold(&root), Some(true));
+        assert_eq!(preflight_hold(&other), Some(false));
     }
 
     #[test]

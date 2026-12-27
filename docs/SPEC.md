@@ -2585,6 +2585,13 @@ recreation. A backup without a primary requires a recovery check. The
 optional full `expected_revision` compares against HEAD only. A match
 cannot establish review, provenance or permission. A hold takes priority
 while independent read-only observations remain available.
+The hold_checks object reports conversation and, for a connected thread,
+project markers separately. True means held, false means clear and null
+means the marker or its history could not be verified. The top-level held
+value is true if either scope is held and false only if both applicable
+checks are clear. A hold or unknown hold history suppresses both device
+suggestion lists and reports comparison.blocked_by. Conflicts and missing
+capabilities remain visible. No preflight releases a hold or resumes work.
 
 To compare observations across hosts, call `preflight` on each candidate
 with the same relative module selector. The returned `module_key` identifies

@@ -770,7 +770,7 @@ pub fn dispatch(
             candidates,
             ..
         } => {
-            let held = checkpoint::held(&record.root(&base)).ok();
+            let root = record.root(&base);
             let repo = record.thread.repo.clone();
             drop(lock);
             if let Some(path) = &repo
@@ -778,12 +778,15 @@ pub fn dispatch(
             {
                 return Err("repository is no longer registered".into());
             }
+            let project = repo.as_deref().map(Path::new);
+            let (held, checks) = preflight::hold_checks(&root, project);
             let mut report = preflight::scoped(
-                repo.as_deref().map(Path::new),
+                project,
                 state_root.as_deref(),
                 expected_revision.as_deref(),
                 held,
             )?;
+            report["hold_checks"] = checks;
             preflight::reconcile(
                 &mut report,
                 state_root.as_deref(),

@@ -183,6 +183,28 @@ fn valid_revision(hash: &str) -> bool {
         && !hash.bytes().all(|b| b == b'0')
 }
 
+// Check the same two scopes as a delegated worker. A project-wide hold
+// must remain visible even after a conversation's own hold is released.
+pub(super) fn hold_checks(root: &Path, repo: Option<&Path>) -> (Option<bool>, Value) {
+    let conversation = super::checkpoint::preflight_hold(root);
+    let mut checks = json!({"conversation":conversation});
+    let Some(project) = repo else {
+        return (conversation, checks);
+    };
+    let project = if project == root {
+        conversation
+    } else {
+        super::checkpoint::preflight_hold(project)
+    };
+    checks["project"] = json!(project);
+    let effective = match (conversation, project) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
+        _ => None,
+    };
+    (effective, checks)
+}
+
 pub(super) fn reconcile(
     report: &mut Value,
     selector: Option<&str>,
@@ -197,7 +219,15 @@ pub(super) fn reconcile(
         if report["scope"] != "repository" {
             return Err("comparison requires a connected repository".into());
         }
-        report["comparison"] = candidates::compare(rows, &key, expected)?;
+        let mut comparison = candidates::compare(rows, &key, expected)?;
+        // Keep discrepancies and capability gaps available for diagnosis.
+        // No caller-supplied evidence can override a local stop.
+        if report["held"] != false {
+            comparison["read_indexes_to_recheck"] = json!([]);
+            comparison["complete_read_indexes_to_recheck"] = json!([]);
+            comparison["blocked_by"] = report["missing_capability"].clone();
+        }
+        report["comparison"] = comparison;
     }
     report["module_key"] = json!(key);
     Ok(())
