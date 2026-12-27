@@ -511,7 +511,7 @@ pub(super) fn has_checkout_marker(path: &Path) -> bool {
         && fs::symlink_metadata(path.join(".git")).is_ok_and(|m| m.is_dir() || m.is_file())
 }
 
-fn checkout_status(repo: Option<&str>) -> &'static str {
+pub(super) fn checkout_status(repo: Option<&str>, expected: Option<&str>) -> &'static str {
     let Some(repo) = repo else {
         return "not_connected";
     };
@@ -524,6 +524,13 @@ fn checkout_status(repo: Option<&str>) -> &'static str {
     }
     if matches.next().is_some() {
         return "unknown";
+    }
+    if let Some(expected) = expected {
+        return match checkout_origin(Path::new(repo)) {
+            Some(actual) if actual == expected => "origin_matches",
+            Some(_) => "origin_mismatch",
+            None => "origin_unverified",
+        };
     }
     if has_checkout_marker(Path::new(repo)) {
         "git_marker_present"
@@ -570,7 +577,7 @@ pub fn workspace(root: &Path) -> bool {
     root.parent() == Some(registry::pons_home().join("threads").as_path())
 }
 
-pub(crate) const PROMPT: &str = "Answer the person directly. Lead with the answer and match the requested detail. This is an independent conversation. If available, use pons_chat_threads with op snapshot to check conversation status or whether a linked checkout is present on this host. git_marker_present only confirms a registered path with a Git marker. It does not verify repository identity, permissions, changes or CI. For local revision, cached CI or permission questions call op project_check directly, optionally with expected_revision (full Git hash). This checks connected local HEAD and effective worker policy. Report cached_ci only as a timestamped observation for its exact revision. Null or restricted means unknown. Never attribute it to a mismatched requested revision. No live CI, working tree, account or remote verification. It cannot inspect file contents, other chats or unrelated workers. For an explicit request for independent coding work on the linked project, use op delegate with a self-contained task and a narrow list of relative file paths. Each worker requires owner approval. Do not include conversation history or secrets. Delegate unrelated tasks separately. already_pending means the original request is still being handled. Do not resubmit it or claim it started. Respect a denial. A launch is not completion. Worker counts describe recent visible runs. Finished includes failed and unconfirmed exits. A zero exit alone does not verify checks or landing. The owner receives the worker result here. Never claim to have inspected a repository or performed an action without evidence.";
+pub(crate) const PROMPT: &str = "Answer the person directly. Lead with the answer and match the requested detail. This is an independent conversation. If available, use pons_chat_threads with op snapshot to check conversation status or whether a linked checkout is present on this host. origin_matches confirms only local GitHub origin metadata. If origin_mismatch or origin_unverified, stop project work and explain that the target needs verification. git_marker_present only confirms a registered path with a Git marker. It does not verify repository identity, permissions, changes or CI. For local revision, cached CI or permission questions call op project_check directly, optionally with expected_revision (full Git hash). This checks connected local HEAD and effective worker policy. Report cached_ci only as a timestamped observation for its exact revision. Null or restricted means unknown. Never attribute it to a mismatched requested revision. No live CI, working tree, account or remote verification. It cannot inspect file contents, other chats or unrelated workers. For an explicit request for independent coding work on the linked project, use op delegate with a self-contained task and a narrow list of relative file paths. Each worker requires owner approval. Do not include conversation history or secrets. Delegate unrelated tasks separately. already_pending means the original request is still being handled. Do not resubmit it or claim it started. Respect a denial. A launch is not completion. Worker counts describe recent visible runs. Finished includes failed and unconfirmed exits. A zero exit alone does not verify checks or landing. The owner receives the worker result here. Never claim to have inspected a repository or performed an action without evidence.";
 
 pub fn worker_approval(root: &Path, request: crate::Request) -> Result<Value, String> {
     use crate::Request;
@@ -833,16 +840,17 @@ pub fn dispatch(
             if actor.is_some() && record.legacy_root.is_some() {
                 return Err("legacy decisions require the original project route".into());
             }
-            let mut evidence = match op {
-                Operation::Checkpoint { .. } => checkpoint::read(&root, repo),
-                Operation::Observe { .. } => checkpoint::observe(&root, repo),
-                Operation::Hold { .. } => checkpoint::hold(&root, repo),
-                Operation::ReleaseReviewed { cursor, .. } => {
-                    checkpoint::release_reviewed(&root, repo, &cursor)
-                }
-                Operation::ReleaseHold { .. } => checkpoint::release_hold(&root, repo),
+            use checkpoint::Action;
+            let action = match op {
+                Operation::Checkpoint { .. } => Action::Read,
+                Operation::Observe { .. } => Action::Observe,
+                Operation::Hold { .. } => Action::Hold,
+                Operation::ReleaseReviewed { ref cursor, .. } => Action::Release(Some(cursor)),
+                Operation::ReleaseHold { .. } => Action::Release(None),
                 _ => unreachable!(),
-            }?;
+            };
+            let mut evidence =
+                checkpoint::project(&root, repo, record.github_target.as_deref(), action)?;
             evidence["thread_id"] = json!(record.thread.thread_id);
             return Ok(evidence);
         }
@@ -893,7 +901,13 @@ pub fn dispatch(
             let thread = record.thread.clone();
             let root = record.root(&base);
             drop(lock);
-            return snapshot(&thread, &root, cursor.as_deref(), None);
+            return snapshot(
+                &thread,
+                &root,
+                record.github_target.as_deref(),
+                cursor.as_deref(),
+                None,
+            );
         }
         Operation::Send {
             message,
@@ -1319,7 +1333,13 @@ pub(super) async fn live_snapshot(
     let state = active_state(root, binding).await?;
     let turn = active_turn(&state, binding)?;
     let record = own_record(root)?;
-    snapshot(&record.thread, root, cursor, Some((binding, Some(turn))))
+    snapshot(
+        &record.thread,
+        root,
+        record.github_target.as_deref(),
+        cursor,
+        Some((binding, Some(turn))),
+    )
 }
 
 pub(super) fn own_snapshot(
@@ -1328,7 +1348,13 @@ pub(super) fn own_snapshot(
     cursor: Option<&str>,
 ) -> Result<Value, String> {
     let record = own_record(root)?;
-    snapshot(&record.thread, root, cursor, Some((binding, None)))
+    snapshot(
+        &record.thread,
+        root,
+        record.github_target.as_deref(),
+        cursor,
+        Some((binding, None)),
+    )
 }
 
 fn own_record(root: &Path) -> Result<Record, String> {
@@ -1452,6 +1478,7 @@ impl WorkerCounts {
 fn snapshot(
     thread: &Thread,
     root: &Path,
+    github_target: Option<&str>,
     cursor: Option<&str>,
     binding: Option<(&str, Option<u64>)>,
 ) -> Result<Value, String> {
@@ -1514,7 +1541,7 @@ fn snapshot(
             }
         }
     }
-    let checkout = checkout_status(thread.repo.as_deref());
+    let checkout = checkout_status(thread.repo.as_deref(), github_target);
     if let Some(turn) = bound_turn {
         // Never build owner-only rows, approval IDs or project identifiers
         // for a model. Only the redacted projection contributes to its cursor.
@@ -1933,8 +1960,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = pons_platform::paths::canonicalize(dir.path()).unwrap();
         let repo = registry::add(&root, Some("MarkerFixture")).unwrap().path;
-        let status = || checkout_status(Some(&repo));
-        assert_eq!(checkout_status(None), "not_connected");
+        let status = || checkout_status(Some(&repo), None);
+        assert_eq!(checkout_status(None, None), "not_connected");
         assert_eq!(status(), "unavailable");
         let marker = root.join(".git");
         fs::write(&marker, "gitdir: never-open-this").unwrap();
@@ -1942,7 +1969,20 @@ mod tests {
         fs::remove_file(&marker).unwrap();
         fs::create_dir(&marker).unwrap();
         assert_eq!(status(), "git_marker_present");
+        let expected = origin_key("example/project");
+        let pinned = || checkout_status(Some(&repo), Some(&expected));
+        assert_eq!(pinned(), "origin_unverified");
+        for (owner, result) in [("example", "origin_matches"), ("other", "origin_mismatch")] {
+            fs::write(
+                marker.join("config"),
+                format!("[remote \"origin\"]\nurl = https://github.com/{owner}/project.git"),
+            )
+            .unwrap();
+            assert_eq!(pinned(), result);
+            assert_eq!(status(), "git_marker_present");
+        }
         registry::remove(&root).unwrap();
+        assert_eq!(pinned(), "unregistered");
         assert_eq!(status(), "unregistered");
     }
 
@@ -2223,7 +2263,7 @@ mod tests {
         .unwrap();
         fs::create_dir_all(agents::agents_dir()).unwrap();
         agents::save_run(&run).unwrap();
-        let workers = || snapshot(&thread, &root, None, None).unwrap()["workers"].clone();
+        let workers = || snapshot(&thread, &root, None, None, None).unwrap()["workers"].clone();
         let launch = || worker_launch(root.clone(), "bound".into()).unwrap();
         assert!(worker_launch(root.clone(), "other".into()).is_none());
         assert_eq!(workers(), json!([]));

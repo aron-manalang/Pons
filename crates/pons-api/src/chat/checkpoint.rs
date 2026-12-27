@@ -139,7 +139,7 @@ pub(super) fn cached_ci(repo: &Path, sha: &str) -> Option<(trunk::Health, i64)> 
     recent_ci(&trunk::read_state(repo), sha, trunk::now())
 }
 
-fn current(root: &Path, repo: Option<&str>) -> Result<Snapshot, String> {
+fn current(root: &Path, repo: Option<&str>, verify_checkout: bool) -> Result<Snapshot, String> {
     // read_state() defaults on errors, which could incorrectly erase a hold
     // or report no pending decisions. Require a complete canonical snapshot.
     let bytes = fs::read(chat_dir(root).join("chat.json")).map_err(|_| "chat unavailable")?;
@@ -147,7 +147,7 @@ fn current(root: &Path, repo: Option<&str>) -> Result<Snapshot, String> {
     if Path::new(&state.repo) != root {
         return Err("conversation ownership mismatch".into());
     }
-    let source_revision = repo.and_then(head);
+    let source_revision = repo.filter(|_| verify_checkout).and_then(head);
     let ci = repo
         .zip(source_revision.as_deref())
         .and_then(|(repo, sha)| cached_ci(Path::new(repo), sha));
@@ -276,14 +276,19 @@ fn review_cursor(root: &Path, snapshot: &Snapshot) -> Result<String, String> {
     ))
 }
 
-enum Action<'a> {
+pub(super) enum Action<'a> {
     Read,
     Observe,
     Hold,
     Release(Option<&'a str>),
 }
 
-fn project(root: &Path, repo: Option<&str>, action: Action<'_>) -> Result<Value, String> {
+pub(super) fn project(
+    root: &Path,
+    repo: Option<&str>,
+    github_target: Option<&str>,
+    action: Action<'_>,
+) -> Result<Value, String> {
     let dir = chat_dir(root);
     // A lock separate from chat.json keeps catalog reads and turn delivery
     // independent. Read-only requests never replace pending recovery data.
@@ -301,10 +306,25 @@ fn project(root: &Path, repo: Option<&str>, action: Action<'_>) -> Result<Value,
             .map_err(|_| "cannot persist hold")?;
         rotate_generation(&dir)?;
     }
-    let mut now = current(root, repo)?;
+    // A different fork can have exactly the reviewed commit. Do not read
+    // HEAD or CI from it, even to refresh a previously saved checkpoint.
+    let target_issue = || {
+        github_target.and_then(|expected| {
+            match super::threads::checkout_status(repo, Some(expected)) {
+                "origin_matches" => None,
+                "origin_mismatch" => Some("origin_mismatch"),
+                _ => Some("origin_unverified"),
+            }
+        })
+    };
+    let issue = target_issue();
+    if issue.is_some() && matches!(action, Action::Release(_)) {
+        return Err("hold retained: verify the connected GitHub target".into());
+    }
+    let mut now = current(root, repo, issue.is_none())?;
     let prior = previous(&dir, &now)?;
     let interrupted = exists(&dir.join(PENDING))?;
-    let mismatch = prior.as_ref().is_some_and(|old| {
+    let mismatch = issue.is_some() || prior.as_ref().is_some_and(|old| {
         old.target != now.target
             || old.source_revision != now.source_revision
             || old.decisions_rev > now.decisions_rev
@@ -334,6 +354,9 @@ fn project(root: &Path, repo: Option<&str>, action: Action<'_>) -> Result<Value,
         now.held = false;
     }
     let mut blockers = Vec::new();
+    if let Some(problem) = issue {
+        blockers.push(problem);
+    }
     if now.held {
         blockers.push("owner_hold");
     }
@@ -367,11 +390,15 @@ fn project(root: &Path, repo: Option<&str>, action: Action<'_>) -> Result<Value,
     // An explicit refresh can bind a new checkout to the same held thread.
     // Keep the old evidence and any interrupted write, never adopt a partial
     // snapshot or turn an unknown deployed revision into a known one.
-    let refresh = matches!(action, Action::Observe)
+    let refresh = issue.is_none()
+        && matches!(action, Action::Observe)
         && prior
             .as_ref()
             .is_none_or(|old| old.decisions_rev <= now.decisions_rev && (!old.held || now.held))
         && (repo.is_none() || now.source_revision.is_some());
+    if issue.is_none() && target_issue().is_some() {
+        return Err("GitHub target changed during checkpoint verification".into());
+    }
     if refresh && (interrupted || mismatch) {
         let backup = dir.join(format!("checkpoint-recovery-{}", super::new_session_id()));
         fs::create_dir(&backup).map_err(|_| "cannot preserve checkpoint history")?;
@@ -417,29 +444,34 @@ fn project(root: &Path, repo: Option<&str>, action: Action<'_>) -> Result<Value,
     }))
 }
 
+#[cfg(test)]
 pub(crate) fn read(root: &Path, repo: Option<&str>) -> Result<Value, String> {
-    project(root, repo, Action::Read)
+    project(root, repo, None, Action::Read)
 }
 
+#[cfg(test)]
 pub(crate) fn observe(root: &Path, repo: Option<&str>) -> Result<Value, String> {
-    project(root, repo, Action::Observe)
+    project(root, repo, None, Action::Observe)
 }
 
+#[cfg(test)]
 pub(crate) fn hold(root: &Path, repo: Option<&str>) -> Result<Value, String> {
-    project(root, repo, Action::Hold)
+    project(root, repo, None, Action::Hold)
 }
 
 /// Called only on an explicit owner action. Clearing a hold is not resuming.
+#[cfg(test)]
 pub(crate) fn release_hold(root: &Path, repo: Option<&str>) -> Result<Value, String> {
-    project(root, repo, Action::Release(None))
+    project(root, repo, None, Action::Release(None))
 }
 
+#[cfg(test)]
 pub(crate) fn release_reviewed(
     root: &Path,
     repo: Option<&str>,
     cursor: &str,
 ) -> Result<Value, String> {
-    project(root, repo, Action::Release(Some(cursor)))
+    project(root, repo, None, Action::Release(Some(cursor)))
 }
 
 #[cfg(test)]

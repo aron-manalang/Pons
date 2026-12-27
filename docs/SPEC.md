@@ -2263,7 +2263,12 @@ from local checkout availability. The checkout field reports
 `not_connected`, `unregistered`, `unknown`, `unavailable` or
 `git_marker_present`. Only a unique exact registry path that still
 resolves to itself is probed. A regular .git file or directory suffices
-for presence. No pointer contents are read. This never establishes
+for presence. For a qualified connection the snapshot reports
+`origin_matches`, `origin_mismatch` or `origin_unverified` when registered.
+These labels affect both snapshot cursors without exposing the origin URL.
+A changed or unreadable origin blocks checkpoint refresh and hold release
+even at the same commit. The owner may still place a hold, inspect earlier
+evidence and stop an existing worker. No pointer contents are read. This never establishes
 repository identity, permissions or a clean tree. Changes invalidate the
 owner snapshot cursor. The active chat projection omits transcript,
 identifiers, paths, approval handles and worker details. For explicitly
