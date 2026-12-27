@@ -18,7 +18,7 @@ fn visibility(error: &io::Error) -> &'static str {
 
 /// Read only small regular Git metadata files below this checkout. Worktree
 /// pointers, links, oversized files and unsupported ref formats stay unknown.
-fn git_text(root: &Path, relative: &str, limit: u64) -> io::Result<String> {
+pub(super) fn git_text(root: &Path, relative: &str, limit: u64) -> io::Result<String> {
     let mut path = root.join(".git");
     for part in relative.split('/') {
         if !fs::symlink_metadata(&path)?.is_dir()

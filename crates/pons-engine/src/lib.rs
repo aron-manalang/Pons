@@ -49,7 +49,9 @@ pub mod timing;
 mod undo;
 mod unland;
 
-pub use bridge::{AdoptOutcome, AdoptedMerge, FetchOutcome, PushOutcome, RemoteStatus, git_remote};
+pub use bridge::{
+    AdoptOutcome, AdoptedMerge, FetchOutcome, PushOutcome, RemoteStatus, git_remote, github_origin,
+};
 pub use checks::{
     CheckPlan, TestOutcome, broker_prompt, discard_plan, run_checks, run_checks_in,
     run_command_check,

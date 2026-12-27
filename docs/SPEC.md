@@ -2294,7 +2294,17 @@ sessions and returns them in chronological order.
 A direct “work on NAME”, “I want to work on NAME” or “connect repository
 NAME” instruction on create or send can associate an
 existing checkout by exact, case-insensitive registry name on that host.
-The daemon resolves the request for all clients. Only authorized entries participate. Offline duplicates count toward
+The daemon resolves the request for all clients. Only authorized entries participate.
+For an explicit owner/repo or HTTPS GitHub repository link, Pons compares
+the full name with local origin metadata in registered checkouts. It reads
+at most 256 KiB of ordinary Git config, without includes, URL rewrites,
+alternate push URLs, worktree pointers or network access. A display name
+alone cannot establish this match. The catalog stores a fingerprint of the
+requested identity with the committed send. Preflight and conversation
+worker launch recheck that identity. This does not verify a GitHub login,
+remote access or the effective push destination. A conflicting explicit
+target cannot silently use the connected checkout.
+Offline duplicates count toward
 ambiguity. A missing checkout leaves planning available. Conflicts and
 multiple matches require explicit selection. A receipt retry never reroutes
 the original request. This association conveys no execution authority.

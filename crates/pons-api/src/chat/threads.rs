@@ -108,6 +108,8 @@ struct Thread {
 
 #[derive(Serialize, Deserialize)]
 struct Record {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    github_target: Option<String>,
     thread: Thread,
     // Keep only a fingerprint of the original arguments, even after rename/connect.
     creation: Option<(String, String)>,
@@ -177,6 +179,8 @@ fn invalid_earlier_ids(records: &[Record]) -> std::collections::HashSet<&str> {
 /// resolve a name again after a crash or copy the message into this record.
 #[derive(Serialize, Deserialize)]
 struct PendingSend {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    github_target: Option<String>,
     key: String,
     digest: String,
     id: u64,
@@ -223,6 +227,9 @@ impl Record {
 
     fn finish_send(&mut self) {
         if let Some(pending) = self.pending_send.take() {
+            if pending.github_target.is_some() {
+                self.github_target = pending.github_target;
+            }
             if pending.repo.is_some() {
                 self.thread.repo = pending.repo;
             }
@@ -350,14 +357,7 @@ fn automatic_title(message: &str) -> String {
     title
 }
 
-/// Only a direct instruction can associate a registered checkout. A display
-/// name never proves an account, so a qualified reference must match in full.
-/// This selects metadata only and cannot authorize any subsequent tool call.
-fn work_target(
-    text: &str,
-    connected: Option<&str>,
-    authorized: &dyn Fn(&str) -> bool,
-) -> Result<Option<String>, String> {
+fn requested_target(text: &str) -> Option<&str> {
     let prefixes = [
         "i want to work on ",
         "work on ",
@@ -367,15 +367,18 @@ fn work_target(
         "connect repo ",
         "connect ",
     ];
-    let Some(rest) = prefixes.iter().find_map(|p| {
+    let rest = prefixes.iter().find_map(|p| {
         text.get(..p.len())
             .filter(|s| s.eq_ignore_ascii_case(p))
             .map(|_| &text[p.len()..])
-    }) else {
-        return Ok(None);
-    };
+    })?;
     // Preserve dots inside names such as example.org. Questions and casual
     // mentions never become a binding. No account or path suffix matching.
+    let github = rest.strip_prefix("https://github.com/");
+    if github.is_none() && rest.split_whitespace().next()?.contains("://") {
+        return None;
+    }
+    let rest = github.unwrap_or(rest);
     let name = rest.split([':', ',', '\n']).next().unwrap_or_default();
     let name = name
         .split_once(". ")
@@ -387,13 +390,90 @@ fn work_target(
             .chars()
             .all(|c| c.is_alphanumeric() || "-_./ ".contains(c))
     {
-        return Ok(None);
+        return None;
     }
+    let name = name.strip_suffix('/').unwrap_or(name);
+    if github.is_some() && !name.contains('/') {
+        return None;
+    }
+    if name.contains('/')
+        && (name.split('/').count() != 2
+            || name.contains(' ')
+            || name.split('/').any(str::is_empty))
+    {
+        return None;
+    }
+    Some(if github.is_some() {
+        name.strip_suffix(".git").unwrap_or(name)
+    } else {
+        name
+    })
+}
+
+fn origin_key(name: &str) -> String {
+    fingerprint(&format!("github.com/{}", name.to_ascii_lowercase()))
+}
+
+fn requested_origin(text: &str) -> Option<String> {
+    requested_target(text)
+        .filter(|n| n.contains('/'))
+        .map(origin_key)
+}
+
+fn checkout_origin(root: &Path) -> Option<String> {
+    if !has_checkout_marker(root) {
+        return None;
+    }
+    let config = preflight::git_text(root, "config", 256 * 1024).ok()?;
+    pons_engine::github_origin(&config).map(|slug| origin_key(&slug))
+}
+
+// Only a direct instruction can associate an authorized checkout.
+// A qualified display name alone never proves repository ownership.
+fn work_target(
+    text: &str,
+    connected: Option<&str>,
+    authorized: &dyn Fn(&str) -> bool,
+) -> Result<Option<String>, String> {
+    let Some(name) = requested_target(text) else {
+        return Ok(None);
+    };
     let repos = registry::list().map_err(|_| "cannot read repository registry")?;
-    let candidates: Vec<_> = repos
-        .iter()
-        .filter(|r| r.name.eq_ignore_ascii_case(name) && authorized(&r.path))
-        .collect();
+    let candidates: Vec<_> = if name.contains('/') {
+        let key = origin_key(name);
+        if let Some(path) = connected {
+            if !authorized(path)
+                || !repos.iter().any(|r| r.path == path)
+                || checkout_origin(Path::new(path)).as_ref() != Some(&key)
+            {
+                return Err("The connected checkout does not verify this GitHub target. Select the intended project in a separate chat.".into());
+            }
+            return Ok(Some(path.into()));
+        }
+        let leaf = name.rsplit('/').next().unwrap_or_default();
+        let mut unresolved = false;
+        let hits: Vec<_> = repos
+            .iter()
+            .filter(|r| authorized(&r.path))
+            .filter(|r| match checkout_origin(Path::new(&r.path)) {
+                Some(actual) => actual == key,
+                None => {
+                    unresolved |=
+                        r.name.eq_ignore_ascii_case(name) || r.name.eq_ignore_ascii_case(leaf);
+                    false
+                }
+            })
+            .collect();
+        if unresolved && !hits.is_empty() {
+            return Err("Another matching checkout could not be verified. Connect the intended checkout first.".into());
+        }
+        hits
+    } else {
+        repos
+            .iter()
+            .filter(|r| r.name.eq_ignore_ascii_case(name) && authorized(&r.path))
+            .collect()
+    };
     if candidates.is_empty()
         || candidates
             .iter()
@@ -468,6 +548,7 @@ fn import(records: &mut Vec<Record>, root: PathBuf, title: String, repo: Option<
         return;
     }
     records.push(Record {
+        github_target: None,
         thread: Thread {
             origin: None,
             thread_id: new_session_id(),
@@ -651,6 +732,7 @@ pub fn dispatch(
         let repo = work_target(text, repo.as_deref(), authorized)?.or(repo);
         let title = automatic_title(text);
         let record = Record {
+            github_target: repo.as_ref().and_then(|_| requested_origin(text)),
             thread: Thread {
                 origin: request_id
                     .strip_prefix("discord:v1:")
@@ -779,6 +861,11 @@ pub fn dispatch(
                 return Err("repository is no longer registered".into());
             }
             let project = repo.as_deref().map(Path::new);
+            if let Some(expected) = &record.github_target
+                && project.and_then(checkout_origin).as_ref() != Some(expected)
+            {
+                return Err("connected GitHub target changed or unavailable".into());
+            }
             let (held, checks) = preflight::hold_checks(&root, project);
             let mut report = preflight::scoped(
                 project,
@@ -844,12 +931,25 @@ pub fn dispatch(
                     return Ok(*id);
                 }
                 let record = &mut records[index];
+                if let Some(expected) = &record.github_target
+                    && requested_target(text).is_some()
+                    && record
+                        .thread
+                        .repo
+                        .as_deref()
+                        .and_then(|p| checkout_origin(Path::new(p)))
+                        .as_ref()
+                        != Some(expected)
+                {
+                    return Err("The connected GitHub target changed or is unavailable. Start a new chat to use another checkout.".into());
+                }
                 let repo = work_target(text, record.thread.repo.as_deref(), authorized)?;
                 selection::select(chat, &root, &options, &from)?;
                 let (id, _) = send_in(chat, &options, &from, vec![])?;
                 let title = record.first_title(id, text);
                 if !record.activated || repo.is_some() || title.is_some() {
                     record.pending_send = Some(PendingSend {
+                        github_target: repo.as_ref().and_then(|_| requested_origin(text)),
                         key: key.clone(),
                         digest: digest.clone(),
                         id,
@@ -1775,6 +1875,7 @@ mod tests {
             since: None,
         };
         staged.last_mut().unwrap().pending_send = Some(PendingSend {
+            github_target: None,
             key: fingerprint(&request_id),
             digest: fingerprint(message),
             id: 1,
@@ -1843,6 +1944,64 @@ mod tests {
         assert_eq!(status(), "git_marker_present");
         registry::remove(&root).unwrap();
         assert_eq!(status(), "unregistered");
+    }
+
+    #[test]
+    fn qualified_target_requires_one_authorized_github_origin() {
+        let _guard = super::super::tests::general_lock();
+        super::super::tests::temp_home();
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let register = |dir: &Path, owner: &str| {
+            let root = fs::canonicalize(dir).unwrap();
+            fs::create_dir(root.join(".git")).unwrap();
+            fs::write(
+                root.join(".git/config"),
+                format!("[remote \"origin\"]\nurl = git@github.com:{owner}/Fixture98.git\n"),
+            )
+            .unwrap();
+            registry::add(&root, Some("Fixture98")).unwrap().path
+        };
+        let first = register(a.path(), "alpha");
+        let other = register(b.path(), "beta");
+        for msg in [
+            "Work on ALPHA/Fixture98: test",
+            "connect https://github.com/alpha/Fixture98.git",
+        ] {
+            assert_eq!(
+                work_target(msg, None, &|_| true).unwrap().as_ref(),
+                Some(&first)
+            );
+            assert!(work_target(msg, Some(&other), &|_| true).is_err());
+            assert_eq!(work_target(msg, None, &|p| p == other).unwrap(), None);
+        }
+        let msg = "Work on alpha/Fixture98";
+        let config = b.path().join(".git/config");
+        fs::write(
+            &config,
+            "[remote \"origin\"]\nurl = https://github.com/alpha/Fixture98",
+        )
+        .unwrap();
+        assert!(work_target(msg, None, &|_| true).is_err());
+        assert_eq!(
+            work_target(msg, Some(&first), &|_| true).unwrap(),
+            Some(first)
+        );
+        for extra in [
+            "url = https://github.com/beta/Fixture98",
+            "pushurl = other",
+            "[include]\npath = unknown",
+            "[url \"x\"]\ninsteadOf = https://github.com/",
+        ] {
+            fs::write(
+                &config,
+                format!("[remote \"origin\"]\nurl = https://github.com/alpha/Fixture98\n{extra}"),
+            )
+            .unwrap();
+            assert!(checkout_origin(b.path()).is_none());
+        }
+        registry::remove(a.path()).unwrap();
+        registry::remove(b.path()).unwrap();
     }
 
     #[test]

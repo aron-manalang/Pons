@@ -220,6 +220,12 @@ impl Launch {
                     && r.thread.repo.as_deref() == Some(&name)
             })
             .ok_or("select an active independent conversation connected to this checkout")?;
+        if let Some(expected) = &record.github_target
+            && (config.remote.as_deref().is_some_and(|r| r != "origin")
+                || checkout_origin(repo).as_ref() != Some(expected))
+        {
+            return Err("connected GitHub target changed or unavailable".into());
+        }
         let root = record.root(&base);
         if !workspace(&root) || !root.is_dir() {
             return Err("conversation unavailable".into());

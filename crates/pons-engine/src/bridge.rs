@@ -1373,6 +1373,42 @@ fn symbolic_head(root: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// Extract only a conventional GitHub origin from already bounded local
+/// config. Never follow includes, URL redirects or alternate push targets.
+pub fn github_origin(config: &str) -> Option<String> {
+    let parsed = gix::config::File::try_from(config).ok()?;
+    if ["include", "includeIf", "url"]
+        .iter()
+        .any(|key| parsed.sections_by_name(key).is_some())
+        || parsed.raw_values("remote.origin.pushurl").is_ok()
+    {
+        return None;
+    }
+    let urls = parsed.raw_values("remote.origin.url").ok()?;
+    let [url] = urls.as_slice() else { return None };
+    let url = std::str::from_utf8(url).ok()?;
+    let slug = [
+        "https://github.com/",
+        "git@github.com:",
+        "ssh://git@github.com/",
+    ]
+    .into_iter()
+    .find_map(|prefix| url.strip_prefix(prefix))?
+    .trim_end_matches('/');
+    let slug = slug.strip_suffix(".git").unwrap_or(slug);
+    let (owner, repo) = slug.split_once('/')?;
+    if [owner, repo].iter().any(|part| {
+        part.is_empty()
+            || matches!(*part, "." | "..")
+            || !part
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+    }) {
+        return None;
+    }
+    Some(slug.to_owned())
+}
+
 /// A repo's git remote and its URL, found without opening the repo: the one
 /// `.pons/config.toml` names, else `origin`, else the first remote. Reads git
 /// config only (no network), so listings can call it for every repo. `None`
