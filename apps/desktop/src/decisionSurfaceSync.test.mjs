@@ -147,6 +147,7 @@ test('phone: dismiss acknowledges its reply even while an older poll is in fligh
     '../lib/session': { useClient: () => client, useSession: () => session, canWrite: () => true },
     '../lib/hooks': { usePoll: () => ({ data: [] }) },
     '../lib/chat': chatModule,
+    '../lib/inboxRequests': await import('../../mobile/lib/inboxRequests.ts'),
     '../components/Chat': { ChatView: 'chat' },
     '../components/Decisions': { Decisions: 'decisions' },
   });
@@ -162,7 +163,12 @@ test('phone: dismiss acknowledges its reply even while an older poll is in fligh
     hooks.deregister();
     chatModule.useFollowChat = (...args) => (followed = useFollowChat(...args));
     const { default: MainChat } = await import(h.url);
-    const render = () => h.render(() => MainChat());
+    // The host guard now renders the keyed chat session as a child.
+    const render = () => h.render(() => {
+      const session = MainChat();
+      assert.equal(session.type.name, 'ChatSession');
+      return session.type(session.props);
+    });
     render();
     await tick();
     render();

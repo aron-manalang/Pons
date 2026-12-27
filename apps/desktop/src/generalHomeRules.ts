@@ -67,8 +67,8 @@ const isWindows = (m: HomeMachine) => m.os?.toLowerCase() === "windows";
  * one's, whichever that one is. They're different chats, each with its own decisions. */
 export function generals<M extends HomeMachine>(machines: M[] | null, general: General<M> | null): { repo: string; name: string }[] {
   const others = (machines ?? []).filter((m) => !m.this && !m.removed && up(m) && !isWindows(m))
-    .map((m) => ({ repo: machineRepo(m.id, GENERAL), name: `General · ${m.name}` }));
-  return [{ repo: GENERAL, name: general?.home ? "General · This computer" : "General" }, ...others]
+    .map((m) => ({ repo: machineRepo(m.id, GENERAL), name: `Earlier conversations · ${m.name}` }));
+  return [{ repo: GENERAL, name: general?.home ? "Earlier conversations · This computer" : "Earlier conversations" }, ...others]
     .sort((a, b) => Number(b.repo === general?.repo) - Number(a.repo === general?.repo));
 }
 
@@ -77,4 +77,14 @@ export function homeChoices<M extends HomeMachine>(machines: M[]): M[] {
   const can = machines.filter((m) => m.general_home || (m.one_general && !m.removed
     && m.state !== "excluded" && m.state !== "refused" && !isWindows(m)));
   return can.some((m) => !m.this) ? can.sort((a, b) => Number(b.this) - Number(a.this)) : [];
+}
+
+// Only a settled, explicitly empty history is disposable. Older daemons
+// omit history_only, as do current hosts with pending work or decisions.
+export function showEarlierHistory(
+  status: { history_only?: boolean; last_seq: number; turns: number; session_id: string | null } | null,
+  draft: string,
+): boolean {
+  return !!draft || (!!status && (status.history_only !== true || status.last_seq !== 0
+    || status.turns !== 0 || status.session_id !== null));
 }

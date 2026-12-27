@@ -10,8 +10,8 @@ import { ConversationRows, ConversationView, NewChat } from "./views/Conversatio
 import { GeneralChat } from "./views/ChatTab";
 import { openCount, type ChatDecisionsState } from "./decisionRules";
 import { useGeneral } from "./generalHome";
-import { generals } from "./generalHomeRules";
-import { rememberGeneralChat, useGeneralSetup, useSetupChecks } from "./generalSetup";
+import { generals, showEarlierHistory } from "./generalHomeRules";
+import { readDraft } from "./views/ChatComposer";
 import { DecisionsPage, DecisionsRow, NO_CHAT, useDecisions, useReportDecisions } from "./views/Decisions";
 import { WaitingMark } from "./views/WaitingList";
 import { normalizeTab, RepoView, type RepoTab } from "./views/RepoView";
@@ -154,8 +154,9 @@ export function App() {
   const generalChats = generals(machines, general);
   const generalRepo = general?.repo ?? GENERAL_CHAT;
   // Remote histories and older hosts without a catalog still need inbox polling.
-  const pollLocalHistory = !!catalog.error || route?.kind === "general"
-    || threads.some((t) => t.legacy_route === GENERAL_CHAT);
+  const catalogHistory = threads.some((t) => t.legacy_route === GENERAL_CHAT);
+  const localDraft = readDraft(GENERAL_CHAT);
+  const pollLocalHistory = !!catalog.error || route?.kind === "general" || catalogHistory || !!localDraft;
 
   return (
     <div className={`app ${overlayTitleBar ? "overlay-titlebar" : ""} ${sidebar.hidden ? "sidebar-hidden" : ""}`}>
@@ -192,20 +193,17 @@ export function App() {
           openAddPage={() => go({ kind: "add" })}
         />
         <div className="side-scroll" data-tour="projects">
-          {[...new Set([generalRepo, ...generalChats.map((g) => g.repo)])]
-            .filter((repo) => repo !== GENERAL_CHAT || pollLocalHistory)
-            .map((repo) => (
-            <GeneralRow key={repo} repo={repo} one={repo === generalRepo} known={!!general} active={route?.kind === "general"}
-              chat={route?.kind === "general" ? route.chat : undefined} go={go} hidden={!!query.trim() || !catalog.error || !!catalog.data} reportDecisions={decisions.report} />
-          ))}
           <DecisionsRow open={undecided} active={route?.kind === "decisions"} go={go} />
           <div className="side-results">
           <ConversationRows threads={threads} route={route} query={query} go={go} />
-          {catalog.data && generalChats.filter((g) => isRemote(g.repo) && matchesSearch(g.name, query)).map((g) => (
-            <button key={g.repo} className="side-item" onClick={() => go({ kind: "general", chat: g.repo })}>
-              <span className="grow">Earlier conversations · {repoMachine(machines, g.repo)?.name}</span>
-            </button>
-          ))}
+          {[...new Set([generalRepo, ...generalChats.map((g) => g.repo)])]
+            .filter((repo) => repo !== GENERAL_CHAT || pollLocalHistory)
+            .map((repo) => (
+              <HistoryRow key={repo} repo={repo} query={query} go={go} reportDecisions={decisions.report}
+                active={route?.kind === "general" && (route.chat ?? generalRepo) === repo}
+                fallback={repo === GENERAL_CHAT && !catalogHistory && (!!catalog.error || !!localDraft)}
+                primary={repo === generalRepo} />
+            ))}
           {sorted.map((repo, i) => (
             <RepoGroup
               dragging={drag.dragging === repo.path}
@@ -309,59 +307,44 @@ export function App() {
   );
 }
 
-/** The general chat's row (L112), pinned above the projects: like a project
- * row (running dot, queued count) with what it watches on a second line, but not draggable, with no lanes or + New lane.
- * It may live on another computer (L117), which it then says. The other
- * computers' own Generals have one each too, out of sight, which report their
- * decisions. */
-function GeneralRow({ repo, one, known, active, chat: opened, go, hidden, reportDecisions }: {
+/** Keep decision polling independent of sidebar search and visibility.
+ * The catalog already renders local history on current hosts. */
+function HistoryRow({ repo, active, go, query, fallback, primary, reportDecisions }: {
   repo: string;
-  /** The one that General opens. */
-  one: boolean;
-  /** Whether it's known which that is. */
-  known: boolean;
   active: boolean;
-  /** The certain computer's that's open (see Route). */
-  chat?: string;
   go: (r: Route) => void;
-  /** Out of sight during a sidebar search; it still reports its decisions. */
-  hidden: boolean;
+  query: string;
+  fallback: boolean;
+  primary: boolean;
   reportDecisions: (repo: string, state: ChatDecisionsState | null) => void;
 }) {
-  const here = known && repo === GENERAL_CHAT;
   const machine = useRepoMachine(repo);
   const away = machine?.away ?? null;
-  const chat = usePoll(() => api.chatStatus(repo).then((s) => (repo === GENERAL_CHAT ? rememberGeneralChat(s) : s)), [repo], 5000);
+  const chat = usePoll(() => api.chatStatus(repo), [repo], 5000);
   useRepoEvents(repo, () => void chat.reload(), chat.data?.repo);
   useReportDecisions(repo, away ? NO_CHAT : chat, reportDecisions);
-  useSetupChecks(active, one && (here || (known && opened === GENERAL_CHAT)));
-  const setup = useGeneralSetup();
-  if (hidden || !one) return null;
-  const status = known ? chat.data : null;
+  if (!fallback && (!machine || away)) return null;
+  const status = chat.data;
+  const draft = readDraft(repo);
+  if (!showEarlierHistory(status, draft) && !chat.error) return null;
+  const label = machine ? `Earlier conversations · ${machine.name}` : "Earlier conversations";
+  if (!matchesSearch(label, query)) return null;
   const watches = status?.watches ?? [];
   return (
-    <div style={{ marginBottom: 6 }} className="repo-group general-group">
-      <button
-        className={`side-item repo-row ${active ? "active" : ""}`}
-        onClick={() => go({ kind: "general" })}
-        title={`A chat not tied to a project: general questions, looking across projects, starting work in a named repo.\nIt works in ~/.pons/general${machine ? ` on ${machine.name}` : ""}.`}
-      >
-        <span className="side-icon faint"><ChatIcon /></span>
-        <span className="grow general-label">
-          <span>General</span>
-          {here && setup.left ? <span className="general-status">Set up</span> : watches.length > 0 && (
-            <span className="general-status" title={watches.map((w) => `${w.repos.map(watchedName).join(", ")}: ${w.instructions}`).join("\n")}>
-              Watching {[...new Set(watches.flatMap((w) => w.repos.map(watchedName)))].join(", ")}
-            </span>
-          )}
-        </span>
-        {machine && <span className="meta machine-label" title={`General is on ${machine.name}`}>{machine.name}</span>}
-        {away && <span className="meta">{away}</span>}
-        <WaitingMark />
-        {!away && status?.queued ? <span className="meta" title="Messages waiting for the general chat">{status.queued} queued</span> : null}
-        {!away && status?.running && <span className="dot pulse" title="The general chat is working" />}
-      </button>
-    </div>
+    <button type="button" className={`side-item ${active ? "active" : ""}`}
+      onClick={() => go({ kind: "general", chat: repo })} title={chat.error || label}>
+      <span className="side-icon faint"><ChatIcon /></span>
+      <span className="grow general-label">
+        <span>{label}</span>
+        {watches.length > 0 && <span className="general-status">
+          Watching {[...new Set(watches.flatMap((w) => w.repos.map(watchedName)))].join(", ")}
+        </span>}
+      </span>
+      {draft && <span className="meta">Draft</span>}
+      {fallback && primary && <WaitingMark />}
+      {status?.queued ? <span className="meta">{status.queued} queued</span> : null}
+      {status?.running && <span className="dot pulse" title="Running" />}
+    </button>
   );
 }
 

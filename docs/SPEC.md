@@ -8300,6 +8300,12 @@ contacts the CI provider.
 
 ### Earlier conversations (#312)
 
+Desktop uses the existing status poll for remote history and the local
+fallback when the catalog is unavailable. A settled, empty history without
+a session or draft has no shortcut. Older hosts and active work retain
+access. Each shortcut opens the exact computer shown, even when the
+preferred computer changes. The sidebar no longer probes General setup.
+
 Desktop and phone load legacy General history through chat_log. The daemon
 returns history_only for a settled legacy session. A running or queued turn,
 session handoff, watch, relay awaiting a reply, task, shell, decision, approval,

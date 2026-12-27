@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { forNowLeft, generalOf, generals, homeChoices } from './generalHomeRules.ts';
+import { forNowLeft, generalOf, generals, homeChoices, showEarlierHistory } from './generalHomeRules.ts';
 import { GENERAL, machineRepo } from './machineRoute.ts';
 
 const machine = (id, o = {}) => ({ id, name: id, this: false, online: true, state: 'connected', os: 'macos', one_general: true, general_home: false, ...o });
@@ -59,15 +59,15 @@ test('this computer\'s for now, until asked to go back', () => {
 
 test('every General that can be asked, once each, the one first', () => {
   const list = (machines, forNow = null) => generals(machines, generalOf(machines, forNow));
-  assert.deepEqual(list(null), [{ repo: GENERAL, name: 'General' }]);
-  assert.deepEqual(list([book]), [{ repo: GENERAL, name: 'General' }]);
-  const here = { repo: GENERAL, name: 'General · This computer' };
-  const minis = { repo: there, name: 'General · nMini' };
+  assert.deepEqual(list(null), [{ repo: GENERAL, name: 'Earlier conversations' }]);
+  assert.deepEqual(list([book]), [{ repo: GENERAL, name: 'Earlier conversations' }]);
+  const here = { repo: GENERAL, name: 'Earlier conversations · This computer' };
+  const minis = { repo: there, name: 'Earlier conversations · nMini' };
   assert.deepEqual(list([book, mini]), [minis, here]);
   assert.deepEqual(list([book, mini], { home: 'nMini', back: false }), [here, minis]);
-  assert.deepEqual(list([{ ...book, general_home: true }, machine('nMini')]), [{ repo: GENERAL, name: 'General' }, minis]);
+  assert.deepEqual(list([{ ...book, general_home: true }, machine('nMini')]), [{ repo: GENERAL, name: 'Earlier conversations' }, minis]);
   // An older Pons has one of its own too.
-  assert.deepEqual(list([book, machine('nMini', { one_general: false })]), [{ repo: GENERAL, name: 'General' }, minis]);
+  assert.deepEqual(list([book, machine('nMini', { one_general: false })]), [{ repo: GENERAL, name: 'Earlier conversations' }, minis]);
   // Not those that can't be asked, or run none.
   assert.deepEqual(list([book, { ...mini, ...away }, machine('nPc', { os: 'Windows' }), machine('nShared', { state: 'excluded' }),
     machine('nNo', { state: 'refused' }), machine('nNew', { state: 'connecting' }), machine('nGone', { removed: true })]), [here]);
@@ -84,4 +84,15 @@ test('where General can live', () => {
   assert.deepEqual(ids([book, mini, machine('nShared', { state: 'excluded' }), machine('nGone', { removed: true }), machine('nOld', { one_general: false })]), ['nBook', 'nMini']);
   // The home is listed whatever became of it, so that it can be changed.
   assert.deepEqual(ids([book, { ...mini, state: 'refused' }]), ['nBook', 'nMini']);
+});
+
+test('empty settled history stays hidden, drafts, older hosts and active work remain reachable', () => {
+  const empty = { history_only: true, last_seq: 0, turns: 0, session_id: null };
+  assert.equal(showEarlierHistory(null, ''), false);
+  assert.equal(showEarlierHistory(empty, ''), false);
+  assert.equal(showEarlierHistory(empty, 'draft'), true);
+  for (const state of [{ history_only: undefined }, { history_only: false }, { last_seq: 2 },
+    { turns: 1 }, { session_id: 'saved' }]) {
+    assert.equal(showEarlierHistory({ ...empty, ...state }, ''), true);
+  }
 });
