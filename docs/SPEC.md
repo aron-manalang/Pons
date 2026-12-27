@@ -8269,7 +8269,11 @@ starts share six launch or running slots per Pons home. Waiting chats take
 turns, FIFO within each chat. The private queue stores hashed chat identities
 and lock numbers only. A cancelled or dead caller loses its reservation.
 A queued follower checks only the first waiting ticket while that caller
-is alive. New arrivals and elections still discard stale entries before
+is alive. The head refreshes the gate timestamp each time it polls.
+After three seconds observing the same head and unchanged timestamp,
+another chat can move that conversation to the back. Its tickets remain
+reserved in order. Resuming still requires a valid request and available
+capacity. New arrivals and elections still discard stale entries before
 counting or reserving capacity. At most 64 tickets can be active.
 The wait ends after 30 seconds or earlier on expiry or revocation. No lane
 is created on timeout. Retry explicitly. Existing work is never preempted.

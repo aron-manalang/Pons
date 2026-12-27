@@ -2,7 +2,7 @@
 //! process competes on the same short election, never on a provider call.
 use super::*;
 use pons_platform::private;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const LIMIT: usize = 6;
 const MAX_TICKETS: usize = 64;
@@ -28,10 +28,33 @@ fn elect(queue: &mut [Ticket], slot: usize, live: impl FnOnce() -> usize) -> boo
     true
 }
 
+const STALL: Duration = Duration::from_secs(3);
+
+struct Claim {
+    slot: usize,
+    lock: fs::File,
+    observed: Option<(usize, SystemTime, Instant)>,
+}
+
+impl Claim {
+    // Compare pulses for equality only. Measure inactivity on our own
+    // monotonic clock, never by subtracting timestamps from wall time.
+    fn stalled(&mut self, head: usize, pulse: SystemTime, now: Instant) -> bool {
+        if let Some((slot, last, since)) = self.observed
+            && slot == head
+            && last == pulse
+        {
+            return now.duration_since(since) >= STALL;
+        }
+        self.observed = Some((head, pulse, now));
+        false
+    }
+}
+
 fn poll(
     dir: &Path,
     owner: &str,
-    claim: &mut Option<(usize, fs::File)>,
+    claim: &mut Option<Claim>,
     live: impl FnOnce() -> usize,
 ) -> std::io::Result<bool> {
     let gate = private::append(&dir.join("gate"))?;
@@ -51,13 +74,21 @@ fn poll(
     // that ticket instead of locking every file on every follower poll.
     // Arrivals, the head and anyone observing a dead head still reap all
     // tickets under the gate before allocating or counting capacity.
-    if let Some((slot, _)) = claim.as_ref()
+    let mut stalled = None;
+    if let Some(waiter) = claim.as_mut()
         && let Some(head) = queue.iter().find(|t| !t.starting)
-        && head.slot != *slot
+        && head.slot != waiter.slot
     {
         match open(head.slot)?.try_lock() {
             Ok(()) => (),
-            Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                if head.owner == owner
+                    || !waiter.stalled(head.slot, gate.metadata()?.modified()?, Instant::now())
+                {
+                    return Ok(false);
+                }
+                stalled = Some(head.slot);
+            }
             Err(std::fs::TryLockError::Error(e)) => return Err(e),
         }
     }
@@ -79,7 +110,11 @@ fn poll(
             .ok_or_else(|| std::io::Error::other("host worker queue full"))?;
         let file = open(slot)?;
         file.try_lock()?;
-        *claim = Some((slot, file));
+        *claim = Some(Claim {
+            slot,
+            lock: file,
+            observed: None,
+        });
         active.push(Ticket {
             slot,
             owner: owner.into(),
@@ -87,7 +122,22 @@ fn poll(
         });
         changed = true;
     }
-    let won = elect(&mut active, claim.as_ref().unwrap().0, live);
+    let waiter = claim.as_mut().unwrap();
+    waiter.observed = None;
+    if let Some(head) = active.iter().find(|t| !t.starting) {
+        if head.slot == waiter.slot {
+            // Only the head pulses under the gate. No queue rewrite or
+            // additional lock is needed while all slots are occupied.
+            gate.set_modified(SystemTime::now())?;
+        } else if stalled == Some(head.slot) {
+            // Keep the lock and FIFO position within this conversation.
+            // A suspended client must still win an election on resuming.
+            let paused = head.owner.clone();
+            active.sort_by_key(|t| t.owner == paused);
+            changed = true;
+        }
+    }
+    let won = elect(&mut active, waiter.slot, live);
     if changed || won {
         let tmp = dir.join("queue.tmp");
         private::write(&tmp, serde_json::to_vec(&active)?)?;
@@ -113,7 +163,7 @@ pub(super) async fn acquire(
         if poll(&dir, &owner, &mut claim, agents::live_conversation_workers)
             .map_err(|e| format!("worker scheduling unavailable: {e}"))?
         {
-            return Ok(claim.unwrap().1);
+            return Ok(claim.unwrap().lock);
         }
         tokio::time::sleep(Duration::from_millis(125)).await;
     }
@@ -122,6 +172,32 @@ pub(super) async fn acquire(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn suspended_head_yields_without_losing_its_ticket_or_sibling_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let mut claims = [None, None, None];
+        for (i, owner) in ["a", "a", "b"].iter().enumerate() {
+            until(|| {
+                assert!(!poll(dir, owner, &mut claims[i], || LIMIT).unwrap());
+                claims[i].is_some()
+            });
+        }
+        let follower = claims[2].as_mut().unwrap();
+        let now = Instant::now();
+        let pulse = fs::metadata(dir.join("gate")).unwrap().modified().unwrap();
+        assert!(!follower.stalled(0, pulse, now - STALL));
+        assert!(!follower.stalled(0, pulse + STALL, now));
+        assert!(!follower.stalled(0, pulse, now - STALL));
+        until(|| poll(dir, "b", &mut claims[2], || LIMIT - 1).unwrap());
+        assert!(!poll(dir, "a", &mut claims[1], || 0).unwrap());
+        assert!(!poll(dir, "a", &mut claims[0], || LIMIT - 1).unwrap());
+        claims[2] = None;
+        until(|| poll(dir, "a", &mut claims[0], || LIMIT - 1).unwrap());
+        claims[0] = None;
+        until(|| poll(dir, "a", &mut claims[1], || LIMIT - 1).unwrap());
+    }
+
     #[test]
     fn round_robin_and_dead_waiters_across_independent_file_handles() {
         let temp = tempfile::tempdir().unwrap();
