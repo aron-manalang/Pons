@@ -50,7 +50,7 @@ import * as ImagePicker from "expo-image-picker";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { ThreadMemory } from "../lib/threadMemory";
+import { draftText, type ThreadMemory } from "../lib/threadMemory";
 import { choose, confirm } from "../lib/confirm";
 import { activity, brief, eventSummary, stepSummary, taskProgress, type Activity } from "../lib/chatActivity";
 import { mono, space, useTheme } from "../lib/theme";
@@ -680,10 +680,10 @@ export function ChatView(p: ChatViewProps) {
   const list = useRef<FlatList<Item>>(null);
   const [text, setText] = useState(p.memory?.text ?? p.initialText ?? "");
   const restoreOffset = useRef(p.memory?.offset);
-  useEffect(() => {
-    if (p.memory) p.memory.text = text;
-  }, [text, p.memory]);
   const [files, setFiles] = useState<Picked[]>([]);
+  useEffect(() => {
+    if (p.memory) p.memory.text = draftText(text, files);
+  }, [text, files, p.memory]);
   const latest = useRef({ text, files });
   latest.current = { text, files };
   const selection = useRef({ start: text.length, end: text.length });
@@ -843,6 +843,8 @@ export function ChatView(p: ChatViewProps) {
       } else {
         await p.onSend(body, files.map(({ name, mime, data }) => ({ name, mime, data })));
       }
+      // A successful send can finish after navigating away.
+      if (p.memory && p.memory.text === draftText(text, files)) p.memory.text = "";
       putText("", []);
       atBottom.current = true;
     } catch (e) {

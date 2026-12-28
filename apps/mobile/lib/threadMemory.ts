@@ -1,3 +1,4 @@
+import { removeAttachmentToken, type RefFile } from "../../../packages/pons-client/src/attachmentRefs.ts";
 import { newBrief } from "../../../packages/pons-client/src/newBrief.ts";
 import type { ChatThreads } from "@pons/client";
 
@@ -24,6 +25,15 @@ export function threadMemory(client: object, id: string): ThreadMemory {
   let memory = chats.get(id);
   if (!memory) chats.set(id, memory = { text: "" });
   return memory;
+}
+
+// Attachments remain in the mounted composer. Restored text must not refer
+// to files that will no longer be sent.
+export function draftText(text: string, files: RefFile[]): string {
+  for (let i = files.length - 1; i >= 0; i--) {
+    text = removeAttachmentToken(text, files.slice(0, i + 1), i);
+  }
+  return text;
 }
 
 // Uniqueness for deduplication only. Authorization comes from the paired client.

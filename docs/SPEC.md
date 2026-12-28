@@ -8440,6 +8440,9 @@ Phone project shortcuts carry the paired host and, when available, the
 unique original chat ID through the overview. Opening the chat validates
 that ID against the current catalog and reads its current title. Older
 hosts retain the project route. Linked chats never supply that ID.
+A verified earlier chat keeps draft text and scroll position in memory
+for the paired client, principal, access level, route and conversation ID.
+Photos and their reference tokens stay in the mounted composer only.
 
 Desktop and phone load legacy General history through chat_log. The daemon
 returns history_only for a settled legacy session. A running or queued turn,

@@ -21,7 +21,7 @@ import { active as exitActive, ask as askExit, ExitRow } from "../components/Exi
 import { Empty, Spinner, headerAction } from "../components/ui";
 import { choose, confirm } from "../lib/confirm";
 import { earlierTarget, sameHost } from "../lib/inboxRequests";
-import { sessionKey, threadMemory } from "../lib/threadMemory";
+import { sessionKey, threadMemory, type ThreadMemory } from "../lib/threadMemory";
 import { useHandoff } from "../lib/useHandoff";
 import { useFollowChat, useReadPosition } from "../lib/chat";
 import { usePoll } from "../lib/hooks";
@@ -35,10 +35,10 @@ export default function MainChat() {
     return <Empty>Open this chat from its paired host.</Empty>;
   }
   const key = JSON.stringify([sessionKey(client), me?.id, me?.effective, repo, legacyId]);
-  return legacyId ? <EarlierChat key={key} repo={repo} id={legacyId} /> : <ChatSession key={key} />;
+  return legacyId ? <EarlierChat key={key} repo={repo} id={legacyId} memoryKey={key} /> : <ChatSession key={key} />;
 }
 
-function EarlierChat({ repo, id }: { repo: string; id: string }) {
+function EarlierChat({ repo, id, memoryKey }: { repo: string; id: string; memoryKey: string }) {
   const client = useClient();
   const check = usePoll(async () => {
     if (!client.threads) return null;
@@ -47,10 +47,10 @@ function EarlierChat({ repo, id }: { repo: string; id: string }) {
   }, [repo, id]);
   if (check.loading) return <Spinner />;
   if (check.error || !check.data) return <Empty>Couldn’t verify this chat. Reopen it from the chat list.</Empty>;
-  return <ChatSession title={check.data.title} />;
+  return <ChatSession title={check.data.title} memory={threadMemory(client, memoryKey)} />;
 }
 
-function ChatSession({ title }: { title?: string }) {
+function ChatSession({ title, memory }: { title?: string; memory?: ThreadMemory }) {
   const t = useTheme();
   const [focusRequest, setFocusRequest] = useState<{ id: number }>();
   const [details, setDetails] = useState(false);
@@ -58,7 +58,7 @@ function ChatSession({ title }: { title?: string }) {
   const client = useClient();
   const { me, demo, host } = useSession();
   const { repo, draft, legacyId } = useLocalSearchParams<{ repo: string; draft?: string; legacyId?: string }>();
-  const transfer = useHandoff(threadMemory(client, JSON.stringify(["legacy", repo])));
+  const transfer = useHandoff(memory ?? threadMemory(client, JSON.stringify(["legacy", repo])));
   const general = repo === GENERAL_CHAT;
   const name = title ?? (general ? "Earlier conversations" : (repo.split("/").pop() ?? repo));
   // The first load opens the session; later ones (even before any entry) only read.
@@ -313,6 +313,7 @@ function ChatSession({ title }: { title?: string }) {
             )}
           </>
         }
+        memory={memory}
         initialText={draft}
         autoFocus
         empty={general

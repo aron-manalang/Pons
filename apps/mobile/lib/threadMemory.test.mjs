@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { threadMemory, sendOnce, sessionKey, handoff, newBrief } from "./threadMemory.ts";
+import { draftText, threadMemory, sendOnce, sessionKey, handoff, newBrief } from "./threadMemory.ts";
 
 test("a local conversation id never bridges client sessions", () => {
   const a = {}, b = {};
@@ -98,4 +98,10 @@ test("only an anchored instruction opens a fresh chat", () => {
   for (const prompt of ["New chat:", "Use New Chat: maps", "> New chat: maps", "New chat?", "Please\nstart a chat to test"]) {
     assert.equal(newBrief(prompt), undefined);
   }
+});
+
+test("restored drafts retain prose without references to detached files", () => {
+  const files = [{ mime: "image/png", name: "a.png" }, { mime: "text/plain", name: "b.txt" }];
+  assert.equal(draftText("a[Image #1]b[File #2: b.txt]c", files), "abc");
+  assert.equal(draftText("literal [Image #1]", []), "literal [Image #1]");
 });
