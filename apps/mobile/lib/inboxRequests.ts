@@ -50,6 +50,14 @@ export function earlierTarget(catalog: ChatThread[], route: string): string | nu
   return id;
 }
 
+// A project shortcut opens its original chat, never an independent thread
+// that merely happens to be connected to the same repository.
+export function projectShortcut(catalog: ChatThread[] | null | undefined, repo: string, hostId?: string) {
+  const legacyId = hostId && catalog ? earlierTarget(catalog, repo) : undefined;
+  if (legacyId === null) return null;
+  return { repo, ...(hostId ? { hostId } : {}), ...(legacyId ? { legacyId } : {}) };
+}
+
 export function sameHost(expected: string | undefined, current: string | undefined) {
   return expected === undefined || (!!expected && expected === current);
 }

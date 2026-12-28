@@ -5,7 +5,6 @@ import type { ChatThreads } from "@pons/client";
 // Never store chat text in navigation URLs or the device's public storage.
 export interface ThreadMemory {
   text: string;
-  title?: string;
   offset?: number;
   seen?: number;
   sending?: { text: string; request: string };

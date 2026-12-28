@@ -8436,6 +8436,10 @@ when the device first lists them. Later activity is unread until that
 conversation displays the new entries. Selecting a row, a failed open or
 a newer status alone cannot advance the read position. Positions stay in
 memory on each client. Linked threads have separate positions (#313).
+Phone project shortcuts carry the paired host and, when available, the
+unique original chat ID through the overview. Opening the chat validates
+that ID against the current catalog and reads its current title. Older
+hosts retain the project route. Linked chats never supply that ID.
 
 Desktop and phone load legacy General history through chat_log. The daemon
 returns history_only for a settled legacy session. A running or queued turn,

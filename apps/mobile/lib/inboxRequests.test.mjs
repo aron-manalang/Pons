@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { earlierTarget, sameHost, conversationInbox, inboxRequests, requestKey, requestExpiry } from "./inboxRequests.ts";
+import { projectShortcut, earlierTarget, sameHost, conversationInbox, inboxRequests, requestKey, requestExpiry } from "./inboxRequests.ts";
 
 const common = { id: 1, created_at: 1 };
 const open = { ...common, repo: "/host/local", lane: "agent", status: "open" };
@@ -112,4 +112,16 @@ test("Inbox routes retain the issuing host and only one original chat", () => {
   assert.equal(sameHost("a", "b"), false);
   assert.equal(sameHost("a", undefined), false);
   assert.equal(sameHost(undefined, "a"), true);
+});
+
+test("project shortcuts bind only the original chat on the paired host", () => {
+  const linked = { repo: "/r", thread_id: "linked" };
+  const earlier = { ...linked, legacy_route: "/r", thread_id: "original", archived: true };
+  const route = projectShortcut([linked, earlier], "/r", "mini");
+  assert.deepEqual(route, { repo: "/r", hostId: "mini", legacyId: "original" });
+  assert.equal(sameHost(route.hostId, "laptop"), false);
+  assert.deepEqual(projectShortcut([linked], "/r", "mini"), { repo: "/r", hostId: "mini" });
+  assert.deepEqual(projectShortcut(null, "/r", "old"), { repo: "/r", hostId: "old" });
+  assert.deepEqual(projectShortcut(undefined, "/r"), { repo: "/r" });
+  assert.equal(projectShortcut([earlier, earlier], "/r", "mini"), null);
 });

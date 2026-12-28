@@ -41,16 +41,16 @@ export default function MainChat() {
 function EarlierChat({ repo, id }: { repo: string; id: string }) {
   const client = useClient();
   const check = usePoll(async () => {
-    if (!client.threads) return false;
+    if (!client.threads) return null;
     const catalog = await client.threads.list();
-    return earlierTarget(catalog, repo) === id;
+    return earlierTarget(catalog, repo) === id ? catalog.find(row => row.thread_id === id) : null;
   }, [repo, id]);
   if (check.loading) return <Spinner />;
-  if (check.error || !check.data) return <Empty>Couldn’t verify this chat. Reopen it from the Inbox.</Empty>;
-  return <ChatSession />;
+  if (check.error || !check.data) return <Empty>Couldn’t verify this chat. Reopen it from the chat list.</Empty>;
+  return <ChatSession title={check.data.title} />;
 }
 
-function ChatSession() {
+function ChatSession({ title }: { title?: string }) {
   const t = useTheme();
   const [focusRequest, setFocusRequest] = useState<{ id: number }>();
   const [details, setDetails] = useState(false);
@@ -58,7 +58,6 @@ function ChatSession() {
   const client = useClient();
   const { me, demo, host } = useSession();
   const { repo, draft, legacyId } = useLocalSearchParams<{ repo: string; draft?: string; legacyId?: string }>();
-  const title = legacyId ? threadMemory(client, legacyId).title : undefined;
   const transfer = useHandoff(threadMemory(client, JSON.stringify(["legacy", repo])));
   const general = repo === GENERAL_CHAT;
   const name = title ?? (general ? "Earlier conversations" : (repo.split("/").pop() ?? repo));

@@ -7,6 +7,7 @@ import { ConnectionNote } from "../../components/HostBar";
 import { Screen } from "../../components/Screen";
 import { Button, Empty, ErrorBox, Spinner } from "../../components/ui";
 import { anyChange, useAction, usePoll } from "../../lib/hooks";
+import { projectShortcut } from "../../lib/inboxRequests";
 import { requestId, sessionKey, threadMemory } from "../../lib/threadMemory";
 import { useSession } from "../../lib/session";
 import { space, useTheme } from "../../lib/theme";
@@ -81,8 +82,6 @@ function ChatList() {
   const threads = catalog.data?.threads;
   const open = (thread: ChatThread) => {
     if (thread.legacy_route) {
-      const memory = threadMemory(client, thread.thread_id);
-      memory.title = thread.title;
       router.push({ pathname: "/chat", params: { repo: thread.legacy_route, legacyId: thread.thread_id, hostId: host?.id } });
     } else if (host) {
       router.push({ pathname: "/thread", params: { id: thread.thread_id, hostId: host.id } });
@@ -135,7 +134,7 @@ function ChatList() {
       <Text accessibilityRole="header" style={[s.label, { color: t.text2 }]}>Projects</Text>
       {loading && !data && <Spinner />}
       {data?.length === 0 && <Empty>No projects yet. Add a repo on your Mac and it appears here.</Empty>}
-      {data?.map(project => <ProjectThread key={project.repo.path} project={project}
+      {data?.map(project => <ProjectThread key={project.repo.path} project={project} catalog={threads}
         showPath={data.some(other => other !== project && other.repo.name === project.repo.name)} />)}
     </Screen>
   );
@@ -148,13 +147,22 @@ function chatState(status: ChatStatus | null): string {
   return [waiting, status?.queued && status.queued + " queued"].filter(Boolean).join(" · ");
 }
 
-function ProjectThread({ project, showPath }: { project: Summary; showPath: boolean }) {
+function ProjectThread({ project, showPath, catalog }: {
+  project: Summary; showPath: boolean; catalog?: ChatThread[] | null;
+}) {
+  const { host } = useSession();
   const t = useTheme();
   const router = useRouter();
   const { repo, chat, agents, lanes, unavailable } = project;
   const [expanded, setExpanded] = useState(false);
-  const open = (pathname: "/project" | "/chat" | "/agent", lane?: string) =>
-    router.push({ pathname, params: { repo: repo.path, ...(lane ? { lane } : {}) } });
+  const shortcut = projectShortcut(catalog, repo.path, host?.id);
+  const open = (pathname: "/project" | "/chat" | "/agent", lane?: string) => {
+    if (pathname === "/agent") {
+      router.push({ pathname, params: { repo: repo.path, lane, hostId: host?.id } });
+    } else if (shortcut) {
+      router.push({ pathname, params: shortcut });
+    }
+  };
   const recent = [...agents].sort((a, b) => Number(b.running) - Number(a.running) || b.started_at - a.started_at);
   const seen = new Set<string>();
   const threads = recent.filter(a => {
@@ -169,9 +177,10 @@ function ProjectThread({ project, showPath }: { project: Summary; showPath: bool
     <View style={[s.project, { borderColor: t.border }]}>
       <View style={s.row}>
         <Pressable style={[s.grow, { minHeight: 44 }]} accessibilityRole="button" accessibilityLabel={"Open " + repo.name + " chat"}
-          disabled={unavailable !== null} onPress={() => open("/chat")}>
+          disabled={unavailable !== null || !shortcut} onPress={() => open("/chat")}>
           <Text numberOfLines={1} style={[s.name, { color: t.text }]}>{repo.name}</Text>
           {(showPath || unavailable !== null) && <Text numberOfLines={1} ellipsizeMode="head" style={[s.meta, { color: t.text2 }]}>{repo.path}</Text>}
+          {!shortcut && <Text style={[s.meta, { color: t.text2 }]}>Couldn’t verify the original chat.</Text>}
           {!!(unavailable || summary) && (
             <Text numberOfLines={2} style={[s.meta, { color: unavailable ? t.text2 : t.accText }]}>{unavailable || summary}</Text>
           )}
@@ -181,7 +190,7 @@ function ProjectThread({ project, showPath }: { project: Summary; showPath: bool
             accessibilityLabel={repo.name + " agent threads"} onPress={() => setExpanded(!expanded)} style={s.control}>
             <Text style={[s.controlText, { color: t.text2 }]}>{expanded ? "Hide history" : "History"}</Text>
           </Pressable>}
-          <Pressable accessibilityRole="button" accessibilityLabel={"Open " + repo.name + " project details"}
+          <Pressable accessibilityRole="button" disabled={!shortcut} accessibilityLabel={"Open " + repo.name + " project details"}
             onPress={() => open("/project")} style={s.control}>
             <Text style={[s.controlText, { color: t.text2 }]}>Overview ›</Text>
           </Pressable>

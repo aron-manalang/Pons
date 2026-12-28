@@ -6,16 +6,27 @@ import { ExitRow } from "../components/Exit";
 import { Screen } from "../components/Screen";
 import { AgentRow, LaneRow } from "../components/rows";
 import { Card, Chip, Dot, Empty, ErrorBox, headerAction, Label, Row, Spinner } from "../components/ui";
+import { sameHost } from "../lib/inboxRequests";
+import { sessionKey } from "../lib/threadMemory";
 import { aboutRepo, usePoll } from "../lib/hooks";
 import { canWrite, useClient, useSession } from "../lib/session";
 import { space, useTheme } from "../lib/theme";
 
 export default function Project() {
+  const { host, client, me } = useSession();
+  const { repo, hostId, legacyId } = useLocalSearchParams<{ repo: string; hostId?: string; legacyId?: string }>();
+  if (!sameHost(hostId, host?.id) || (legacyId !== undefined && (!hostId || !legacyId))) {
+    return <Empty>Open this project from its paired host.</Empty>;
+  }
+  return <ProjectDetails key={JSON.stringify([sessionKey(client), me?.id, me?.effective, repo, legacyId])}
+    repo={repo} hostId={host?.id} legacyId={legacyId} />;
+}
+
+function ProjectDetails({ repo, hostId, legacyId }: { repo: string; hostId?: string; legacyId?: string }) {
   const t = useTheme();
   const router = useRouter();
   const client = useClient();
   const { me, demo } = useSession();
-  const { repo } = useLocalSearchParams<{ repo: string }>();
   const name = repo.split("/").pop() ?? repo;
 
   const { data, error, loading, reload } = usePoll(
@@ -41,7 +52,9 @@ export default function Project() {
   const lastReply = data?.chat?.entries.filter((e) => e.kind === "assistant").pop();
   const chatStatus = data?.chat?.status;
   const asks = chatStatus?.approvals?.filter((a) => a.status === "pending") ?? [];
-  const open = (pathname: string, params: Record<string, string> = {}) => router.push({ pathname: pathname as "/chat", params: { repo, ...params } });
+  const open = (pathname: string, params: Record<string, string> = {}) => router.push({ pathname: pathname as "/chat", params: {
+    repo, ...params, hostId, ...(pathname === "/chat" && legacyId ? { legacyId } : {}),
+  } });
 
   return (
     <Screen onRefresh={reload}>
