@@ -31,7 +31,7 @@ export function useFollowChat<S extends ChatStatus>(
   key: string,
   load: (since: number | undefined) => Promise<{ entries: ChatEntry[]; status: S }>,
   repoForEvents: string | null,
-  pollMs = 2500,
+  cadence: number | ((status: S | null) => number) = 2500,
 ): Followed<S> {
   const { subscribe, events, client } = useSession();
   const [entries, setEntries] = useState<ChatEntry[]>([]);
@@ -93,6 +93,7 @@ export function useFollowChat<S extends ChatStatus>(
   // workspace path, as returned in status (the same shape as repo chats).
   const eventRepo = repoForEvents === GENERAL_CHAT ? status?.repo : repoForEvents;
   const live = events.state === "open" && !!eventRepo;
+  const pollMs = typeof cadence === "number" ? cadence : cadence(error ? null : status);
   useFocusEffect(
     useCallback(() => {
       const id = setInterval(() => void fetchNew(), live ? pollMs * 4 : pollMs);

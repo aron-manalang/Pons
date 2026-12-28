@@ -39,3 +39,12 @@ export function chatPoll<T>(
     },
   };
 }
+
+// Independent threads have no repo event subscription. Read more often
+// while text can arrive, but keep owner waits and retries inexpensive.
+export function threadPollMs(status: {
+  running: boolean;
+  approvals?: { status: string }[];
+} | null): number {
+  return status?.running && !status.approvals?.some(a => a.status === "pending") ? 350 : 1500;
+}

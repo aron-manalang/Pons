@@ -8,6 +8,7 @@ import { ThreadRequest } from "../components/ThreadRequest";
 import { ChatView } from "../components/Chat";
 import { Button, Empty, ErrorBox, Spinner, headerAction } from "../components/ui";
 import { useHandoff } from "../lib/useHandoff";
+import { threadPollMs } from "../lib/chatPoll";
 import { useFollowChat } from "../lib/chat";
 import { confirm } from "../lib/confirm";
 import { useAction } from "../lib/hooks";
@@ -39,7 +40,7 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
     const waiting = log.status.approvals?.some(a => a.status === "pending")
       ? await api.waiting(id).catch(() => null) : null;
     return { entries: log.entries, status: { ...log.status, thread, requests: waiting?.approvals } };
-  }, null, 1500);
+  }, null, threadPollMs);
   const thread = chat.status?.thread;
   useEffect(() => {
     if (thread) memory.seen = chat.entries.at(-1)?.seq ?? 0;

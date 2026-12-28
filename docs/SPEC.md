@@ -2342,6 +2342,10 @@ boundary, cancellation or disconnect from the provider. Only completed
 items enter history. Reopening a running chat reads the latest prefix
 without replaying individual deltas.
 
+A focused independent phone conversation reads updates every 350 ms
+while a turn runs. Idle chats, pending approvals and failed reads use
+the 1500 ms interval. Reads remain serialized and polling stops on blur.
+
 Independent Claude conversations started by ponsd use the same preview
 field. The detached wrapper filters partial messages before journaling
 and preserves the provider's exit status. Only top-level text from the

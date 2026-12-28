@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatPoll } from "./chatPoll.ts";
+import { chatPoll, threadPollMs } from "./chatPoll.ts";
 import { readDecisionStatus } from "./decisionRules.ts";
 
 for (const outcome of ["resolve", "reject"]) {
@@ -46,4 +46,12 @@ test("refreshes during a read coalesce and a full read wins", async () => {
   );
   await Promise.all([poll.refresh(), poll.refresh(true), poll.refresh()]);
   assert.deepEqual(calls, [false, true]);
+});
+
+test("fast phone reads only during active generation, restoring idle timing after a hold or error", () => {
+  assert.equal(threadPollMs(null), 1500);
+  assert.equal(threadPollMs({ running: false }), 1500);
+  assert.equal(threadPollMs({ running: true }), 350);
+  assert.equal(threadPollMs({ running: true, approvals: [{ status: "pending" }] }), 1500);
+  assert.equal(threadPollMs({ running: true, approvals: [{ status: "approved" }] }), 350);
 });
