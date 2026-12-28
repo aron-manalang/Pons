@@ -86,6 +86,9 @@ struct Snapshot {
     decisions: Vec<Choice>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pending_ids: Vec<u64>,
+    // Private comparison only, distinct from any answerable card receipt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_fingerprint: Option<String>,
     pending_approvals: usize,
     held: bool,
 }
@@ -155,10 +158,14 @@ fn current(root: &Path, repo: Option<&str>, verify_checkout: bool) -> Result<Sna
     if state.landing_receipts.iter().any(|r| !r.valid(&scope)) {
         return Err("invalid landing evidence, preserve for recovery".into());
     }
-    let pending_ids: Vec<_> = approvals::pending(&state).iter().map(|a| a.id).collect();
+    let pending = approvals::pending(&state);
+    let pending_ids: Vec<_> = pending.iter().map(|a| a.id).collect();
+    let pending_fingerprint = (!pending.is_empty())
+        .then(|| digest(&json!(["checkpoint-pending-v1", scope, pending]).to_string()));
     Ok(Snapshot {
         pending_approvals: pending_ids.len(),
         pending_ids,
+        pending_fingerprint,
         landing_receipts: state.landing_receipts,
         landing_history_truncated: state.landing_history_truncated,
         version: 1,
@@ -224,6 +231,10 @@ fn previous(dir: &Path, current: &Snapshot) -> Result<Option<Snapshot>, String> 
         serde_json::from_slice(&bytes).map_err(|_| "invalid checkpoint, preserve for recovery")?;
     if prior.version != 1
         || prior.scope != current.scope
+        || prior
+            .pending_fingerprint
+            .as_deref()
+            .is_some_and(|s| s.len() != 64 || !revision(s))
         || prior
             .landing_receipts
             .iter()
@@ -328,6 +339,9 @@ pub(super) fn project(
         old.target != now.target
             || old.source_revision != now.source_revision
             || old.decisions_rev > now.decisions_rev
+            // A reset can recycle a local ID. Preserve an earlier review
+            // if the same IDs now identify different or unverifiable cards.
+            || (old.pending_ids == now.pending_ids && old.pending_fingerprint != now.pending_fingerprint)
             // Loss of a confirmed outcome is a discrepancy even if HEAD
             // still matches. Preserve the prior evidence on explicit refresh.
             || old.landing_receipts.iter().any(|r| !r.unverified() && !now.landing_receipts.contains(r))
@@ -436,8 +450,12 @@ pub(super) fn project(
     };
     // Always report decisions from the canonical chat even on a historical
     // read. A stale selected option must not survive an unsend or dismissal.
+    let mut visible = json!(now);
+    if let Some(fields) = visible.as_object_mut() {
+        fields.remove("pending_fingerprint");
+    }
     Ok(json!({
-        "release_cursor":cursor,"current":now, "saved_at_ms":saved.map(|s|s.observed_ms),
+        "release_cursor":cursor,"current":visible, "saved_at_ms":saved.map(|s|s.observed_ms),
         "saved_revision":saved.and_then(|s|s.source_revision.as_ref()),
         "blockers":blockers, "deployment_base":null,
         "can_resume":false,"requires_live_preflight":true,
@@ -545,6 +563,54 @@ mod tests {
         hold(&a, None).unwrap();
         assert!(release_reviewed(&a, None, &second).is_err());
         assert!(held(&a).unwrap());
+    }
+
+    #[test]
+    fn recycled_approval_id_needs_fresh_review_without_disclosing_request_content() {
+        let root = conversation("recycled-request");
+        let card = approvals::request(
+            &root,
+            &approvals::ApprovalRequest {
+                requester: "chat".into(),
+                category: "tool".into(),
+                tool: "fixture".into(),
+                summary: "private-summary".into(),
+                input: json!({"task":"private-first"}),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let held_view = hold(&root, None).unwrap();
+        let cursor = held_view["release_cursor"].as_str().unwrap();
+        let path = chat_dir(&root).join(FILE);
+        let original = fs::read_to_string(&path).unwrap();
+        assert!(!original.contains("private-"));
+        chat::update(&root, |chat| {
+            chat.state
+                .approvals
+                .iter_mut()
+                .find(|a| a.id == card.id)
+                .unwrap()
+                .input = json!({"task":"private-second"});
+            Ok(())
+        })
+        .unwrap();
+        let changed = read(&root, None).unwrap();
+        assert_eq!(changed["current"]["pending_ids"], json!([card.id]));
+        assert!(changed["release_cursor"].is_null());
+        assert!(!changed.to_string().contains("private-"));
+        assert!(changed["current"].get("pending_fingerprint").is_none());
+        assert!(release_reviewed(&root, None, cursor).is_err());
+        assert!(release_hold(&root, None).is_err());
+        assert!(held(&root).unwrap());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        observe(&root, None).unwrap();
+        let fresh = read(&root, None).unwrap();
+        assert!(release_reviewed(&root, None, cursor).is_err());
+        let released =
+            release_reviewed(&root, None, fresh["release_cursor"].as_str().unwrap()).unwrap();
+        assert_eq!(released["current"]["pending_ids"], json!([card.id]));
+        assert_eq!(released["can_resume"], false);
     }
 
     #[test]

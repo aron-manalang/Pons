@@ -2705,7 +2705,12 @@ returned by the held checkpoint. The same operation is available to the
 owner through CLI and MCP. A new hold, even while already held, changes
 the generation. Under the checkpoint lock the daemon compares the cursor
 with that generation and the current evidence, including pending approval
-IDs, then checks the saved evidence. Observation time alone can differ.
+IDs and a private fingerprint of the pending requests, then checks the
+saved evidence. Reusing the same IDs for changed requests invalidates
+the review even if the timestamps match. Earlier checkpoints with pending
+IDs but no fingerprint need a fresh observation. The fingerprint is
+scoped to this conversation and is never an approval receipt. Checkpoint
+responses omit it. Observation time alone can differ.
 The cursor grants no permission. A failed release requires fresh review
 and never falls back to an unconditional request or resumes work.
 
