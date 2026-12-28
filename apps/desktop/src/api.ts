@@ -1968,6 +1968,8 @@ export const api = {
     request<unknown>("", "chat_threads", { operation: { op: "stop_worker", thread_id, worker_id } }),
   threadEvidence: async (thread_id: string, action: { op: "checkpoint" | "hold" } | { op: "release_reviewed" | "observe_reviewed"; cursor: string }) =>
     describeEvidence(thread_id, await request<ThreadEvidence>("", "chat_threads", { operation: { ...action, thread_id } })),
+  previewRepair: () => request<{ copies: number; chats?: number; cursor?: string }>("", "chat_threads", { operation: { op: "preview_repair" } }),
+  applyRepair: (repair_cursor: string) => request<{ copies: number; chats: number }>("", "chat_threads", { operation: { op: "apply_repair", repair_cursor } }),
   inboxCatalog: () => request<InboxCatalog>("", "chat_threads", { operation: { op: "inbox_catalog" } }),
   threads: () => request<Conversation[]>("", "chat_threads", { operation: { op: "list" } }),
   thread: (operation: Exclude<ThreadAction, { op: "send" }>) => request<Conversation>("", "chat_threads", { operation }),

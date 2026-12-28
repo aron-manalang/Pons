@@ -8530,3 +8530,13 @@ ownership warning suppresses the empty state. Each blocked independent
 chat contributes one Inbox row keyed by its ID, including archived chats.
 Earlier routes keep their existing project or history controls. Opening
 a row conveys no approval and does not restore an archived chat.
+
+Desktop Inbox can preview identical copies and explicitly confirm their
+consolidation. Preview sends only aggregate counts and a review cursor.
+The host rechecks owner access, the catalog snapshot and eligible records
+under the catalog lock. It keeps the first copy of each byte-identical
+independent record with verified storage and a unique creation key.
+Mixed copies, earlier routes, pending sends and unavailable workspaces
+stay untouched. A catalog that cannot round-trip losslessly is refused.
+Review and confirmation do not start work, transfer access, replay sends,
+answer cards or rewrite transcripts. Paired peers cannot perform repair.

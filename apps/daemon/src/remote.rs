@@ -1076,6 +1076,19 @@ impl Remote {
                 "conversation access requires an owner device",
             );
         }
+        if matches!(
+            &envelope.request,
+            Request::ChatThreads {
+                operation: pons_api::chat::threads::Operation::PreviewRepair {}
+                    | pons_api::chat::threads::Operation::ApplyRepair { .. }
+            }
+        ) && (caller.token.scope != pons_core::remote::Scope::Admin || caller.token.is_peer())
+        {
+            return error(
+                StatusCode::FORBIDDEN,
+                "catalog repair requires an owner device",
+            );
+        }
         let thread_answer = matches!(
             &envelope.request,
             Request::ChatThreads {

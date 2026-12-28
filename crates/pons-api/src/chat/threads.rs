@@ -4,6 +4,7 @@ use super::*;
 mod dispatch;
 pub(super) use dispatch::{delegate, project_check};
 mod inbox;
+mod repair;
 mod returns;
 mod schedule;
 pub use super::preflight::Candidate;
@@ -26,6 +27,10 @@ pub enum Operation {
     // An empty struct rejects extra targets that a unit variant would ignore.
     List {},
     InboxCatalog {},
+    PreviewRepair {},
+    ApplyRepair {
+        repair_cursor: String,
+    },
     Waiting {
         thread_id: String,
     },
@@ -670,6 +675,17 @@ pub fn dispatch(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
         Err(e) => return Err(e.to_string()),
     };
+    // A repair must never reconcile or import anything as a side effect.
+    if matches!(
+        op,
+        Operation::PreviewRepair {} | Operation::ApplyRepair { .. }
+    ) {
+        let reviewed = match &op {
+            Operation::ApplyRepair { repair_cursor } => Some(repair_cursor.as_str()),
+            _ => None,
+        };
+        return repair::review(&path, &base, &mut records, actor, authorized, reviewed);
+    }
     // Never rewrite or reconcile ambiguous records. Preserve them for repair.
     let duplicates = if inbox_catalog
         || matches!(op, Operation::List {} | Operation::Create { .. })

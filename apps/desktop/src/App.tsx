@@ -290,7 +290,7 @@ export function App() {
         )}
         {route?.kind === "general" && <GeneralChat go={go} chat={route.chat} />}
         {route?.kind === "decisions" && (
-          <DecisionsPage blocked={blocked} conflict={conflict} catalogUnavailable={!!catalog.error || catalog.loading} byChat={decisions.byChat} onDone={decisions.close} go={go}
+          <DecisionsPage reloadCatalog={catalog.reload} blocked={blocked} conflict={conflict} catalogUnavailable={!!catalog.error || catalog.loading} byChat={decisions.byChat} onDone={decisions.close} go={go}
             chats={[
               ...generalChats,
               ...sorted.map((r) => ({ repo: r.path, name: fullName(r) })),

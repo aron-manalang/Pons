@@ -14,7 +14,7 @@ import { chatRead, decisionClosed, decisionKey, newestDecision, NO_DECISIONS, ty
 import { askDecision, draftKey, readQuestion, saveQuestion } from "../decisionFollowUp";
 import { DecisionIcon, FoldIcon } from "../icons";
 import { isGeneral } from "../machineRoute";
-import { Empty, ErrorBox } from "../ui";
+import { confirmDialog, Empty, ErrorBox } from "../ui";
 import { justMoved, moved, useWaiting, waitingCount } from "../waiting";
 import { decisionsCount } from "../waitingRules";
 import { TopBar } from "./LaneView";
@@ -197,8 +197,50 @@ export function DecisionsRow({ open, active, go, blocked, conflict }: { blocked:
 
 const OUTCOME: Record<string, string> = { dismissed: "Dismissed", withdrawn: "Withdrawn by the chat" };
 
+function CatalogConflict({ reload }: { reload: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const active = useRef(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const review = async () => {
+    setBusy(true);
+    setNotice("");
+    try {
+      const { copies, chats, cursor } = await api.previewRepair();
+      if (!active.current) return;
+      if (!copies || !chats || !cursor) {
+        setNotice("No identical copies can be combined safely. The records need manual review.");
+        return;
+      }
+      const summary = `Remove ${copies} duplicate ${copies === 1 ? "entry" : "entries"} for ${chats} ${chats === 1 ? "chat" : "chats"}? One identical record per chat will remain. This can make pending work visible again. History, messages and permissions stay in place.`;
+      if (!await confirmDialog(summary, "Combine copies") || !active.current) return;
+      await api.applyRepair(cursor);
+      await reload();
+      if (active.current) setNotice("Identical copies combined. Other conflicts may still need review.");
+    } catch (error) {
+      if (active.current) setNotice(errorText(error));
+      await reload();
+    } finally {
+      if (active.current) setBusy(false);
+    }
+  };
+  return (
+    <div className="banner acc">
+      <div className="grow" role="status">
+        Some chats are hidden because their records conflict on this Mac. Their history is saved.
+        {notice && <div>{notice}</div>}
+      </div>
+      <button type="button" className="btn small" disabled={busy} onClick={review}>Review copies</button>
+    </div>
+  );
+}
+
 /** The Decisions page: what waits for the owner, then every chat's open decisions. */
-export function DecisionsPage({ chats, byChat, onDone, go, blocked, conflict, catalogUnavailable }: {
+export function DecisionsPage({ chats, byChat, onDone, go, blocked, conflict, catalogUnavailable, reloadCatalog }: {
+  reloadCatalog: () => Promise<void>;
   blocked: Conversation[];
   conflict: boolean;
   catalogUnavailable: boolean;
@@ -220,11 +262,7 @@ export function DecisionsPage({ chats, byChat, onDone, go, blocked, conflict, ca
       <TopBar title="Inbox" tip="Everything that needs your answer" />
       <div className="content">
         <div className="page decisions-page">
-          {conflict && (
-            <div className="banner acc" role="alert">
-              Some chats are hidden because their records conflict on this Mac. Their history is saved. Resolve the conflict before retrying work.
-            </div>
-          )}
+          {conflict && <CatalogConflict reload={reloadCatalog} />}
           {blocked.length > 0 && (
             <section>
               <h3>Chats waiting for you</h3>
