@@ -57,6 +57,9 @@ pub struct Candidate {
     target_tag: String,
     /// Full checkout HEAD if observed.
     revision: Option<String>,
+    /// Effective held value from this device’s preflight. Missing or null
+    /// means unknown. Only explicit false permits a read suggestion.
+    held: Option<bool>,
     /// Visibility of the actual resource, independent of local state access.
     resource_read: Read,
     /// Optional evidence for a read-only path. Missing checks are unknown.
@@ -86,6 +89,11 @@ impl Candidate {
             _ => ("reviewed_revision", Unavailable),
         };
         let checks = [
+            match self.held {
+                Some(true) => ("owner_release", Denied),
+                None => ("hold_visibility", Unknown),
+                Some(false) => ("hold_visibility", Available),
+            },
             ("device_policy", path.device_policy),
             ("repository_policy", path.repository_policy),
             ("execution_identity", path.execution_identity),
@@ -205,7 +213,8 @@ pub(super) fn compare(
             } else {
                 "resource_read_unknown"
             });
-        } else if !matches!(gap, Some((_, Capability::Denied | Capability::Unavailable)))
+        } else if row.held == Some(false)
+            && !matches!(gap, Some((_, Capability::Denied | Capability::Unavailable)))
             && expected
                 .zip(row.revision.as_deref())
                 .is_some_and(|(a, b)| a.eq_ignore_ascii_case(b))
@@ -253,6 +262,7 @@ mod tests {
             device_tag: tag.repeat(64),
             target_tag: "b".repeat(64),
             revision: Some("c".repeat(40)),
+            held: Some(false),
             resource_read: Read::Visible,
             read_path: None,
             source: Source::Backend,
@@ -382,6 +392,47 @@ mod tests {
         let mut raw = json!(device("4"));
         raw["read_path"] = json!({"token":"private"});
         assert!(serde_json::from_value::<Candidate>(raw).is_err());
+    }
+
+    #[test]
+    fn device_holds_gate_both_lists_even_with_a_complete_read_path() {
+        use Capability::Available;
+        let mut clear = device("1");
+        clear.read_path = Some(ReadPath {
+            device_policy: Available,
+            repository_policy: Available,
+            execution_identity: Available,
+            required_tool: Available,
+            target_reachability: Available,
+            resource_permission: Available,
+        });
+        let mut held = clear.clone();
+        held.device_tag = "2".repeat(64);
+        held.held = Some(true);
+        held.recreation = Some(true);
+        let mut raw = json!(clear);
+        raw["device_tag"] = json!("3".repeat(64));
+        raw["held"] = json!("false");
+        assert!(serde_json::from_value::<Candidate>(raw.clone()).is_err());
+        raw["held"] = Value::Null;
+        let unknown: Candidate = serde_json::from_value(raw.clone()).unwrap();
+        raw.as_object_mut().unwrap().remove("held");
+        assert_eq!(serde_json::from_value::<Candidate>(raw).unwrap(), unknown);
+        let report = check(&[held.clone(), clear, unknown.clone()]).unwrap();
+        assert_eq!(report["read_indexes_to_recheck"], json!([1]));
+        assert_eq!(report["complete_read_indexes_to_recheck"], json!([1]));
+        assert_eq!(report["conflicts"], json!(["suspected_recreation"]));
+        assert_eq!(
+            report["read_gaps"],
+            json!([
+                {"index":0,"capability":"owner_release","status":"denied"},
+                {"index":2,"capability":"hold_visibility","status":"unknown"}
+            ])
+        );
+        let stopped = check(&[unknown, held]).unwrap();
+        assert_eq!(stopped["read_indexes_to_recheck"], json!([]));
+        assert_eq!(stopped["complete_read_indexes_to_recheck"], json!([]));
+        assert_eq!(stopped["missing"], json!(["matching_read_path"]));
     }
 
     #[test]

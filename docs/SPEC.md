@@ -2614,6 +2614,12 @@ only that selector. Pass `candidates` to a fresh preflight for the connected
 conversation, with one record per device and at most 16 records. The CLI
 accepts repeated `--candidate` JSON arguments. All records must match the
 selected module and name the same logical destination, including workspace.
+Copy the effective `held` value from each device’s fresh preflight.
+Only explicit false allows that device into either read suggestion list.
+True requires owner release. Null or an omitted field, including an older
+report, leaves hold visibility unknown. The comparison still reports
+conflicts for excluded devices. A clear report from one device cannot
+override another device’s hold or the local conversation and project checks.
 Use lowercase SHA-256 tags for non-secret identifiers. Never supply state
 files, credentials or provider output.
 
