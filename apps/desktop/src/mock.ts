@@ -1859,7 +1859,10 @@ function chatRun() {
 // Independent, preview-only conversations cannot see the sample project's log.
 const previewThreads = new Map<string, { thread: Conversation; entries: MockChatEntry[] }>();
 function previewThread(op: Record<string, unknown>) {
-  if (op.op === "list") return [...previewThreads.values()].reverse().map(({ thread }) => ({ ...thread }));
+  if (op.op === "list" || op.op === "inbox_catalog") {
+    const threads = [...previewThreads.values()].reverse().map(({ thread }) => ({ ...thread }));
+    return op.op === "list" ? threads : { threads, ownership_conflict: false };
+  }
   const id = String(op.op === "create" ? op.request_id : op.thread_id);
   if (op.op === "create" && !previewThreads.has(id)) {
     previewThreads.set(id, { thread: { thread_id: id, title: "Untitled conversation", repo: null, archived: false, created_ms: Date.now() }, entries: [] });

@@ -8,6 +8,7 @@ import { LaneView } from "./views/LaneView";
 import { NewLane } from "./views/NewLane";
 import { ConversationRows, ConversationView, NewChat } from "./views/Conversations";
 import { GeneralChat } from "./views/ChatTab";
+import { readInboxCatalog, waitingThreads } from "./threadRules";
 import { openCount, type ChatDecisionsState } from "./decisionRules";
 import { useGeneral } from "./generalHome";
 import { generals, showEarlierHistory } from "./generalHomeRules";
@@ -73,7 +74,7 @@ function loadRoute(): Route | null {
 }
 
 export function App() {
-  const catalog = usePoll(() => api.threads(), [], 5000);
+  const catalog = usePoll(() => readInboxCatalog(api.inboxCatalog, api.threads), [], 5000);
   const repos = usePoll(() => api.repos(), [], 15000);
   const agents = usePoll(() => api.agents(null), [], 4000);
   // The owner's other computers (L117) and their projects, whose `path` says which one they're on.
@@ -101,7 +102,9 @@ export function App() {
     }
   }, [route]);
 
-  const threads = catalog.data ?? [];
+  const threads = catalog.data?.threads ?? [];
+  const conflict = catalog.data?.ownership_conflict ?? false;
+  const blocked = waitingThreads(threads);
   const selected = route?.kind === "thread" ? threads.find((t) => t.thread_id === route.id) : null;
   useEffect(() => {
     if (route?.kind === "thread" && !selected) void catalog.reload();
@@ -193,7 +196,7 @@ export function App() {
           openAddPage={() => go({ kind: "add" })}
         />
         <div className="side-scroll" data-tour="projects">
-          <DecisionsRow open={undecided} active={route?.kind === "decisions"} go={go} />
+          <DecisionsRow open={undecided} blocked={blocked.length} conflict={conflict} active={route?.kind === "decisions"} go={go} />
           <div className="side-results">
           <ConversationRows threads={threads} route={route} query={query} go={go} />
           {[...new Set([generalRepo, ...generalChats.map((g) => g.repo)])]
@@ -287,7 +290,7 @@ export function App() {
         )}
         {route?.kind === "general" && <GeneralChat go={go} chat={route.chat} />}
         {route?.kind === "decisions" && (
-          <DecisionsPage byChat={decisions.byChat} onDone={decisions.close} go={go}
+          <DecisionsPage blocked={blocked} conflict={conflict} catalogUnavailable={!!catalog.error || catalog.loading} byChat={decisions.byChat} onDone={decisions.close} go={go}
             chats={[
               ...generalChats,
               ...sorted.map((r) => ({ repo: r.path, name: fullName(r) })),

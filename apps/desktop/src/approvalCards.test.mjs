@@ -41,8 +41,8 @@ const hooks = registerHooks({
     if (context.parentURL === desktop && specifier === '../waitingRules') {
       return { url: new URL('./waitingRules.ts', import.meta.url).href, shortCircuit: true };
     }
-    if (context.parentURL === mobile && specifier === '../lib/chatActivity') {
-      return { url: new URL('../lib/chatActivity.ts', mobile).href, shortCircuit: true };
+    if (context.parentURL === mobile && ['../lib/chatActivity', '../lib/threadMemory'].includes(specifier)) {
+      return { url: new URL(specifier + '.ts', mobile).href, shortCircuit: true };
     }
     return next(specifier, context);
   },

@@ -1,7 +1,7 @@
 import { describeEvidence, type ThreadEvidence } from "../../../packages/pons-client/src/threadEvidence.ts";
 import { answerThread } from "./threadAnswers";
 import type { DecisionResponse } from "./decisionFollowUp";
-import type { Conversation, ThreadAction } from "./threadRules";
+import type { Conversation, ThreadAction, InboxCatalog } from "./threadRules";
 import type { Progress } from "./progressRules";
 // Typed access to the Pons backend. Every call goes through pons-api, the
 // same layer the CLI and MCP server use. Outside Tauri (plain `npm run dev`
@@ -1968,6 +1968,7 @@ export const api = {
     request<unknown>("", "chat_threads", { operation: { op: "stop_worker", thread_id, worker_id } }),
   threadEvidence: async (thread_id: string, action: { op: "checkpoint" | "hold" } | { op: "release_reviewed" | "observe_reviewed"; cursor: string }) =>
     describeEvidence(thread_id, await request<ThreadEvidence>("", "chat_threads", { operation: { ...action, thread_id } })),
+  inboxCatalog: () => request<InboxCatalog>("", "chat_threads", { operation: { op: "inbox_catalog" } }),
   threads: () => request<Conversation[]>("", "chat_threads", { operation: { op: "list" } }),
   thread: (operation: Exclude<ThreadAction, { op: "send" }>) => request<Conversation>("", "chat_threads", { operation }),
   threadOpen: (thread_id: string, since?: number) =>

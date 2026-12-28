@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acknowledge, readPositions, newBrief, requestKey } from './threadRules.ts';
+import { readInboxCatalog, waitingThreads, acknowledge, readPositions, newBrief, requestKey } from './threadRules.ts';
 
 test('only explicit creation transfers a brief, never conversation context', () => {
   assert.equal(newBrief('Start a thread to investigate Pons startup time.'), 'investigate Pons startup time.');
@@ -50,4 +50,23 @@ test("earlier chats baseline once and only displayed entries clear newer activit
     reads.displayed("@thread:" + linked.thread_id, 18);
     assert.equal(reads.unread(linked), false);
   }
+});
+
+test("Inbox and sidebar use one catalog and preserve independent owners even when archived", async () => {
+  const threads = [
+    { thread_id: "a", blocked: true, archived: true, repo: "/r" },
+    { thread_id: "b", blocked: true, repo: "/r" },
+    { thread_id: "history", legacy_route: "/r", blocked: true },
+    { thread_id: "idle", blocked: false },
+  ];
+  const report = await readInboxCatalog(async () => ({ threads, ownership_conflict: true }), assert.fail);
+  assert.equal(report.ownership_conflict, true);
+  assert.deepEqual(waitingThreads(report.threads).map(t => t.thread_id), ["a", "b"]);
+});
+
+test("only an explicit older host response falls back to list", async () => {
+  const unsupported = async () => { throw Error("unknown variant 'inbox_catalog'"); };
+  assert.deepEqual(await readInboxCatalog(unsupported, async () => []), { threads: [], ownership_conflict: false });
+  await assert.rejects(readInboxCatalog(async () => { throw Error("offline"); }, assert.fail), /offline/);
+  await assert.rejects(readInboxCatalog(async () => ({ threads: [] }), assert.fail), /Incomplete/);
 });

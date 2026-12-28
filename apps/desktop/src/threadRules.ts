@@ -15,6 +15,33 @@ export interface Conversation {
   last_seq?: number;
 }
 
+export interface InboxCatalog {
+  threads: Conversation[];
+  ownership_conflict: boolean;
+}
+
+// Keep the sidebar and Inbox on one snapshot. Only a host that explicitly
+// lacks the new operation can fall back to a list without diagnostics.
+export async function readInboxCatalog(read: () => Promise<InboxCatalog>, list: () => Promise<Conversation[]>) {
+  let report: InboxCatalog;
+  try {
+    report = await read();
+  } catch (error) {
+    if (!/unknown variant .inbox_catalog./i.test(String(error))) throw error;
+    return { threads: await list(), ownership_conflict: false };
+  }
+  if (!Array.isArray(report?.threads) || typeof report.ownership_conflict !== "boolean") {
+    throw new Error("Incomplete conversation catalog");
+  }
+  return report;
+}
+
+// Earlier requests already have project or history rows. An archived
+// independent chat can still have outstanding work.
+export function waitingThreads(threads: Conversation[]) {
+  return threads.filter(t => t.blocked && !t.legacy_route);
+}
+
 // A project shortcut and its earlier chat share one route. Independent
 // chats connected to that project have their own @thread: key instead.
 export function readPositions() {

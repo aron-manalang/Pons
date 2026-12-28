@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { api, errorText, type ChatStatus, type Decision } from "../api";
+import type { Conversation } from "../threadRules";
 import type { Go } from "../App";
 import { chatRead, decisionClosed, decisionKey, newestDecision, NO_DECISIONS, type ChatDecisionsState, type DecisionsByChat } from "../decisionRules";
 import { askDecision, draftKey, readQuestion, saveQuestion } from "../decisionFollowUp";
@@ -180,14 +181,15 @@ export interface DecisionChat {
 }
 
 /** The Inbox remains reachable when all decisions have been handled. */
-export function DecisionsRow({ open, active, go }: { open: number; active: boolean; go: Go }) {
-  const waiting = waitingCount(useWaiting());
+export function DecisionsRow({ open, active, go, blocked, conflict }: { blocked: number; conflict: boolean; open: number; active: boolean; go: Go }) {
+  const waiting = waitingCount(useWaiting()) + blocked;
   const count = decisionsCount(waiting, open);
   return (
     <button className={`side-item repo-row decisions-row ${active ? "active" : ""}`} onClick={() => go({ kind: "decisions" })}
       title={[waiting && `${waiting} blocking work until you answer`, open && `${open} open decision${open === 1 ? "" : "s"}`].filter(Boolean).join(", ")}>
       <span className="side-icon faint"><DecisionIcon /></span>
       <span className="grow">Inbox</span>
+      {conflict && <span className="meta waiting-mark" title="Conflicting chat records">Check chats</span>}
       <span className={`meta ${waiting ? "waiting-mark" : ""}`}>{count || ""}</span>
     </button>
   );
@@ -196,7 +198,10 @@ export function DecisionsRow({ open, active, go }: { open: number; active: boole
 const OUTCOME: Record<string, string> = { dismissed: "Dismissed", withdrawn: "Withdrawn by the chat" };
 
 /** The Decisions page: what waits for the owner, then every chat's open decisions. */
-export function DecisionsPage({ chats, byChat, onDone, go }: {
+export function DecisionsPage({ chats, byChat, onDone, go, blocked, conflict, catalogUnavailable }: {
+  blocked: Conversation[];
+  conflict: boolean;
+  catalogUnavailable: boolean;
   chats: DecisionChat[];
   byChat: DecisionsByChat;
   onDone: (repo: string, decision: Decision) => void;
@@ -215,11 +220,28 @@ export function DecisionsPage({ chats, byChat, onDone, go }: {
       <TopBar title="Inbox" tip="Everything that needs your answer" />
       <div className="content">
         <div className="page decisions-page">
+          {conflict && (
+            <div className="banner acc" role="alert">
+              Some chats are hidden because their records conflict on this Mac. Their history is saved. Resolve the conflict before retrying work.
+            </div>
+          )}
+          {blocked.length > 0 && (
+            <section>
+              <h3>Chats waiting for you</h3>
+              {blocked.map(t => (
+                <div key={t.thread_id} className="row">
+                  <span className="grow">{t.title}</span>
+                  {t.archived && <span className="muted small-text">Archived</span>}
+                  <button type="button" className="btn ghost small" onClick={() => go({ kind: "thread", id: t.thread_id })}>Open chat</button>
+                </div>
+              ))}
+            </section>
+          )}
           <WaitingList go={go} page />
           {waitingCount(waiting) > 0 && open.length > 0 && (
             <div className="decisions-rest small-text muted"><b>Decisions</b> · nothing waits for these</div>
           )}
-          {!open.length && !waitingCount(waiting) && (
+          {!conflict && !catalogUnavailable && !blocked.length && !failed.length && !open.length && !waitingCount(waiting) && (
             <Empty title="Nothing to decide">
               <p>Approvals and questions from your chats and agents show up here.</p>
             </Empty>

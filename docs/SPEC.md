@@ -8524,3 +8524,9 @@ Only a withheld record visible to this caller can set the flag. No hidden
 IDs, card contents or approval controls are returned. Phone Inbox keeps
 unrelated requests available and suppresses its empty state while a
 conflict remains. Repair stays separate from reading the warning.
+
+Desktop shares the owner Inbox catalog snapshot with the sidebar. An
+ownership warning suppresses the empty state. Each blocked independent
+chat contributes one Inbox row keyed by its ID, including archived chats.
+Earlier routes keep their existing project or history controls. Opening
+a row conveys no approval and does not restore an archived chat.
