@@ -4,6 +4,9 @@
 //! conversation/run to its lease. Neither leases nor owner decisions are
 //! agent-supplied wire data. No profile access, CDP transport or tools here.
 
+mod read;
+pub use read::{Document, PageItem, ReadError, ReadTicket};
+
 use std::sync::Arc;
 use url::{Host, Url};
 

@@ -1336,6 +1336,16 @@ input and screenshots stay owner-only. A site approval does not establish
 network isolation, page safety or permission to use a saved profile. No
 browser transport, tool or shared profile is enabled by this foundation.
 
+Browser reads use a one-use ticket for the reviewed run, target, top frame,
+loader, navigation epoch, URL and security origin. Discard results after
+navigation, loss of event continuity, consent replacement or takeover.
+The driver must match each reply to its CDP request and bound the transport
+before parsing. The accessibility projection accepts at most 4096 nodes and
+32 KiB of static text. It exposes fixed control roles, skips editable and
+unknown subtrees, and rejects ambiguous ancestry. Visible page text remains
+untrusted and can contain personal data. This filter cannot authorize reads
+from a signed-in profile.
+
 ## Testing agents
 
 Pons includes testing agents: agents whose job is to check a lane's change,
