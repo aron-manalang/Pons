@@ -367,6 +367,12 @@ after the last whole word that fits in 200 characters, with "…"; a single
 longer word is cut hard. A cut first line is kept whole at the top of the
 body, and the landing's commit message is unchanged.
 
+A run may inspect its local publication queue during a hold with no
+approval card by calling `pons_publish` with exactly `{"status":true}`.
+The server checks that its default checkout belongs to the launching
+project. This read uses recorded PR state and never fetches or grants a
+publish action. Other arguments keep the usual approval and hold checks.
+
 For chat-initiated publishing, retain the launching conversation’s
 hold generation through approval, CI waits and every batch. Recheck it
 before branch dispatch, GitHub commands (including after the final account

@@ -1651,6 +1651,15 @@ impl RunVars {
     }
 }
 
+/// Keep the read exception narrower than the mixed tool. Only the exact
+/// local status request qualifies, never a caller-selected repository.
+pub(super) fn local_publish_status(tool: &str, input: &Value) -> bool {
+    tool == "pons_publish"
+        && input
+            .as_object()
+            .is_some_and(|args| args.len() == 1 && args.get("status") == Some(&Value::Bool(true)))
+}
+
 /// Additional veto on protected chat operations. Never replaces a policy
 /// decision. Keep the original chat identity throughout the approval wait.
 #[derive(Clone, PartialEq)]
@@ -1683,9 +1692,9 @@ impl DispatchHold {
                     | "pons_queue_run"
                     | "pons_exit_queue"
                     | "pons_push"
-                    | "pons_publish"
                     | "pons_trunk_revert"
             )
+            || (tool == "pons_publish" && !local_publish_status(tool, input))
             || (tool == "pons_deploy" && (input["set"].is_string() || input["clear"] == true))
     }
 
@@ -1695,6 +1704,14 @@ impl DispatchHold {
     }
 
     pub fn check(cwd: &Path, tool: &str, input: &Value) -> Result<Self, String> {
+        // The MCP server can be started in a different checkout from the
+        // launcher. A status-only grant must not follow that redirect.
+        if local_publish_status(tool, input)
+            && let Some(ctx) = RunContext::current(cwd)?
+            && pons_engine::find_root(cwd).ok().as_deref() != Some(ctx.root())
+        {
+            return Err("Publication status needs the launching project's checkout".into());
+        }
         if !Self::protected(tool, input) {
             return Ok(Self(None));
         }

@@ -5195,7 +5195,7 @@ through pull requests (pons_publish), for protected branches. Also shows ahead/b
 Pushes the queued landings (up to batch, default 10; batch=1 is one pull request per landing) to one branch, opens a pull request, \
 and squash-merges it once every check, including the checks the trunk's branch rules require, has passed; the squash commit \
 then replaces those landings on trunk with the same change ids and provenance. Without wait, goes as far as it can without \
-waiting on CI and reports \"waiting\"; call again later. status=true only lists unpublished landings and their PR state."
+waiting on CI and reports \"waiting\"; call again later. For a local read even during a hold, pass only status=true. This lists unpublished landings and recorded PR state without contacting GitHub."
     )]
     async fn pons_publish(
         &self,

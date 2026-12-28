@@ -154,7 +154,7 @@ pub(super) fn prompt_decision(
     let lane_tool = PONS_LANE_TOOLS.contains(&pons)
         && (lane_given || !matches!(pons, "pons_sync" | "pons_snapshot"))
         && !another_lane(requester, pons, input);
-    if PONS_READ_TOOLS.contains(&pons) || lane_tool {
+    if PONS_READ_TOOLS.contains(&pons) || lane_tool || local_publish_status(pons, input) {
         return Decision::Allow;
     }
     // The main chat's small-task loop is lane -> edit -> land, so landing
@@ -817,6 +817,30 @@ mod tests {
                 approvals::decide(root, &requester, answer, &input, &[answer.into()]),
                 Decision::Deny(_)
             ));
+        }
+    }
+
+    #[test]
+    fn local_publish_status_never_grants_publication() {
+        let root = Path::new("/nowhere/policy-repo");
+        let requester = Requester::Chat {
+            lanes_dir: root.join("lanes"),
+        };
+        for (input, expected) in [
+            (json!({"status":true}), Decision::Allow),
+            (json!({}), Decision::Ask),
+            (json!({"status":false}), Decision::Ask),
+            (json!({"status":"true"}), Decision::Ask),
+            (json!({"status":true,"repo":"other"}), Decision::Ask),
+            (json!({"status":true,"wait":true}), Decision::Ask),
+        ] {
+            for mode in [ApprovalMode::Ask, ApprovalMode::Auto] {
+                assert_eq!(decide(root, "pons_publish", &input, &[], mode), expected);
+            }
+            assert_eq!(
+                approvals::decide(root, &requester, "mcp__pons__pons_publish", &input, &[]),
+                expected
+            );
         }
     }
 

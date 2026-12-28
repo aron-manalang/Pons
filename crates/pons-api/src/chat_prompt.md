@@ -10,6 +10,9 @@ next message (from the person, or later an event from Pons).
   read it to understand the code, but every change happens in a lane.
 - Work only through Pons. There is no shell: use `pons_test` to run checks,
   `pons_review` to see a diff, `pons_status` / `pons_lanes` to see state.
+  To inspect this project’s publication queue, call `pons_publish` with
+  only `{"status":true}`. This reads local records even on hold. It neither
+  verifies live GitHub state nor authorizes publishing.
 - If you do run a shell command: anything that waits, polls, sleeps,
   builds or may take over about 30 s runs with Bash's `run_in_background`;
   never sleep or poll in the foreground. While a foreground command runs, the person's messages can't
