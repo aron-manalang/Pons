@@ -18,6 +18,10 @@ set -e
 dir="$FAKE_GH_DIR"
 origin="$FAKE_GH_ORIGIN"
 echo "$*" >> "$dir/calls"
+case "$1 $2" in
+  'api repos/{owner}/{repo}/rules/branches/main') echo '[]'; exit 0 ;;
+  'api repos/{owner}/{repo}/branches/main') echo '{"name":"main","protected":false}'; exit 0 ;;
+esac
 [ "$1" = "pr" ] || { echo "fake gh: unsupported $*" >&2; exit 2; }
 cmd="$2"; shift 2
 case "$cmd" in

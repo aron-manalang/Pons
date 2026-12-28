@@ -62,8 +62,13 @@ case "$1 $2" in
     git -C "$ORIGIN" update-ref refs/heads/main "$squash"
     touch "$D/pr-$n.merged" ;;
   'api repos/{owner}/{repo}/rules/branches/main')
+    if [ -f "$D/deny" ]; then echo 'private-error' >&2; exit 1; fi
     echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"quick checks"}]}}]' ;;
-  'api repos/{owner}/{repo}/branches/main') echo '{"name":"main","protected":true}' ;;
+  'api repos/{owner}/{repo}/branches/main')
+    if [ -f "$D/bad" ]; then echo '{"name":"main","protected":true,"protection":{"required_status_checks":{"contexts":[42]}}}'
+    elif [ -f "$D/change" ] && [ -f "$D/pr-2.merged" ]; then
+      echo '{"name":"main","protected":true,"protection":{"required_status_checks":{"contexts":["deployment gate"]}}}'
+    else echo '{"name":"main","protected":true}'; fi ;;
   'pr edit'|'pr close') ;;
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
 esac
@@ -344,8 +349,39 @@ async fn exercise() {
         batch: 1,
         ..PublishOptions::default()
     };
+    // During one publish invocation the first merge adds a required check.
+    // The second PR still reports CLEAN, but cannot use the first PR's rules.
+    let state = env_path("FAKE_GH_DIR");
+    std::fs::write(state.join("change"), "").unwrap();
     let out = publish(&root, &one).await.unwrap();
-    assert!(out.done && out.merged == 2, "{out:?}");
+    assert!(out.waiting && out.merged == 1, "{out:?}");
+    assert!(
+        out.actions
+            .last()
+            .unwrap()
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("deployment gate")
+    );
+    let attempts = calls().matches("pr merge").count();
+    let tip = git(&origin, &["rev-parse", "main"]);
+    std::fs::remove_file(state.join("change")).unwrap();
+    for (file, source) in [("deny", "rulesets"), ("bad", "branch protection")] {
+        std::fs::write(state.join(file), "").unwrap();
+        let out = publish(&root, &one).await.unwrap();
+        let why = out.failed.unwrap();
+        assert!(
+            why.contains(source) && !why.contains("private-error"),
+            "{why}"
+        );
+        assert_eq!(calls().matches("pr merge").count(), attempts);
+        assert_eq!(git(&origin, &["rev-parse", "main"]), tip);
+        std::fs::remove_file(state.join(file)).unwrap();
+    }
+    let out = publish(&root, &one).await.unwrap();
+    assert!(out.done && out.merged == 1, "{out:?}");
+    assert_eq!(calls().matches("pr merge").count(), attempts + 1);
     assert!(out.actions.iter().all(|a| a.batch.is_empty()));
     let subjects = git(&origin, &["log", "--format=%s", &format!("{squash}..main")]);
     assert_eq!(subjects, "Add e (#3)\nAdd d (#2)");

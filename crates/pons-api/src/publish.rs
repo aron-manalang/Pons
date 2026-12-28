@@ -107,8 +107,6 @@ pub async fn publish(repo: &Path, options: &PublishOptions) -> Result<PublishOut
     let deadline = started + Duration::from_secs(options.timeout_secs);
     let mut actions = Vec::new();
     let mut merged = 0;
-    // The trunk's required checks, read from GitHub once per run.
-    let mut gate = Gate::default();
     // A ceiling on steps without waiting, against loops a bug could cause.
     let mut steps = 0;
     loop {
@@ -152,7 +150,7 @@ pub async fn publish(repo: &Path, options: &PublishOptions) -> Result<PublishOut
             actions.push(split_batch(repo, &status, &unit, pr).await?);
             continue;
         }
-        match step(repo, &status, &unit, &mut gate).await? {
+        match step(repo, &status, &unit).await? {
             Step::Progress(action) => actions.push(action),
             Step::Pending(action) => {
                 actions.push(action);
@@ -214,7 +212,7 @@ pub(crate) async fn open_pr(repo: &Path, change_id: &str) -> Result<Option<Publi
         }));
     }
     let unit = std::slice::from_ref(landing);
-    match step(repo, &status, unit, &mut Gate::default()).await? {
+    match step(repo, &status, unit).await? {
         Step::Progress(action) | Step::Pending(action) | Step::Merged(action) => Ok(Some(action)),
         Step::Failed(action) => Err(action.detail.unwrap_or_else(|| action.action.clone())),
     }
@@ -254,22 +252,6 @@ fn next_unit(status: &PublishStatus, max: usize) -> Vec<UnpublishedLanding> {
     }
 }
 
-/// What publish learned about GitHub during one run.
-#[derive(Default)]
-struct Gate {
-    /// The checks the trunk's branch rules require, once read.
-    required: Option<Vec<String>>,
-}
-
-impl Gate {
-    async fn required(&mut self, root: &Path, trunk: &str) -> &[String] {
-        if self.required.is_none() {
-            self.required = Some(required_checks(root, trunk).await);
-        }
-        self.required.as_deref().unwrap_or_default()
-    }
-}
-
 fn act(
     unit: &[UnpublishedLanding],
     kind: &str,
@@ -293,7 +275,6 @@ async fn step(
     repo: &Path,
     status: &PublishStatus,
     unit: &[UnpublishedLanding],
-    gate: &mut Gate,
 ) -> Result<Step, String> {
     let last = unit.last().ok_or("nothing to publish")?;
     let Some(mut pr) = unit[0].pr.clone() else {
@@ -414,14 +395,29 @@ async fn step(
             }),
         )));
     }
-    let required = gate.required(&status.root, &status.trunk).await.to_vec();
-    let checks = match view.checks(&required, unix_now()) {
+    let now = unix_now();
+    let checks = match view.checks(&[], now) {
         Checks::Passed if view.base != status.trunk => Checks::Blocked(format!(
             "the PR base is missing or differs from {}",
             status.trunk
         )),
         Checks::Passed if view.head != pr.head_commit => {
             Checks::Blocked("the PR head is missing or differs from the published landing".into())
+        }
+        // Never reuse rules across PRs or wait-loop iterations. For BLOCKED,
+        // name missing checks when GitHub supplies the required list.
+        Checks::Passed => match required_checks(&status.root, &status.trunk).await {
+            Ok(required) => view.checks(&required, now),
+            Err(reason) => Checks::Blocked(reason.into()),
+        },
+        result @ (Checks::Pending(_) | Checks::Blocked(_))
+            if view.merge_state_status == "BLOCKED"
+                && view.review_decision.as_deref().unwrap_or("").is_empty() =>
+        {
+            match required_checks(&status.root, &status.trunk).await {
+                Ok(required) => view.checks(&required, now),
+                Err(_) => result,
+            }
         }
         result => result,
     };
@@ -1074,49 +1070,92 @@ fn parse_time(text: &str) -> Option<i64> {
     Some(days * 86_400 + h * 3600 + min * 60 + sec)
 }
 
-/// The checks the trunk's branch rules require (rulesets and classic branch
-/// protection), by name. Best effort: empty when GitHub won't say (no
-/// rules, or the token can't read them); the `BLOCKED` merge state still
-/// keeps publish from merging early.
-async fn required_checks(root: &Path, trunk: &str) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    let mut add = |name: Option<&str>| {
-        if let Some(name) = name.filter(|n| !n.is_empty())
-            && !names.iter().any(|n| n == name)
-        {
-            names.push(name.to_owned());
-        }
-    };
+/// Both sources must be readable before an automatic merge. Keep raw API
+/// errors and response bodies out of persistent PR details.
+async fn required_checks(root: &Path, trunk: &str) -> Result<Vec<String>, &'static str> {
+    const RULES: &str = "cannot verify required checks from GitHub rulesets";
+    const BRANCH: &str = "cannot verify required checks from GitHub branch protection";
     let api = |path: String| gh(root, vec!["api".into(), path]);
-    if let Ok(out) = api(format!("repos/{{owner}}/{{repo}}/rules/branches/{trunk}")).await
-        && let Ok(Value::Array(rules)) = serde_json::from_str::<Value>(&out)
-    {
-        for rule in rules
-            .iter()
-            .filter(|r| r.get("type").and_then(Value::as_str) == Some("required_status_checks"))
-        {
-            let checks = rule
-                .pointer("/parameters/required_status_checks")
-                .and_then(Value::as_array);
-            for check in checks.into_iter().flatten() {
-                add(check.get("context").and_then(Value::as_str));
+    let segment = branch_segment(trunk);
+    let rules = api(format!("repos/{{owner}}/{{repo}}/rules/branches/{segment}"))
+        .await
+        .map_err(|_| RULES)?;
+    let mut names = ruleset_checks(&rules).ok_or(RULES)?;
+    let branch = api(format!("repos/{{owner}}/{{repo}}/branches/{segment}"))
+        .await
+        .map_err(|_| BRANCH)?;
+    names.extend(branch_checks(&branch, trunk).ok_or(BRANCH)?);
+    names.sort();
+    names.dedup();
+    Ok(names)
+}
+
+// A trunk like release/next is one GitHub API path parameter.
+fn branch_segment(trunk: &str) -> String {
+    use std::fmt::Write;
+    let mut segment = String::new();
+    for b in trunk.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            segment.push(b as char);
+        } else {
+            write!(segment, "%{b:02X}").unwrap();
+        }
+    }
+    segment
+}
+
+fn context(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+}
+
+fn ruleset_checks(body: &str) -> Option<Vec<String>> {
+    let rules: Vec<Value> = serde_json::from_str(body).ok()?;
+    let mut names = Vec::new();
+    for rule in rules {
+        if rule.get("type")?.as_str()? == "required_status_checks" {
+            for check in rule
+                .pointer("/parameters/required_status_checks")?
+                .as_array()?
+            {
+                names.push(context(check.get("context")?)?);
             }
         }
     }
-    if let Ok(out) = api(format!("repos/{{owner}}/{{repo}}/branches/{trunk}")).await
-        && let Ok(branch) = serde_json::from_str::<Value>(&out)
-        && let Some(rsc) = branch.pointer("/protection/required_status_checks")
+    Some(names)
+}
+
+fn branch_checks(body: &str, trunk: &str) -> Option<Vec<String>> {
+    let branch: Value = serde_json::from_str(body).ok()?;
+    if branch.get("name")?.as_str()? != trunk {
+        return None;
+    }
+    branch.get("protected")?.as_bool()?;
+    let mut names = Vec::new();
+    if let Some(protection) = branch.get("protection").filter(|p| !p.is_null())
+        && let Some(required) = protection
+            .as_object()?
+            .get("required_status_checks")
+            .filter(|r| !r.is_null())
     {
-        let contexts = rsc.get("contexts").and_then(Value::as_array);
-        for context in contexts.into_iter().flatten() {
-            add(context.as_str());
+        let fields = required.as_object()?;
+        if !fields.contains_key("contexts") && !fields.contains_key("checks") {
+            return None;
         }
-        let checks = rsc.get("checks").and_then(Value::as_array);
-        for check in checks.into_iter().flatten() {
-            add(check.get("context").and_then(Value::as_str));
+        if let Some(contexts) = fields.get("contexts") {
+            for name in contexts.as_array()? {
+                names.push(context(name)?);
+            }
+        }
+        if let Some(checks) = fields.get("checks") {
+            for check in checks.as_array()? {
+                names.push(context(check.get("context")?)?);
+            }
         }
     }
-    names
+    Some(names)
 }
 
 async fn gh_view(root: &Path, number: u64) -> Result<PrView, String> {
@@ -1186,6 +1225,31 @@ mod tests {
     mod auth;
     #[cfg(unix)]
     mod flow;
+
+    #[test]
+    fn required_checks_distinguish_empty_from_unreadable() {
+        assert_eq!(branch_segment("release/next#1%"), "release%2Fnext%231%25");
+        assert_eq!(ruleset_checks("[]"), Some(vec![]));
+        for bad in [
+            "{}",
+            "[null]",
+            r#"[{"type":"required_status_checks"}]"#,
+            r#"[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":""}]}}]"#,
+        ] {
+            assert_eq!(ruleset_checks(bad), None);
+        }
+        let branch = r#"{"name":"main","protected":true,"protection":{"required_status_checks":{"contexts":["CI"],"checks":[{"context":"deploy"}]}}}"#;
+        assert_eq!(
+            branch_checks(branch, "main"),
+            Some(vec!["CI".into(), "deploy".into()])
+        );
+        assert_eq!(branch_checks(branch, "other"), None);
+        assert_eq!(branch_checks(r#"{"name":"main"}"#, "main"), None);
+        assert_eq!(
+            branch_checks(r#"{"name":"main","protected":false}"#, "main"),
+            Some(vec![])
+        );
+    }
 
     fn landing(message: &str) -> UnpublishedLanding {
         UnpublishedLanding {

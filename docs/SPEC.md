@@ -392,8 +392,11 @@ body, and the landing's commit message is unchanged.
 4. Otherwise ask `gh pr view --json
    state,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,baseRefName,headRefOid` and the trunk's
    required checks (`gh api repos/{owner}/{repo}/rules/branches/<trunk>`
-   for rulesets and `…/branches/<trunk>` for classic protection, read once
-   per run, best effort):
+   for rulesets and `…/branches/<trunk>` for classic protection).
+   Recheck both before each merge attempt, including retries and subsequent
+   PRs in one run. If either lookup fails or returns malformed check data,
+   block automatic merging and identify the unreadable source (#303).
+   GitHub still enforces its own branch rules when the merge is submitted.
    - a check failed: U is marked `checks_failed` with the failed check names
      and the PR URL, and publishing stops;
    - a check is running or queued: "waiting on CI";
