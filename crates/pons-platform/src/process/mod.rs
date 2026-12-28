@@ -22,6 +22,8 @@ use std::process::{Child, Command, ExitStatus};
 use crate::confine::Sandbox;
 use crate::shell::Shell;
 
+#[cfg(target_os = "macos")]
+pub mod browser;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]

@@ -1334,7 +1334,16 @@ lease and review on redirects, frame reads and result delivery. Only navigation
 and redacted reads can pass this gate. Sensitive or unclassified operations,
 input and screenshots stay owner-only. A site approval does not establish
 network isolation, page safety or permission to use a saved profile. No
-browser transport, tool or shared profile is enabled by this foundation.
+browser tool or shared profile is enabled by this foundation.
+
+The macOS driver transport uses private inherited descriptors 3 and 4,
+with no listening port. Each NUL-delimited frame is limited to 4 MiB and
+15 seconds including partial transfers. Losing framing or timing out makes
+the connection unusable. After sending Browser.close the driver can drain
+replies for at most two seconds. Cleanup targets only the private process
+group and allows one second to reap the leader. Dropping a connection skips
+the drain. The transport does not select a browser, launch at startup or
+accept commands directly from an agent.
 
 Browser reads use a one-use ticket for the reviewed run, target, top frame,
 loader, navigation epoch, URL and security origin. Discard results after
