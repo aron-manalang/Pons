@@ -12,6 +12,9 @@ struct Ticket {
     slot: usize,
     owner: String,
     starting: bool,
+    // Older clients only refresh the gate when they reach the front.
+    #[serde(default)]
+    pulses: bool,
 }
 
 fn elect(queue: &mut [Ticket], slot: usize, live: impl FnOnce() -> usize) -> bool {
@@ -34,6 +37,7 @@ struct Claim {
     slot: usize,
     lock: fs::File,
     observed: Option<(usize, SystemTime, Instant)>,
+    sample: Option<(Instant, Vec<(usize, SystemTime)>)>,
 }
 
 impl Claim {
@@ -46,9 +50,28 @@ impl Claim {
         {
             return now.duration_since(since) >= STALL;
         }
+        self.sample = None;
         self.observed = Some((head, pulse, now));
         false
     }
+}
+
+// Sample only the first waiter of each conversation. A responsive sibling
+// cannot bypass an earlier ticket. Stop at our own group or a legacy client.
+fn prefix(dir: &Path, queue: &[Ticket], owner: &str) -> std::io::Result<Vec<(usize, SystemTime)>> {
+    let mut seen = std::collections::HashSet::new();
+    let mut sample = Vec::new();
+    for t in queue.iter().filter(|t| !t.starting) {
+        if !seen.insert(&t.owner) || seen.len() == 1 {
+            continue;
+        }
+        if t.owner == owner || !t.pulses {
+            break;
+        }
+        let pulse = fs::metadata(dir.join(format!("ticket-{}", t.slot)))?.modified()?;
+        sample.push((t.slot, pulse));
+    }
+    Ok(sample)
 }
 
 fn poll(
@@ -75,6 +98,10 @@ fn poll(
     // Arrivals, the head and anyone observing a dead head still reap all
     // tickets under the gate before allocating or counting capacity.
     let mut stalled = None;
+    let mut skipped = Vec::new();
+    if let Some(waiter) = claim.as_ref() {
+        waiter.lock.set_modified(SystemTime::now())?;
+    }
     if let Some(waiter) = claim.as_mut()
         && let Some(head) = queue.iter().find(|t| !t.starting)
         && head.slot != waiter.slot
@@ -82,10 +109,31 @@ fn poll(
         match open(head.slot)?.try_lock() {
             Ok(()) => (),
             Err(std::fs::TryLockError::WouldBlock) => {
-                if head.owner == owner
-                    || !waiter.stalled(head.slot, gate.metadata()?.modified()?, Instant::now())
-                {
+                if head.owner == owner {
                     return Ok(false);
+                }
+                let now = Instant::now();
+                let stale = waiter.stalled(head.slot, gate.metadata()?.modified()?, now);
+                // Avoid scanning the prefix during normal head turnover.
+                if !stale {
+                    if waiter.sample.is_none()
+                        && let Some((_, _, since)) = waiter.observed
+                        && now.duration_since(since) >= Duration::from_millis(375)
+                    {
+                        waiter.sample = Some((Instant::now(), prefix(dir, &queue, owner)?));
+                    }
+                    return Ok(false);
+                }
+                if let Some((when, sample)) = &waiter.sample {
+                    if now.duration_since(*when) < STALL {
+                        return Ok(false);
+                    }
+                    for (before, after) in sample.iter().zip(prefix(dir, &queue, owner)?) {
+                        if *before != after {
+                            break;
+                        }
+                        skipped.push(after.0);
+                    }
                 }
                 stalled = Some(head.slot);
             }
@@ -114,16 +162,19 @@ fn poll(
             slot,
             lock: file,
             observed: None,
+            sample: None,
         });
         active.push(Ticket {
             slot,
             owner: owner.into(),
             starting: false,
+            pulses: true,
         });
         changed = true;
     }
     let waiter = claim.as_mut().unwrap();
     waiter.observed = None;
+    waiter.sample = None;
     if let Some(head) = active.iter().find(|t| !t.starting) {
         if head.slot == waiter.slot {
             // Only the head pulses under the gate. No queue rewrite or
@@ -132,8 +183,12 @@ fn poll(
         } else if stalled == Some(head.slot) {
             // Keep the lock and FIFO position within this conversation.
             // A suspended client must still win an election on resuming.
-            let paused = head.owner.clone();
-            active.sort_by_key(|t| t.owner == paused);
+            let paused: Vec<_> = active
+                .iter()
+                .filter(|t| t.slot == head.slot || skipped.contains(&t.slot))
+                .map(|t| t.owner.clone())
+                .collect();
+            active.sort_by_key(|t| paused.contains(&t.owner));
             changed = true;
         }
     }
@@ -196,6 +251,49 @@ mod tests {
         until(|| poll(dir, "a", &mut claims[0], || LIMIT - 1).unwrap());
         claims[0] = None;
         until(|| poll(dir, "a", &mut claims[1], || LIMIT - 1).unwrap());
+    }
+
+    #[test]
+    fn only_the_unresponsive_prefix_yields_together() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let mut claims = [None, None, None, None, None, None];
+        for (i, owner) in ["a", "b", "b", "c", "d", "e"].iter().enumerate() {
+            until(|| {
+                assert!(!poll(dir, owner, &mut claims[i], || LIMIT).unwrap());
+                claims[i].is_some()
+            });
+        }
+        let read = || {
+            serde_json::from_slice::<Vec<Ticket>>(&fs::read(dir.join("queue.json")).unwrap())
+                .unwrap()
+        };
+        let mut queue = read();
+        queue[3].pulses = false;
+        assert_eq!(prefix(dir, &queue, "e").unwrap().len(), 1);
+        let pulse = fs::metadata(dir.join("gate")).unwrap().modified().unwrap();
+        let now = Instant::now();
+        let sample = prefix(dir, &read(), "e").unwrap();
+        assert_eq!(sample.len(), 3);
+        // C is still responsive. D must not be moved ahead of it or behind E.
+        claims[3]
+            .as_ref()
+            .unwrap()
+            .lock
+            .set_modified(sample[1].1 + STALL)
+            .unwrap();
+        let last = claims[5].as_mut().unwrap();
+        last.observed = Some((0, pulse, now - STALL));
+        last.sample = Some((now - STALL, sample));
+        until(|| {
+            assert!(!poll(dir, "e", &mut claims[5], || 0).unwrap());
+            read()[0].slot == 3
+        });
+        assert_eq!(
+            read().iter().map(|t| t.slot).collect::<Vec<_>>(),
+            [3, 4, 5, 0, 1, 2]
+        );
+        until(|| poll(dir, "c", &mut claims[3], || 0).unwrap());
     }
 
     #[test]
