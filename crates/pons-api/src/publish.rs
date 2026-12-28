@@ -776,6 +776,8 @@ enum GhAs {
     /// never the App. For `gh pr create` and `gh pr merge`, because GitHub
     /// credits a squash commit to the pull request's author (L105).
     Author,
+    /// Check write access and merge with the same resolved author credentials.
+    Merge,
 }
 
 /// Run `gh` in the repo (so it finds the GitHub repo from the git remote).
@@ -810,50 +812,69 @@ async fn gh_as(root: &Path, args: Vec<String>, purpose: &str, who: GhAs) -> Resu
         // gh's stored login or config, except for the system setup.
         let creds = match who {
             GhAs::Repo => pons_core::accounts::Credentials::for_root(&root)?,
-            GhAs::Author => pons_core::accounts::Credentials::author_for_root(&root)?,
+            GhAs::Author | GhAs::Merge => pons_core::accounts::Credentials::author_for_root(&root)?,
         };
         let redact = |text: String| match &creds {
             Some(c) => c.redact(&text),
             None => text,
         };
-        let mut command = Command::new(&program);
-        if who == GhAs::Author {
-            // An inherited token may itself belong to an App. Without an
-            // account token, use gh's stored login, not ambient credentials.
-            for key in [
-                "GH_TOKEN",
-                "GITHUB_TOKEN",
-                "GH_ENTERPRISE_TOKEN",
-                "GITHUB_ENTERPRISE_TOKEN",
-            ] {
-                command.env_remove(key);
-            }
-        }
-        let out = command
-            .args(&args)
-            .current_dir(&root)
-            .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .envs(creds.as_ref().map(|c| c.gh_env()).unwrap_or_default())
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    format!(
-                        "{purpose} needs the GitHub CLI: install `gh` \
-                         (https://cli.github.com) and run `gh auth login`"
-                    )
-                } else {
-                    format!("running {program}: {e}")
+        let run = |args: &[String]| {
+            let mut command = Command::new(&program);
+            if who != GhAs::Repo {
+                // An inherited token may itself belong to an App. Without an
+                // account token, use gh's stored login, not ambient credentials.
+                for key in [
+                    "GH_TOKEN",
+                    "GITHUB_TOKEN",
+                    "GH_ENTERPRISE_TOKEN",
+                    "GITHUB_ENTERPRISE_TOKEN",
+                ] {
+                    command.env_remove(key);
                 }
-            })?;
+            }
+            command
+                .args(args)
+                .current_dir(&root)
+                .env("GH_PROMPT_DISABLED", "1")
+                .env("GH_NO_UPDATE_NOTIFIER", "1")
+                .envs(creds.as_ref().map(|c| c.gh_env()).unwrap_or_default())
+                .stdin(Stdio::null())
+                .output()
+                .map_err(|e| {
+                    if e.kind() == std::io::ErrorKind::NotFound {
+                        format!(
+                            "{purpose} needs the GitHub CLI: install `gh` \
+                             (https://cli.github.com) and run `gh auth login`"
+                        )
+                    } else {
+                        format!("running {program}: {e}")
+                    }
+                })
+        };
+        // Resolve credentials once. Never substitute the installation's
+        // permissions for the account that is going to perform the merge.
+        let (out, access_failed) = if who == GhAs::Merge {
+            let access = run(&["api".into(), "repos/{owner}/{repo}".into()])?;
+            if access.status.success() {
+                verify_merge_access(&access.stdout)?;
+                (run(&args)?, false)
+            } else {
+                (access, true)
+            }
+        } else {
+            (run(&args)?, false)
+        };
         if out.status.success() {
             return Ok(redact(String::from_utf8_lossy(&out.stdout).into_owned()));
         }
         let stderr = redact(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+        let logged_out = stderr.contains("gh auth login") || stderr.contains("not logged in");
+        let rejected = stderr.contains("HTTP 401") || stderr.contains("Bad credentials");
+        // Preserve login guidance without persisting preflight diagnostics.
+        let stderr = if access_failed { "[redacted]" } else { &stderr };
         if let Some(c) = &creds
             && !c.is_app()
-            && (stderr.contains("HTTP 401") || stderr.contains("Bad credentials"))
+            && rejected
         {
             return Err(format!(
                 "GitHub rejected git account {}'s token; sign in again with `pons account login --id {}` ({stderr})",
@@ -861,8 +882,7 @@ async fn gh_as(root: &Path, args: Vec<String>, purpose: &str, who: GhAs) -> Resu
                 c.account().id
             ));
         }
-        let logged_out = stderr.contains("gh auth login") || stderr.contains("not logged in");
-        if logged_out && who == GhAs::Author {
+        if logged_out && who != GhAs::Repo {
             // Never fall back to the App: its name would author trunk.
             return Err(format!(
                 "`{what}` needs a GitHub login to act as: pull requests are opened and \
@@ -875,6 +895,9 @@ async fn gh_as(root: &Path, args: Vec<String>, purpose: &str, who: GhAs) -> Resu
             return Err(format!(
                 "the GitHub CLI isn't logged in; run `gh auth login` ({stderr})"
             ));
+        }
+        if access_failed {
+            return Err(UNKNOWN_ACCESS.into());
         }
         Err(format!("`{what}` failed: {stderr}"))
     })
@@ -1174,6 +1197,36 @@ async fn gh_view(root: &Path, number: u64) -> Result<PrView, String> {
     serde_json::from_str(&out).map_err(|e| format!("reading `gh pr view` output: {e}"))
 }
 
+const UNKNOWN_ACCESS: &str = "cannot verify the merging account's repository write access";
+
+fn verify_merge_access(body: &[u8]) -> Result<(), &'static str> {
+    #[derive(Deserialize)]
+    struct Access {
+        permissions: Permissions,
+        #[serde(default)]
+        archived: bool,
+        #[serde(default)]
+        disabled: bool,
+        // GitHub can omit repository settings for non-administrators.
+        allow_squash_merge: Option<bool>,
+    }
+    #[derive(Deserialize)]
+    struct Permissions {
+        push: bool,
+    }
+    let access: Access = serde_json::from_slice(body).map_err(|_| UNKNOWN_ACCESS)?;
+    if access.archived || access.disabled {
+        return Err("the repository is archived or disabled");
+    }
+    if !access.permissions.push {
+        return Err("the merging account lacks repository write access");
+    }
+    if access.allow_squash_merge == Some(false) {
+        return Err("the repository does not allow squash merges");
+    }
+    Ok(())
+}
+
 async fn gh_merge(
     root: &Path,
     number: u64,
@@ -1181,7 +1234,7 @@ async fn gh_merge(
     body: &str,
     head: &str,
 ) -> Result<(), String> {
-    gh_author(
+    gh_as(
         root,
         vec![
             "pr".into(),
@@ -1196,6 +1249,8 @@ async fn gh_merge(
             "--match-head-commit".into(),
             head.into(),
         ],
+        PUBLISH,
+        GhAs::Merge,
     )
     .await
     .map(|_| ())
@@ -1249,6 +1304,19 @@ mod tests {
             branch_checks(r#"{"name":"main","protected":false}"#, "main"),
             Some(vec![])
         );
+    }
+
+    #[test]
+    fn merge_access_requires_explicit_push_permission() {
+        for body in [
+            r#"{}"#,
+            r#"{"permissions":{"admin":true}}"#,
+            r#"{"permissions":{"push":1}}"#,
+            r#"{"permissions":{"push":true},"disabled":true}"#,
+        ] {
+            assert!(verify_merge_access(body.as_bytes()).is_err());
+        }
+        assert!(verify_merge_access(br#"{"permissions":{"push":true}}"#).is_ok());
     }
 
     fn landing(message: &str) -> UnpublishedLanding {

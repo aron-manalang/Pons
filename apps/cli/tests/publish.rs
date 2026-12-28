@@ -19,6 +19,7 @@ dir="$FAKE_GH_DIR"
 origin="$FAKE_GH_ORIGIN"
 echo "$*" >> "$dir/calls"
 case "$1 $2" in
+  'api repos/{owner}/{repo}') echo '{"permissions":{"push":true}}'; exit 0 ;;
   'api repos/{owner}/{repo}/rules/branches/main') echo '[]'; exit 0 ;;
   'api repos/{owner}/{repo}/branches/main') echo '{"name":"main","protected":false}'; exit 0 ;;
 esac

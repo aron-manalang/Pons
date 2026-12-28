@@ -75,13 +75,14 @@ fn publish_credentials_and_errors() {
 set -eu
 test "${GH_TOKEN:-none}" = "$(cat expected)" || { echo 'wrong credential' >&2; exit 1; }
 case "$1 $2" in
-  'pr create'|'pr merge')
+  'pr create'|'pr merge'|'api repos/{owner}/{repo}')
     test -z "${GITHUB_TOKEN:-}${GH_ENTERPRISE_TOKEN:-}${GITHUB_ENTERPRISE_TOKEN:-}" || exit 2 ;;
 esac
 case "$(cat mode)" in
   logged-out) echo 'To get started with GitHub CLI, please run: gh auth login' >&2; exit 1 ;;
   rejected) echo "HTTP 401 Bad credentials: $GH_TOKEN" >&2; exit 1 ;;
 esac
+if [ "$1 $2" = 'api repos/{owner}/{repo}' ]; then echo '{"permissions":{"push":true}}'; exit 0; fi
 echo "https://github.com/owner/repo/pull/1/${GH_TOKEN:-system}"
 "#,
     )

@@ -61,6 +61,11 @@ case "$1 $2" in
       commit-tree "$tree" -p main -m "$subject" -m "$body")
     git -C "$ORIGIN" update-ref refs/heads/main "$squash"
     touch "$D/pr-$n.merged" ;;
+  'api repos/{owner}/{repo}')
+    if [ -f "$D/unknown" ]; then echo 'private-error' >&2; exit 1
+    elif [ -f "$D/revoked" ] && [ -f "$D/pr-5.merged" ]; then echo '{"permissions":{"push":false}}'
+    elif [ -f "$D/access" ]; then cat "$D/access"
+    else echo '{"permissions":{"push":true},"allow_squash_merge":true}'; fi ;;
   'api repos/{owner}/{repo}/rules/branches/main')
     if [ -f "$D/deny" ]; then echo 'private-error' >&2; exit 1; fi
     echo '[{"type":"required_status_checks","parameters":{"required_status_checks":[{"context":"quick checks"}]}}]' ;;
@@ -405,10 +410,44 @@ async fn exercise() {
     assert_eq!(failed.batch, [f.clone(), g.clone()]);
     // ...and publishing it again one landing at a time replaces its PR.
     set_view("CLEAN", passed);
+    // Lose write access after the first PR of the split. App reads still work.
+    let attempts = calls().matches("pr merge").count();
+    std::fs::write(state.join("revoked"), "").unwrap();
     let out = publish(&root, &one).await.unwrap();
-    assert!(out.done && out.merged == 2, "{out:?}");
+    assert_eq!(out.merged, 1, "{out:?}");
+    assert!(out.failed.unwrap().contains("write access"));
+    std::fs::remove_file(state.join("revoked")).unwrap();
     assert_eq!(out.actions[0].action, "closed_pr");
     assert!(calls().contains("pr close"));
+    let after_first = git(&origin, &["rev-parse", "main"]);
+    for (file, body, reason) in [
+        ("unknown", "", "verify"),
+        ("access", r#"{"permissions":{"push":"true"}}"#, "verify"),
+        (
+            "access",
+            r#"{"permissions":{"push":true},"archived":true}"#,
+            "archived",
+        ),
+        (
+            "access",
+            r#"{"permissions":{"push":true},"allow_squash_merge":false}"#,
+            "squash",
+        ),
+    ] {
+        std::fs::write(state.join(file), body).unwrap();
+        let out = publish(&root, &one).await.unwrap();
+        let why = out.failed.unwrap();
+        assert!(
+            why.contains(reason) && !why.contains("private-error"),
+            "{why}"
+        );
+        assert_eq!(calls().matches("pr merge").count(), attempts + 1);
+        assert_eq!(git(&origin, &["rev-parse", "main"]), after_first);
+        std::fs::remove_file(state.join(file)).unwrap();
+    }
+    let out = publish(&root, &one).await.unwrap();
+    assert!(out.done && out.merged == 1, "{out:?}");
+    assert_eq!(calls().matches("pr merge").count(), attempts + 2);
     let tip = git(&origin, &["rev-parse", "main"]);
     let subjects = git(&origin, &["log", "--format=%s", "main~2..main"]);
     assert_eq!(subjects, "Add g (#6)\nAdd f (#5)");

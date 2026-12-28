@@ -416,6 +416,11 @@ body, and the landing's commit message is unchanged.
      at the recorded head. A draft, conflict, behind or unstable state, unknown
      enum value or missing ref blocks the attempt. The head is checked again
      by GitHub at merge time. The base check is a preflight only (#303);
+   - before every merge, check `gh api repos/{owner}/{repo}` with the
+     merging account (#303). Require explicit `permissions.push` and block
+     archived or disabled repositories, explicitly disabled squash merges
+     and unreadable access data. This preflight grants no authority. GitHub
+     enforces branch rules and token scopes at submission;
    - everything passed: `gh pr merge --squash --subject "<title> (#n)"
      --body "<body with trailers>" --match-head-commit <sha>`, then delete
      the branch (Pons deletes it with `git push --delete` rather than `gh
@@ -427,7 +432,7 @@ body, and the landing's commit message is unchanged.
 5. After a merge, fetch, and go on with the next unit.
 
 **Who opens and merges (L105).** GitHub credits a squash commit to the
-pull request's author, so `gh pr create` and `gh pr merge` run as the
+pull request's author, so PR creation, the merge access check and the merge run as the
 repo's git account (its token as `GH_TOKEN`), or with gh's own login for
 the system setup (or an account without a token), never with the Pons
 GitHub App's installation token: the commits on trunk are authored by a
@@ -5844,7 +5849,7 @@ the same per-invocation credential helper; `gh` gets it as `GH_TOKEN`.
 The account still sets commit author and committer; the push-permission
 check is skipped (the installation has contents: write). Any failure
 (offline, not installed, another host) falls back to the account's token.
-The exception is authorship: `gh pr create` and `gh pr merge` in `pons
+The exception is authorship: PR creation, merge preflight and merging in `pons
 publish` use `Credentials::author_for_root` (the account's token, or gh's
 own login), never the installation token, because GitHub credits the
 squash commit to the PR's author (L105).
