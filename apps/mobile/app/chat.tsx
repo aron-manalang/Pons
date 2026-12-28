@@ -23,7 +23,7 @@ import { choose, confirm } from "../lib/confirm";
 import { earlierTarget, sameHost } from "../lib/inboxRequests";
 import { sessionKey, threadMemory } from "../lib/threadMemory";
 import { useHandoff } from "../lib/useHandoff";
-import { useFollowChat } from "../lib/chat";
+import { useFollowChat, useReadPosition } from "../lib/chat";
 import { usePoll } from "../lib/hooks";
 import { canAdmin, canWrite, useClient, useSession } from "../lib/session";
 import { space, useTheme } from "../lib/theme";
@@ -74,6 +74,7 @@ function ChatSession() {
     };
   }, [client, repo, general]);
   const chat = useFollowChat(`main:${repo}`, load, repo);
+  useReadPosition(legacyId && chat.status ? threadMemory(client, legacyId) : undefined, chat.entries.at(-1)?.seq);
   const st = chat.status;
   const history = general && st?.history_only === true;
   const options = usePoll(() => client.chatAgentOptions(repo), [repo], 60000);

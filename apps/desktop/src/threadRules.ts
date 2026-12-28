@@ -15,6 +15,30 @@ export interface Conversation {
   last_seq?: number;
 }
 
+// A project shortcut and its earlier chat share one route. Independent
+// chats connected to that project have their own @thread: key instead.
+export function readPositions() {
+  const seen = new Map<string, number>();
+  return {
+    baseline(threads: Conversation[]) {
+      for (const row of threads) {
+        if (row.legacy_route && !seen.has(row.legacy_route) && row.last_seq !== undefined) {
+          seen.set(row.legacy_route, row.last_seq);
+        }
+      }
+    },
+    displayed(key: string, seq?: number) {
+      if (seq !== undefined) seen.set(key, Math.max(seq, seen.get(key) ?? 0));
+    },
+    unread(row: Conversation) {
+      const last = row.last_seq ?? 0;
+      return last > (seen.get(row.legacy_route ?? `@thread:${row.thread_id}`) ?? (row.legacy_route ? last : 0));
+    },
+  };
+}
+
+export const conversationReads = readPositions();
+
 export type ThreadAction =
   | { op: "create"; request_id: string; message?: string; repo?: string }
   | { op: "send"; thread_id: string; request_id: string; message: string }

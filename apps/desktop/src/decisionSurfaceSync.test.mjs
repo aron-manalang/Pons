@@ -1,3 +1,4 @@
+import { readPositions } from './threadRules.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
@@ -96,13 +97,14 @@ const tick = () => new Promise((done) => setImmediate(done));
 const decision = (id) => ({ id, created_at: 1000, state: 'open', question: `${id}?` });
 
 test('desktop: a dismissal reply cannot acknowledge other unseen decision changes', async () => {
-  const h = surface('./views/ChatPanel.tsx', { './Decisions': { ChatDecisions: 'decisions' } });
+  const conversationReads = readPositions();
+  const h = surface('./views/ChatPanel.tsx', { '../threadRules': { conversationReads }, './Decisions': { ChatDecisions: 'decisions' } });
   let release;
   const polls = [];
   const [a, b] = [decision(1), decision(2)];
   const before = { repo: 'project', last_seq: 10, decisions: [a, b], decisions_rev: 5 };
   const source = {
-    open: async () => ({ entries: [], status: before }),
+    open: async () => ({ entries: [{ seq: 9, kind: 'notice', text: 'ready' }], status: before }),
     log: (opts) => { polls.push(opts); return new Promise((done) => { release = done; }); },
   };
   try {
@@ -114,6 +116,7 @@ test('desktop: a dismissal reply cannot acknowledge other unseen decision change
     // receiving only A, before its outstanding poll at 6 arrives.
     find(render(), 'decisions').onDone({ ...a, state: 'dismissed', rev: 7 }, null);
     render();
+    assert.equal(conversationReads.unread({ thread_id:'project', legacy_route:'project', last_seq:10 }),true);
     release({ entries: [], status: { ...before, decisions: [a], decisions_rev: 6 } });
     await tick();
     assert.deepEqual({

@@ -1,6 +1,6 @@
 import type { ChatStatus, ChatThread, ChatThreads, ThreadApproval, RepoEntry } from "@pons/client";
 import { Stack, useLocalSearchParams } from "expo-router";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
 import { ProjectWorkers } from "../components/ProjectWorkers";
 import { OperationDetails } from "../components/OperationDetails";
@@ -9,7 +9,7 @@ import { ChatView } from "../components/Chat";
 import { Button, Empty, ErrorBox, Spinner, headerAction } from "../components/ui";
 import { useHandoff } from "../lib/useHandoff";
 import { threadPollMs } from "../lib/chatPoll";
-import { useFollowChat } from "../lib/chat";
+import { useFollowChat, useReadPosition } from "../lib/chat";
 import { confirm } from "../lib/confirm";
 import { useAction } from "../lib/hooks";
 import { useSession } from "../lib/session";
@@ -42,9 +42,7 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
     return { entries: log.entries, status: { ...log.status, thread, requests: waiting?.approvals } };
   }, null, threadPollMs);
   const thread = chat.status?.thread;
-  useEffect(() => {
-    if (thread) memory.seen = chat.entries.at(-1)?.seq ?? 0;
-  }, [thread, chat.entries, memory]);
+  useReadPosition(thread ? memory : undefined, chat.entries.at(-1)?.seq);
   if (!thread) return chat.error ? <ErrorBox message={chat.error} /> : <Spinner />;
 
   const update = (perform: () => Promise<ChatThread>) => action.run("update", async () => {

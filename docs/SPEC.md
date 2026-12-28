@@ -8431,6 +8431,12 @@ The Archived control counts matching chats with ongoing work even when
 collapsed. A blocked chat counts once as waiting. Otherwise a running
 turn, earlier watch or pending reply counts the chat once as active.
 
+Earlier conversations start with their existing history treated as read
+when the device first lists them. Later activity is unread until that
+conversation displays the new entries. Selecting a row, a failed open or
+a newer status alone cannot advance the read position. Positions stay in
+memory on each client. Linked threads have separate positions (#313).
+
 Desktop and phone load legacy General history through chat_log. The daemon
 returns history_only for a settled legacy session. A running or queued turn,
 session handoff, watch, relay awaiting a reply, task, shell, decision, approval,

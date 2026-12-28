@@ -11,7 +11,7 @@ import {
   api, duration, errorText, inTauri, MACHINE_BACK, terminalApp, type ApprovalMode, type ChatEntry, type ChatQueued,
   type AttachmentInput, type ChatAttachmentData, type ChatStatus, type SendExtras, type ShellOutput,
 } from "../api";
-import { acknowledge, newBrief, requestKey } from "../threadRules";
+import { acknowledge, conversationReads, newBrief, requestKey } from "../threadRules";
 import type { Go } from "../App";
 import { closeDecisionStatus, readDecisionStatus, type DecisionStatus } from "../decisionRules";
 import { isGeneral, isRemote } from "../machineRoute";
@@ -146,6 +146,11 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
   const preview = !connError && !away && status?.running && status.prose_preview?.turn === status.turn
     ? status.prose_preview : undefined;
   useLayoutEffect(() => { source.committed?.(entries, preview?.turn); }, [source, entries, preview?.turn]);
+  // Commit only the displayed transcript, never a pending request or a
+  // status cursor that might be ahead of the returned entries.
+  useLayoutEffect(() => {
+    if (loaded && kind !== "agent") conversationReads.displayed(repo, entries.at(-1)?.seq);
+  }, [loaded, kind, repo, entries]);
   const lastSeq = useRef(0);
   const composer = useRef<ComposerHandle | null>(null);
   // Unsent here; hidden before the `message_unsent` entry comes back.

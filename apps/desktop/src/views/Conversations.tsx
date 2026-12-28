@@ -4,13 +4,12 @@ import type { Go, Route } from "../App";
 import { api, errorText, GENERAL_CHAT, type RepoEntry } from "../api";
 import { PlusIcon } from "../icons";
 import { matchesSearch } from "../sidebarAdd";
-import { acknowledge, requestKey, type Conversation } from "../threadRules";
+import { acknowledge, conversationReads, requestKey, type Conversation } from "../threadRules";
 import { confirmDialog, ErrorBox } from "../ui";
 import { ChatPanel, type ChatSource } from "./ChatPanel";
 import { threadPolling, threadTimings } from "../threadPolling";
 import { TopBar } from "./LaneView";
 
-const readSeq = new Map<string, number>();
 
 export function NewChat({ created, route }: { created: (thread: Conversation) => void; route: Route | null }) {
   const [busy, setBusy] = useState(false);
@@ -41,12 +40,14 @@ export function NewChat({ created, route }: { created: (thread: Conversation) =>
 export function ConversationRows({ threads, route, query, go }: {
   threads: Conversation[]; query: string; route: Route | null; go: Go;
 }) {
+  useLayoutEffect(() => conversationReads.baseline(threads), [threads]);
   const matches = threads.filter((t) => matchesSearch(t.title, query));
   const row = (t: Conversation) => {
     const active = (route?.kind === "thread" && route.id === t.thread_id)
+      || (route?.kind === "repo" && route.tab === "chat" && route.repo === t.legacy_route)
       || (route?.kind === "general" && route.chat === GENERAL_CHAT && t.legacy_route === GENERAL_CHAT);
     const work = earlierWork(t);
-    const unread = !active && !t.legacy_route && (t.last_seq ?? 0) > (readSeq.get(t.thread_id) ?? 0);
+    const unread = !active && conversationReads.unread(t);
     const select = () => {
       if (t.legacy_route === GENERAL_CHAT) go({ kind: "general", chat: GENERAL_CHAT });
       else if (t.legacy_route) go({ kind: "repo", repo: t.legacy_route, tab: "chat" });
@@ -59,7 +60,7 @@ export function ConversationRows({ threads, route, query, go }: {
         {t.held && <span className="meta" title="New operations on hold">On hold</span>}
         {t.blocked && <span className="meta" title="Waiting for you">Waiting</span>}
         {t.running && <span className="dot acc pulse" title="Running" />}
-        {unread && <span className="dot acc" title="Unread" />}
+        {unread && <span className="dot acc" role="img" aria-label="Unread" title="Unread" />}
       </button>
     );
   };
@@ -167,7 +168,6 @@ export function ConversationView({ thread, repos, reload, go }: {
     const read = async (since?: number) => {
       const next = await api.threadOpen(id, since);
       if (next.thread.thread_id !== id) throw new Error("Unexpected conversation. Reopen the chat.");
-      if (alive.current) readSeq.set(id, next.log.entries.at(-1)?.seq ?? since ?? 0);
       active = next.log.status.running || next.log.status.queued > 0;
       return next.log;
     };

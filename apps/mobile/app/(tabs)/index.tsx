@@ -82,7 +82,6 @@ function ChatList() {
   const open = (thread: ChatThread) => {
     if (thread.legacy_route) {
       const memory = threadMemory(client, thread.thread_id);
-      memory.seen = thread.last_seq;
       memory.title = thread.title;
       router.push({ pathname: "/chat", params: { repo: thread.legacy_route, legacyId: thread.thread_id, hostId: host?.id } });
     } else if (host) {

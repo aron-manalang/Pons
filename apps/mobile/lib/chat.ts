@@ -8,6 +8,14 @@ import { closeDecisionStatus, readDecisionStatus, type DecisionStatus } from "./
 import { chatPoll } from "./chatPoll";
 import { useSession } from "./session";
 
+// A screen can stay mounted and receive updates behind another chat.
+// Advance only through entries committed on the focused route.
+export function useReadPosition(memory: { seen?: number } | undefined, seq?: number) {
+  useFocusEffect(useCallback(() => {
+    if (memory && seq !== undefined) memory.seen = Math.max(memory.seen ?? 0, seq);
+  }, [memory, seq]));
+}
+
 export interface Followed<S extends ChatStatus> {
   entries: ChatEntry[];
   status: S | null;

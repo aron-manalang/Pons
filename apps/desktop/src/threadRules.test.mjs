@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { acknowledge, newBrief, requestKey } from './threadRules.ts';
+import { acknowledge, readPositions, newBrief, requestKey } from './threadRules.ts';
 
 test('only explicit creation transfers a brief, never conversation context', () => {
   assert.equal(newBrief('Start a thread to investigate Pons startup time.'), 'investigate Pons startup time.');
@@ -28,5 +28,26 @@ test("only an anchored instruction opens a fresh chat", () => {
   assert.equal(newBrief("Open a thread:\nWork on Pons"), "Work on Pons");
   for (const prompt of ["New chat:", "Use New Chat: maps", "> New chat: maps", "New chat?", "Please\nstart a chat to test"]) {
     assert.equal(newBrief(prompt), undefined);
+  }
+});
+
+test("earlier chats baseline once and only displayed entries clear newer activity", () => {
+  const reads = readPositions();
+  for (const route of ["@general", "/project"]) {
+    const earlier = { thread_id: route, legacy_route: route, last_seq: 17 };
+    const linked = { thread_id: "new-" + route, repo: route, last_seq: 18 };
+    reads.baseline([earlier, linked]);
+    assert.equal(reads.unread(earlier), false);
+    const next = { ...earlier, last_seq: 19 };
+    reads.baseline([next]);
+    reads.displayed(route, undefined);
+    reads.displayed(route, 18);
+    assert.equal(reads.unread(next), true);
+    reads.displayed(route, 19);
+    reads.displayed(route, 17);
+    assert.equal(reads.unread(next), false);
+    assert.equal(reads.unread(linked), true);
+    reads.displayed("@thread:" + linked.thread_id, 18);
+    assert.equal(reads.unread(linked), false);
   }
 });
