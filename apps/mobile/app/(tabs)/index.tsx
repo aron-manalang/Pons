@@ -1,4 +1,4 @@
-import { earlierWork } from "../../../../packages/pons-client/src/earlierWork.ts";
+import { archiveLabel, earlierWork } from "../../../../packages/pons-client/src/earlierWork.ts";
 import { errorText, GENERAL_CHAT, RemoteError, type ChatThread, type AgentRun, type ChatStatus, type LaneView, type RepoEntry } from "@pons/client";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
@@ -96,7 +96,8 @@ function ChatList() {
     creation.current = null;
     if (active.current === generation) open(next);
   });
-  const visible = threads?.filter(row => row.archived === archived && row.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const matches = threads?.filter(row => row.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const visible = matches?.filter(row => row.archived === archived);
   const pinned = threads && (
     <View style={{ paddingHorizontal: space.lg, paddingVertical: space.sm }}>
       <Button title="New Chat" kind="primary" busy={!!action.busy} onPress={() => void create()} />
@@ -114,10 +115,10 @@ function ChatList() {
         </Pressable>
       )}
       {threads && <>
-        <View style={s.row}>
+        <View style={[s.row, { flexWrap: "wrap" }]}>
           <TextInput placeholder="Search chats" accessibilityLabel="Search chats" value={query} onChangeText={setQuery}
-            placeholderTextColor={t.text3} style={{ flex: 1, backgroundColor: t.raised, color: t.text, borderRadius: 12, padding: 12, fontSize: 16 }} />
-          <Button title={archived ? "Recents" : "Archived"} onPress={() => setArchived(!archived)} />
+            placeholderTextColor={t.text3} style={{ flex: 1, minWidth: 132, backgroundColor: t.raised, color: t.text, borderRadius: 12, padding: 12, fontSize: 16 }} />
+          <Button title={archived ? "Recents" : archiveLabel(matches ?? [])} onPress={() => setArchived(!archived)} />
         </View>
         {visible?.length === 0 && <Empty>{query ? "No matching chats" : archived ? "No archived chats" : "Start a conversation with New Chat."}</Empty>}
         {visible?.map(row => {

@@ -8370,6 +8370,9 @@ the original earlier conversation. The list omits zero counts and includes
 no watch instructions, participants or watched project names in these
 fields. These counts do not imply an approval, a running turn or permission
 to act. Opening the row uses the original route and leaves work in place.
+The Archived control counts matching chats with ongoing work even when
+collapsed. A blocked chat counts once as waiting. Otherwise a running
+turn, earlier watch or pending reply counts the chat once as active.
 
 Desktop and phone load legacy General history through chat_log. The daemon
 returns history_only for a settled legacy session. A running or queued turn,

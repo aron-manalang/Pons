@@ -1,4 +1,4 @@
-import { earlierWork } from "../../../../packages/pons-client/src/earlierWork.ts";
+import { archiveLabel, earlierWork } from "../../../../packages/pons-client/src/earlierWork.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Go, Route } from "../App";
 import { api, errorText, GENERAL_CHAT, type RepoEntry } from "../api";
@@ -69,7 +69,7 @@ export function ConversationRows({ threads, route, query, go }: {
     <div className="thread-list">
       <div className="side-sub small-text muted">Recents</div>
       {matches.filter((t) => !t.archived).map(row)}
-      {archived.length > 0 && <details><summary className="side-sub small-text muted">Archived</summary>{archived.map(row)}</details>}
+      {archived.length > 0 && <details><summary className="side-sub small-text muted">{archiveLabel(archived)}</summary>{archived.map(row)}</details>}
     </div>
   );
 }
