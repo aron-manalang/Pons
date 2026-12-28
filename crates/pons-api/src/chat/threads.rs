@@ -261,7 +261,7 @@ impl Record {
         }
     }
 
-    fn summary(&self, base: &Path, waiting: &WaitingRoots) -> Value {
+    fn summary(&self, base: &Path, waiting: &WaitingRoots, owner: bool) -> Value {
         let mut v = json!(self.thread);
         if self.legacy_root.is_some() {
             v["legacy_route"] = json!(self.thread.repo.as_deref().unwrap_or(general::GENERAL_ID));
@@ -270,6 +270,16 @@ impl Record {
         let state = read_state(&chat_dir(&root), &root);
         if self.legacy_root.is_none() {
             v["held"] = json!(checkpoint::held(&root).ok());
+        }
+        // Surface ongoing work on its one validated earlier route. Keep the
+        // watch instructions, projects and reply participants out of the list.
+        if owner && self.legacy_root.is_some() && self.thread.repo.is_none() {
+            if !state.watches.is_empty() {
+                v["watches"] = json!(state.watches.len());
+            }
+            if !state.awaiting.is_empty() {
+                v["awaiting_replies"] = json!(state.awaiting.len());
+            }
         }
         v["last_seq"] = json!(state.last_seq);
         v["running"] = json!(state.running.is_some() || !state.queue.is_empty());
@@ -689,13 +699,14 @@ pub fn dispatch(
         drop(lock);
         let waiting = WaitingRoots::read();
         let invalid = invalid_earlier_ids(&records);
+        let owner = inbox::require_owner(actor).is_ok();
         return Ok(json!(
             records
                 .iter()
                 .filter(|r| !duplicates.contains(&r.thread.thread_id)
                     && !invalid.contains(r.thread.thread_id.as_str())
                     && allowed(r))
-                .map(|r| r.summary(&base, &waiting))
+                .map(|r| r.summary(&base, &waiting, owner))
                 .collect::<Vec<_>>()
         ));
     }
@@ -2163,6 +2174,46 @@ mod tests {
             invalid_earlier_ids(&records),
             std::collections::HashSet::from(["a", "b", "c", "d"])
         );
+    }
+
+    #[test]
+    fn watch_counts_stay_with_the_earlier_owner() {
+        let _guard = super::super::tests::general_lock();
+        super::super::tests::temp_home();
+        let root = general::ensure().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let project = fs::canonicalize(temp.path()).unwrap();
+        super::super::tests::register(&project, "watch-discovery");
+        let before = general::watches().len();
+        let watch = general::watch(
+            &root,
+            &["watch-discovery".into()],
+            "private-watch-instructions",
+            Some("human:fixture"),
+        )
+        .unwrap();
+        let list = |actor| {
+            let rows = dispatch(Operation::List {}, None, actor, &|_| true).unwrap();
+            let rows = rows.as_array().unwrap();
+            assert!(
+                rows.iter()
+                    .filter(|r| r["legacy_route"] != general::GENERAL_ID)
+                    .all(|r| r.get("watches").is_none() && r.get("awaiting_replies").is_none())
+            );
+            rows.iter()
+                .find(|r| r["legacy_route"] == general::GENERAL_ID)
+                .unwrap()
+                .clone()
+        };
+        let row = list(None);
+        assert_eq!(row["watches"], before + 1);
+        assert!(!row.to_string().contains("private-watch-instructions"));
+        assert_eq!(list(Some("human:phone"))["watches"], before + 1);
+        assert!(list(Some("agent:fixture")).get("watches").is_none());
+        general::unwatch(&root, Some(watch.id), &[], false).unwrap();
+        let after = list(None);
+        assert_eq!(after["thread_id"], row["thread_id"]);
+        assert_eq!(after["watches"].as_u64().unwrap_or(0), before as u64);
     }
 
     #[test]

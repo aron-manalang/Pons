@@ -1,3 +1,4 @@
+import { earlierWork } from "../../../../packages/pons-client/src/earlierWork.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Go, Route } from "../App";
 import { api, errorText, GENERAL_CHAT, type RepoEntry } from "../api";
@@ -44,6 +45,7 @@ export function ConversationRows({ threads, route, query, go }: {
   const row = (t: Conversation) => {
     const active = (route?.kind === "thread" && route.id === t.thread_id)
       || (route?.kind === "general" && route.chat === GENERAL_CHAT && t.legacy_route === GENERAL_CHAT);
+    const work = earlierWork(t);
     const unread = !active && !t.legacy_route && (t.last_seq ?? 0) > (readSeq.get(t.thread_id) ?? 0);
     const select = () => {
       if (t.legacy_route === GENERAL_CHAT) go({ kind: "general", chat: GENERAL_CHAT });
@@ -53,6 +55,7 @@ export function ConversationRows({ threads, route, query, go }: {
     return (
       <button type="button" key={t.thread_id} className={`side-item ${active ? "active" : ""}`} onClick={select} title={t.title}>
         <span className="grow">{t.title}</span>
+        {work && <span className="meta">{work}</span>}
         {t.held && <span className="meta" title="New operations on hold">On hold</span>}
         {t.blocked && <span className="meta" title="Waiting for you">Waiting</span>}
         {t.running && <span className="dot acc pulse" title="Running" />}

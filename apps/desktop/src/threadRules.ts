@@ -5,6 +5,8 @@ export interface Conversation {
   title: string;
   repo: string | null;
   legacy_route?: string | null;
+  watches?: number;
+  awaiting_replies?: number;
   created_ms: number;
   archived: boolean;
   running?: boolean;

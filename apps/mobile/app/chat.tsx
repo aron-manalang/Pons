@@ -120,7 +120,7 @@ function ChatSession() {
   };
 
   const stopWatch = async (id: number) => {
-    if (!(await confirm("Stop watching?", "The general chat stops getting these projects' events.", "Stop watching"))) return;
+    if (!(await confirm("Stop watching?", "This conversation will stop receiving events from these projects.", "Stop watching"))) return;
     try {
       await client.generalUnwatch({ id });
       await chat.refresh();
@@ -188,7 +188,7 @@ function ChatSession() {
               )}
                 <Pressable accessibilityRole="button" accessibilityState={{ expanded: details }} hitSlop={6}
                   style={{ minHeight: 44, justifyContent: "center" }} onPress={() => setDetails(!details)}>
-                  <Text style={{ color: t.accText, fontWeight: "500", fontSize: 14 }}>{details ? "Less ▴" : "Details ▾"}</Text>
+                  <Text style={{ color: t.accText, fontWeight: "500", fontSize: 14 }}>{details ? "Less ▴" : general && st.watches?.length ? "Watches ▾" : "Details ▾"}</Text>
                 </Pressable>
               </>} />}
           <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}>

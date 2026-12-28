@@ -8361,6 +8361,12 @@ local history or choosing to return releases the shortcut’s device pin.
 Only the history view follows that choice. Drafts, messages and running
 work stay on their original computers.
 
+Owner catalog rows show counts of active watches and pending replies on
+the original earlier conversation. The list omits zero counts and includes
+no watch instructions, participants or watched project names in these
+fields. These counts do not imply an approval, a running turn or permission
+to act. Opening the row uses the original route and leaves work in place.
+
 Desktop and phone load legacy General history through chat_log. The daemon
 returns history_only for a settled legacy session. A running or queued turn,
 session handoff, watch, relay awaiting a reply, task, shell, decision, approval,

@@ -741,6 +741,8 @@ export interface ChatThread {
   created_ms: number;
   archived: boolean;
   legacy_route?: string | null;
+  watches?: number;
+  awaiting_replies?: number;
   running?: boolean;
   blocked?: boolean;
   last_seq?: number;

@@ -19,7 +19,7 @@ pub(super) fn binding(thread: &Thread, card: &approvals::Approval, held: bool) -
     json!({"thread_id":thread.thread_id, "receipt":receipt(thread,card),"can_allow":can_allow(thread,card,held)})
 }
 
-fn require_owner(actor: Option<&str>) -> Result<(), String> {
+pub(super) fn require_owner(actor: Option<&str>) -> Result<(), String> {
     if let Some(by) = actor
         && !by
             .parse::<pons_core::Actor>()

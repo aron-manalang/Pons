@@ -1,3 +1,4 @@
+import { earlierWork } from "../../../../packages/pons-client/src/earlierWork.ts";
 import { errorText, GENERAL_CHAT, RemoteError, type ChatThread, type AgentRun, type ChatStatus, type LaneView, type RepoEntry } from "@pons/client";
 import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
@@ -121,7 +122,7 @@ function ChatList() {
         {visible?.length === 0 && <Empty>{query ? "No matching chats" : archived ? "No archived chats" : "Start a conversation with New Chat."}</Empty>}
         {visible?.map(row => {
           const seen = threadMemory(client, row.thread_id).seen;
-          const state = [row.blocked ? "Needs attention" : row.running ? "Working" : "",
+          const state = [row.blocked ? "Needs attention" : row.running ? "Working" : "", earlierWork(row),
             seen !== undefined && (row.last_seq ?? 0) > seen ? "Unread" : ""].filter(Boolean).join(" · ");
           return <Pressable key={row.thread_id} accessibilityRole="button" onPress={() => open(row)}
             style={({ pressed }) => [s.row, { backgroundColor: pressed ? t.raised : t.bg }]}>
