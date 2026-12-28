@@ -199,16 +199,11 @@ fn ask_argv(agent: &str, model: Option<&str>, prompt: &str) -> Result<Vec<String
         ]
         .map(str::to_owned)
         .to_vec(),
-        "codex" => [
-            "codex",
-            "exec",
-            "--ephemeral",
-            "--sandbox",
-            "read-only",
-            "--json",
-        ]
-        .map(str::to_owned)
-        .to_vec(),
+        "codex" => {
+            let mut args = pons_core::project::codex_exec();
+            args.extend(["--sandbox", "read-only", "--json"].map(str::to_owned));
+            args
+        }
         other => {
             return Err(format!(
                 "unknown agent {other:?} (use \"claude\" or \"codex\")"
@@ -596,7 +591,12 @@ mod tests {
     #[test]
     fn codex_ask_uses_temporary_sessions() {
         let argv = ask_argv("codex", None, "example").unwrap();
-        assert_eq!(&argv[..3], ["codex", "exec", "--ephemeral"]);
+        let prefix = pons_core::project::codex_exec();
+        assert!(argv.starts_with(&prefix));
+        assert_eq!(
+            &argv[prefix.len()..],
+            ["--sandbox", "read-only", "--json", "example"]
+        );
     }
 
     #[test]

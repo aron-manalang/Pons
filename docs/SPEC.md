@@ -3052,7 +3052,12 @@ General or project GPT chats. Every turn uses `thread/start` with
 stops the turn before any transcript or user input is sent. An old native
 thread ID is never resumed, even when reopening an existing Pons session.
 The built-in Codex lane, Ask and test commands pass `codex exec --ephemeral`.
-User-supplied custom commands retain their own history settings.
+Those three presets and the main chat app-server explicitly disable the
+bundled Codex browser, computer-use and unified-computer-use plugins in
+one process-local plugins table (#296, decision 46). Main chat also checks
+the effective settings before sending input. No owner config is edited.
+Custom commands keep their own history and plugin settings. This restriction
+does not sandbox shell commands or enable access to a Pons browser profile.
 
 Pons keeps its local chat history. After checking isolation and idle status,
 a follow-up uses `thread/inject_items` to supply up to 128 KiB of recent

@@ -186,6 +186,7 @@ pub(super) fn baseline(cwd: &Path, git_root: &Path) -> Result<Value, String> {
     Ok(json!({
         "notify": [],
         "features": features,
+        "plugins": pons_core::project::codex_plugin_overrides(),
         "projects": projects,
         "otel": {"exporter":"none", "trace_exporter":"none", "metrics_exporter":"none",
             "log_user_prompt":false, "log_agent_responses":false, "log_guardian_assessments":false,

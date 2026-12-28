@@ -838,6 +838,12 @@ fn execution_and_export_config_refuses_unsafe_effective_values_and_layers() {
         ("/features/hooks", json!(true)),
         ("/features/codex_hooks", json!(true)),
         ("/features/plugin_hooks", json!(true)),
+        ("/plugins/browser@openai-bundled/enabled", json!(true)),
+        ("/plugins/computer-use@openai-bundled/enabled", json!(true)),
+        (
+            "/plugins/unified-computer-use@openai-bundled/enabled",
+            json!(true),
+        ),
         ("/features/code_mode/enabled", json!(true)),
         ("/features/code_mode/direct_only_tool_namespaces", json!([])),
         (

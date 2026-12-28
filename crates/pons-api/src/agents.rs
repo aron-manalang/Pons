@@ -789,11 +789,7 @@ fn spawn_with_policy(
     };
     let mut argv: Vec<String> = match agent_name {
         "claude" => vec!["claude".to_owned()],
-        _ => vec![
-            "codex".to_owned(),
-            "exec".to_owned(),
-            "--ephemeral".to_owned(),
-        ],
+        _ => pons_core::project::codex_exec(),
     };
     // In Ask, a scoped lane's edits outside the scope must be refused, not
     // auto-accepted (`default` with the scope's allow rules).

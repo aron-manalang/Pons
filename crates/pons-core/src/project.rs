@@ -259,6 +259,29 @@ pub struct CheckSpec {
 #[error("{0}")]
 pub struct ProjectConfigError(pub String);
 
+/// Decision 46. Never give a built-in launch an independent route to
+/// the desktop or browser. Keep unrelated owner plugins out of this override.
+pub fn codex_plugin_overrides() -> serde_json::Value {
+    serde_json::json!({
+        "browser@openai-bundled": {"enabled": false},
+        "computer-use@openai-bundled": {"enabled": false},
+        "unified-computer-use@openai-bundled": {"enabled": false}
+    })
+}
+
+/// One inline TOML map so plugin IDs stay literal across CLI config layers.
+pub fn codex_exec() -> Vec<String> {
+    let plugins = toml::Value::try_from(codex_plugin_overrides())
+        .expect("static Codex plugin settings are TOML tables of booleans");
+    vec![
+        "codex".into(),
+        "exec".into(),
+        "--ephemeral".into(),
+        "-c".into(),
+        format!("plugins={plugins}"),
+    ]
+}
+
 impl CheckSpec {
     pub fn kind(&self) -> &'static str {
         if self.run.is_some() {
@@ -289,14 +312,11 @@ impl CheckSpec {
                 "--permission-mode",
                 "bypassPermissions",
             ],
-            "codex" => &[
-                "codex",
-                "exec",
-                "--ephemeral",
-                "--sandbox",
-                "workspace-write",
-                "{prompt}",
-            ],
+            "codex" => {
+                let mut args = codex_exec();
+                args.extend(["--sandbox", "workspace-write", "{prompt}"].map(str::to_owned));
+                return Some(args);
+            }
             _ => return None,
         };
         Some(argv.iter().map(|s| (*s).to_owned()).collect())
@@ -397,10 +417,19 @@ mod tests {
         assert_eq!(config.checks[1].agent_argv().unwrap()[0], "claude");
         let mut check = config.checks[1].clone();
         check.agent = Some("codex".into());
-        assert_eq!(
-            &check.agent_argv().unwrap()[..3],
-            ["codex", "exec", "--ephemeral"]
-        );
+        let args = check.agent_argv().unwrap();
+        assert_eq!(&args[..4], ["codex", "exec", "--ephemeral", "-c"]);
+        let parsed: toml::Table = toml::from_str(&args[4]).unwrap();
+        assert_eq!(parsed.len(), 1);
+        let plugins = parsed["plugins"].as_table().unwrap();
+        assert_eq!(plugins.len(), 3);
+        for name in ["browser", "computer-use", "unified-computer-use"] {
+            assert_eq!(
+                plugins[&format!("{name}@openai-bundled")]["enabled"].as_bool(),
+                Some(false)
+            );
+        }
+        assert_eq!(&args[5..], ["--sandbox", "workspace-write", "{prompt}"]);
         assert_eq!(config.fix, FixPolicy::default());
         let fix = ProjectConfig::parse("[fix]\nagent = \"codex\"\nmax_attempts = 2\n").unwrap();
         assert_eq!(fix.fix.agent.as_deref(), Some("codex"));
