@@ -78,7 +78,13 @@ use super::{
 // The runner lock guarantees one reader per chat. A single buffered hint
 // closes the race between reading state and going to sleep. The queue on disk
 // remains authoritative, including writes from other processes.
-static WAITERS: LazyLock<Mutex<HashMap<PathBuf, mpsc::SyncSender<()>>>> =
+#[derive(Clone)]
+struct Signal {
+    tx: mpsc::SyncSender<()>,
+    journal: Option<(u64, u64)>,
+}
+
+static WAITERS: LazyLock<Mutex<HashMap<PathBuf, Signal>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 struct Waiter<'a> {
@@ -92,8 +98,18 @@ impl<'a> Waiter<'a> {
         WAITERS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(dir.to_owned(), tx);
+            .insert(dir.to_owned(), Signal { tx, journal: None });
         Self { dir, rx }
+    }
+
+    fn observed(&self, process: u64, offset: u64) {
+        if let Some(signal) = WAITERS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(self.dir)
+        {
+            signal.journal = Some((process, offset));
+        }
     }
 }
 
@@ -107,7 +123,25 @@ impl Drop for Waiter<'_> {
 }
 
 pub(super) fn wake(dir: &Path) {
-    if let Some(tx) = WAITERS.lock().unwrap_or_else(|e| e.into_inner()).get(dir) {
+    if let Some(signal) = WAITERS.lock().unwrap_or_else(|e| e.into_inner()).get(dir) {
+        let _ = signal.tx.try_send(());
+    }
+}
+
+// Never hold the cross-chat registry during filesystem I/O. A stale
+// snapshot can only nudge the original reader, which checks its own tail.
+pub(super) fn hint_growth(dir: &Path) {
+    let signal = WAITERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(dir)
+        .cloned();
+    if let Some(Signal {
+        tx,
+        journal: Some((process, offset)),
+    }) = signal
+        && std::fs::metadata(log_path(dir, process)).is_ok_and(|m| m.len() > offset)
+    {
         let _ = tx.try_send(());
     }
 }
@@ -475,6 +509,7 @@ pub(crate) fn run(
                         None => !process::pid_alive(p.pid),
                     };
                 follow(root, t, finished, emit)?;
+                waiter.observed(t.n, t.offset);
                 if finished {
                     exited(root, t, emit)?;
                     children.remove(&p.n);
@@ -1517,6 +1552,29 @@ mod tests {
         let state = read_state(&dir, &root);
         assert!(state.running.is_none());
         assert!(state.queue.iter().any(|m| m.id == after.id && !m.next_step));
+    }
+
+    #[test]
+    fn journal_hints_require_growth_on_the_observed_process() {
+        let root = super::super::tests::temp_home().join("hint-growth");
+        let dir = chat_dir(&root);
+        let waiter = Waiter::register(&dir);
+        let other = chat_dir(&root.join("other"));
+        let sibling = Waiter::register(&other);
+        let file = log_path(&dir, 2);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"abcd").unwrap();
+        waiter.observed(1, 0);
+        hint_growth(&dir);
+        assert!(waiter.rx.try_recv().is_err());
+        waiter.observed(2, 3);
+        hint_growth(&dir);
+        hint_growth(&dir);
+        assert_eq!(waiter.rx.try_recv(), Ok(()));
+        waiter.observed(2, 4);
+        hint_growth(&dir);
+        assert!(waiter.rx.try_recv().is_err());
+        assert!(sibling.rx.try_recv().is_err());
     }
 
     #[test]

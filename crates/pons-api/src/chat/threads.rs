@@ -1029,6 +1029,7 @@ pub fn dispatch(
                         backend::codex::preview::read(&chat_dir(&root), turn, session)
                     }
                     ChatBackend::Claude if log.status.live => {
+                        live::hint_growth(&chat_dir(&root));
                         live::preview::read(&root, turn, session)
                     }
                     _ => None,
