@@ -275,6 +275,20 @@ async fn exercise() {
         run("pons test (mac)", "COMPLETED", "SUCCESS"),
         run("quick checks", "COMPLETED", "SUCCESS")
     ]);
+    // A successful-looking entry cannot stand in for a required run when
+    // the check type is unknown or the two formats disagree.
+    for invalid in [
+        serde_json::json!({"__typename":"Other","name":"quick checks","status":"COMPLETED","conclusion":"SUCCESS"}),
+        serde_json::json!({"name":"quick checks","context":"elsewhere","state":"SUCCESS"}),
+        serde_json::json!({"__typename":"StatusContext","context":"quick checks","state":"FAILURE","status":"COMPLETED","conclusion":"SUCCESS"}),
+        run(" ", "COMPLETED", "SUCCESS"),
+    ] {
+        set_view("CLEAN", serde_json::json!([passed[1], invalid]));
+        let out = publish(&root, &options).await.unwrap();
+        assert!(!calls().contains("pr merge"), "{invalid}: {}", calls());
+        assert!(out.failed.is_some(), "{out:?}");
+        assert_eq!(git(&origin, &["rev-parse", "main"]), base);
+    }
     // Green checks alone cannot authorize a changed target or override a review.
     for (field, value) in [
         ("baseRefName", "release"),

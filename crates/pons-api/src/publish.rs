@@ -975,7 +975,7 @@ struct PrView {
     #[serde(default, rename = "reviewDecision")]
     review_decision: Option<String>,
     #[serde(default, rename = "statusCheckRollup")]
-    status_check_rollup: Vec<Value>,
+    status_check_rollup: Option<Vec<Value>>,
 }
 
 enum Checks {
@@ -1003,13 +1003,31 @@ impl PrView {
         let mut failed = Vec::new();
         let mut seen = Vec::new();
         let mut finished: Option<i64> = None;
-        for check in &self.status_check_rollup {
+        let Some(rollup) = &self.status_check_rollup else {
+            return Checks::Blocked("GitHub did not report the PR check rollup".into());
+        };
+        for check in rollup {
             let field = |k: &str| check.get(k).and_then(Value::as_str).unwrap_or("");
-            let name = [field("name"), field("context")]
-                .into_iter()
-                .find(|s| !s.is_empty())
-                .unwrap_or("check")
-                .to_owned();
+            // Older clients may omit the type tag. Require one unambiguous
+            // shape so a name from one check cannot label another's result.
+            let is_context = check.get("context").is_some();
+            let (key, kind, incompatible) = if is_context {
+                (
+                    "context",
+                    "StatusContext",
+                    &["name", "status", "conclusion"][..],
+                )
+            } else {
+                ("name", "CheckRun", &["state"][..])
+            };
+            let name = field(key);
+            if name.trim().is_empty()
+                || incompatible.iter().any(|k| check.get(*k).is_some())
+                || (check.get("__typename").is_some() && field("__typename") != kind)
+            {
+                return Checks::Blocked("GitHub returned an invalid PR check entry".into());
+            }
+            let name = name.to_owned();
             if let Some(t) = ["completedAt", "startedAt"]
                 .iter()
                 .find_map(|k| parse_time(field(k)))
@@ -1017,7 +1035,7 @@ impl PrView {
                 finished = Some(finished.map_or(t, |f| f.max(t)));
             }
             seen.push(name.clone());
-            if check.get("context").is_some() && check.get("status").is_none() {
+            if is_context {
                 // A commit status (StatusContext).
                 match field("state") {
                     "SUCCESS" => {}
@@ -1429,6 +1447,39 @@ mod tests {
     }
 
     const T: i64 = 1_796_378_400; // 2026-12-04T10:00:00Z
+
+    #[test]
+    fn require_explicit_check_evidence() {
+        let mut pr =
+            serde_json::json!({"state":"OPEN","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN"});
+        for key in [None, Some(Value::Null)] {
+            if let Some(value) = key {
+                pr["statusCheckRollup"] = value;
+            }
+            let parsed: PrView = serde_json::from_value(pr.clone()).unwrap();
+            assert!(matches!(parsed.checks(&[], T), Checks::Blocked(_)));
+        }
+        let required = &["check".to_owned()];
+        for check in [
+            serde_json::json!({"status":"COMPLETED","conclusion":"SUCCESS"}),
+            serde_json::json!({"context":"check","state":"SUCCESS","__typename":null}),
+            serde_json::json!({"name":"check","state":"ERROR","status":"COMPLETED","conclusion":"SUCCESS"}),
+        ] {
+            assert!(matches!(
+                view(serde_json::json!([check]), "CLEAN").checks(required, T),
+                Checks::Blocked(_)
+            ));
+        }
+        for check in [
+            serde_json::json!({"context":"check","state":"SUCCESS"}),
+            serde_json::json!({"name":"check","status":"COMPLETED","conclusion":"SUCCESS"}),
+        ] {
+            assert!(matches!(
+                view(serde_json::json!([check]), "CLEAN").checks(required, T),
+                Checks::Passed
+            ));
+        }
+    }
 
     #[test]
     fn check_rollups() {

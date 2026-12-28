@@ -409,6 +409,10 @@ and require a fresh request for further work (#303, #319).
    Recheck both before each merge attempt, including retries and subsequent
    PRs in one run. If either lookup fails or returns malformed check data,
    block automatic merging and identify the unreadable source (#303).
+   An explicit empty check list is valid when no checks are required.
+   A missing list, unnamed check, unknown type or contradictory check run
+   and commit status fields block automatic merging. A reported type must
+   agree with the name and result fields on the same entry.
    GitHub still enforces its own branch rules when the merge is submitted.
    - a check failed: U is marked `checks_failed` with the failed check names
      and the PR URL, and publishing stops;
