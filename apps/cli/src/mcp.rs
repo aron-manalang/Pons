@@ -288,7 +288,7 @@ pub struct ThreadArgs {
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     expected_revision: Option<String>,
-    /// Preflight only. Compare 1–16 redacted reports for one module and destination. Copy held from each device’s preflight. Missing or null held excludes that device from suggestions. Optional read_path checks are advisory. Recheck on the device before use.
+    /// Preflight only. Compare 1–16 redacted reports for one module and destination. Copy held and, when present, origin_tag from each device’s preflight. Pinned comparisons require a matching origin_tag for suggestions. Missing or null held excludes that device from suggestions. Optional read_path checks are advisory. Recheck on the device before use.
     #[arg(long = "candidate")]
     #[serde(skip_serializing_if = "Option::is_none")]
     candidates: Option<Vec<pons_api::chat::threads::Candidate>>,

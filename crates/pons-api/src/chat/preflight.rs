@@ -210,16 +210,21 @@ pub(super) fn reconcile(
     selector: Option<&str>,
     expected: Option<&str>,
     rows: Option<&[Candidate]>,
+    verified_pin: Option<&str>,
 ) -> Result<(), String> {
     // The module key identifies the relative selector only. Devices can
     // have different checkout paths. Destination identity is separate.
     let key =
         super::threads::fingerprint(&format!("pons-module-v1/{}", selector.unwrap_or_default()));
+    // Only a locally checked, explicitly pinned target produces this tag.
+    // Never export the catalog pin or a remote URL.
+    let origin =
+        verified_pin.map(|pin| super::threads::fingerprint(&format!("pons-origin-v1/{key}/{pin}")));
     if let Some(rows) = rows {
         if report["scope"] != "repository" {
             return Err("comparison requires a connected repository".into());
         }
-        let mut comparison = candidates::compare(rows, &key, expected)?;
+        let mut comparison = candidates::compare(rows, &key, expected, origin.as_deref())?;
         // Keep discrepancies and capability gaps available for diagnosis.
         // No caller-supplied evidence can override a local stop.
         if report["held"] != false {
@@ -228,6 +233,9 @@ pub(super) fn reconcile(
             comparison["blocked_by"] = report["missing_capability"].clone();
         }
         report["comparison"] = comparison;
+    }
+    if let Some(tag) = origin {
+        report["origin_tag"] = json!(tag);
     }
     report["module_key"] = json!(key);
     Ok(())

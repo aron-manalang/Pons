@@ -887,6 +887,7 @@ pub fn dispatch(
                 state_root.as_deref(),
                 expected_revision.as_deref(),
                 candidates.as_deref(),
+                record.github_target.as_deref(),
             )?;
             return Ok(report);
         }

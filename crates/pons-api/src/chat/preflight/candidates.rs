@@ -55,6 +55,9 @@ pub struct Candidate {
     device_tag: String,
     /// Logical destination, including environment and workspace.
     target_tag: String,
+    /// Module-scoped GitHub origin tag from this device’s pinned preflight.
+    /// Required for read suggestions when the comparing thread is pinned.
+    origin_tag: Option<String>,
     /// Full checkout HEAD if observed.
     revision: Option<String>,
     /// Effective held value from this device’s preflight. Missing or null
@@ -79,7 +82,11 @@ pub struct Candidate {
 impl Candidate {
     /// Keep each device independent. A known refusal takes priority over
     /// probing for missing evidence elsewhere on the same device.
-    fn read_gap(&self, expected: Option<&str>) -> Option<(&'static str, Capability)> {
+    fn read_gap(
+        &self,
+        expected: Option<&str>,
+        origin: Capability,
+    ) -> Option<(&'static str, Capability)> {
         use Capability::*;
         let path = self.read_path.clone().unwrap_or_default();
         let revision = match (expected, self.revision.as_deref()) {
@@ -106,6 +113,7 @@ impl Candidate {
                     Read::Denied => Denied,
                 },
             ),
+            ("checkout_origin", origin),
             revision,
             ("required_tool", path.required_tool),
             ("target_reachability", path.target_reachability),
@@ -135,6 +143,7 @@ pub(super) fn compare(
     rows: &[Candidate],
     module: &str,
     expected: Option<&str>,
+    origin: Option<&str>,
 ) -> Result<Value, String> {
     if !(1..=16).contains(&rows.len()) {
         return Err("compare between one and sixteen devices".into());
@@ -155,10 +164,15 @@ pub(super) fn compare(
         }
         if !tag(&row.device_tag)
             || !tag(&row.target_tag)
-            || [&row.backend_tag, &row.lineage_tag, &row.snapshot_tag]
-                .into_iter()
-                .flatten()
-                .any(|s| !tag(s))
+            || [
+                &row.origin_tag,
+                &row.backend_tag,
+                &row.lineage_tag,
+                &row.snapshot_tag,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|s| !tag(s))
             || row
                 .revision
                 .as_deref()
@@ -201,7 +215,15 @@ pub(super) fn compare(
         if row.recreation.is_none() {
             gaps.insert("preview");
         }
-        let gap = row.read_gap(expected);
+        let identity = match (origin, row.origin_tag.as_deref()) {
+            (Some(_), None) => Capability::Unknown,
+            (Some(pin), Some(tag)) if pin != tag => {
+                conflicts.insert("origin_mismatch");
+                Capability::Unavailable
+            }
+            _ => Capability::Available,
+        };
+        let gap = row.read_gap(expected, identity);
         if let Some((capability, status)) = gap {
             read_gaps.push(json!({"index":index,"capability":capability,"status":status}));
         } else {
@@ -214,6 +236,7 @@ pub(super) fn compare(
                 "resource_read_unknown"
             });
         } else if row.held == Some(false)
+            && identity == Capability::Available
             && !matches!(gap, Some((_, Capability::Denied | Capability::Unavailable)))
             && expected
                 .zip(row.revision.as_deref())
@@ -263,6 +286,7 @@ mod tests {
             target_tag: "b".repeat(64),
             revision: Some("c".repeat(40)),
             held: Some(false),
+            origin_tag: None,
             resource_read: Read::Visible,
             read_path: None,
             source: Source::Backend,
@@ -275,7 +299,7 @@ mod tests {
     }
 
     fn check(rows: &[Candidate]) -> Result<Value, String> {
-        compare(rows, &"a".repeat(64), Some(&"c".repeat(40)))
+        compare(rows, &"a".repeat(64), Some(&"c".repeat(40)), None)
     }
 
     #[test]
@@ -436,6 +460,47 @@ mod tests {
     }
 
     #[test]
+    fn equal_heads_do_not_prove_the_same_pinned_origin() {
+        let pin = "a".repeat(64);
+        let mut local = json!({"scope":"repository","held":false});
+        let head = "c".repeat(40);
+        let observe = |report: &mut Value, selector, rows: Option<&[Candidate]>| {
+            super::super::reconcile(report, selector, Some(&head), rows, Some(&pin))
+        };
+        observe(&mut local, None, None).unwrap();
+        let mut other = local.clone();
+        observe(&mut other, Some("other"), None).unwrap();
+        assert_ne!(local["origin_tag"], other["origin_tag"]);
+        let mut row = device("1");
+        row.module_key = local["module_key"].as_str().unwrap().to_owned();
+        let mut unknown = row.clone();
+        unknown.device_tag = "2".repeat(64);
+        row.origin_tag = Some(local["origin_tag"].as_str().unwrap().to_owned());
+        let mut wrong = row.clone();
+        wrong.device_tag = "3".repeat(64);
+        wrong.origin_tag = Some(other["origin_tag"].as_str().unwrap().to_owned());
+        let mut rows = [row, unknown, wrong];
+        observe(&mut local, None, Some(&rows)).unwrap();
+        let comparison = &local["comparison"];
+        assert_eq!(comparison["read_indexes_to_recheck"], json!([0]));
+        assert_eq!(comparison["conflicts"], json!(["origin_mismatch"]));
+        assert_eq!(comparison["read_gaps"][1]["status"], "unknown");
+        assert_eq!(comparison["read_gaps"][2]["status"], "unavailable");
+        assert!(!local.to_string().contains(&pin));
+        assert!(
+            !local
+                .to_string()
+                .contains(rows[2].origin_tag.as_ref().unwrap())
+        );
+        rows[2].origin_tag = Some("private-marker".into());
+        assert!(
+            !observe(&mut local, None, Some(&rows))
+                .unwrap_err()
+                .contains("private-marker")
+        );
+    }
+
+    #[test]
     fn local_holds_suppress_suggestions_without_hiding_conflicts() {
         use Capability::Available;
         let mut row = device("1");
@@ -456,7 +521,8 @@ mod tests {
             (Some(false), "verified_target_read"),
         ] {
             let mut report = json!({"scope":"repository","held":held,"missing_capability":reason});
-            super::super::reconcile(&mut report, None, Some(&"c".repeat(40)), Some(&rows)).unwrap();
+            super::super::reconcile(&mut report, None, Some(&"c".repeat(40)), Some(&rows), None)
+                .unwrap();
             let comparison = &report["comparison"];
             assert_eq!(comparison["conflicts"], json!(["suspected_recreation"]));
             let expected = if held == Some(false) {

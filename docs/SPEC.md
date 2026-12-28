@@ -2614,6 +2614,14 @@ only that selector. Pass `candidates` to a fresh preflight for the connected
 conversation, with one record per device and at most 16 records. The CLI
 accepts repeated `--candidate` JSON arguments. All records must match the
 selected module and name the same logical destination, including workspace.
+A conversation pinned to a GitHub repository reports a module-specific
+`origin_tag` after checking its local origin. Copy each device’s own tag
+into its candidate. A pinned comparison excludes devices with missing or
+different tags from both suggestion lists, even at identical HEAD. A
+different tag also reports `origin_mismatch`. Unpinned comparisons keep
+their existing behavior. These tags compare local metadata only. They do
+not authenticate a remote, establish access or authorize execution.
+
 Copy the effective `held` value from each device’s fresh preflight.
 Only explicit false allows that device into either read suggestion list.
 True requires owner release. Null or an omitted field, including an older
