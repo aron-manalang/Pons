@@ -96,3 +96,16 @@ test('empty settled history stays hidden, drafts, older hosts and active work re
     assert.equal(showEarlierHistory({ ...empty, ...state }, ''), true);
   }
 });
+
+test('a draft alone allows local history while a remote home disconnects and returns', () => {
+  const offline = [book, { ...mini, online: false, state: 'offline' }];
+  const local = { home: mini.id, back: false };
+  const empty = { history_only: true, last_seq: 0, turns: 0, session_id: null };
+  assert.equal(showEarlierHistory(null, 'saved locally'), true);
+  assert.equal(showEarlierHistory(empty, 'saved locally'), true);
+  assert.equal(generalOf(offline, local).repo, GENERAL);
+  assert.equal(generalOf([book, mini], forNowLeft([book, mini], local)).repo, GENERAL);
+  const returning = { ...local, back: true };
+  assert.equal(generalOf(offline, forNowLeft(offline, returning)).repo, GENERAL);
+  assert.equal(generalOf([book, mini], forNowLeft([book, mini], returning)).repo, machineRepo(mini.id, GENERAL));
+});

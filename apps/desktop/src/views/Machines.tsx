@@ -45,20 +45,20 @@ function GeneralHome({ machines }: { machines: Machine[] }) {
       const to = choices.find((m) => m.id === id);
       if (!to || to === home) return;
       const stays = home ? ` The conversation on ${home.name} stays there and isn't moved.` : "";
-      if (!(await confirmDialog(`Have General live on ${to.name}? All your computers then open the one there.${stays}`, "Use it"))) return;
+      if (!(await confirmDialog(`Open earlier conversations on ${to.name} by default across your computers?${stays}`, "Use it"))) return;
       await api.machineGeneral(id);
     });
   return (
     <div className="setting-row machine-row">
       <div className="grow" style={{ minWidth: 0 }}>
-        <label htmlFor="general-home" style={{ fontWeight: 500 }}>General lives on</label>
+        <label htmlFor="general-home" style={{ fontWeight: 500 }}>Default computer for earlier conversations</label>
         <div className="small-text faint">
-          {home ? "All your computers open the same General chat, on this one." : "It's settled by itself, on the computer where General is used first."}
+          {home ? "This selects which history opens by default. New Chat is separate." : "Each computer keeps its own history. Choosing a default moves no messages."}
         </div>
         <ErrorBox error={action.error} />
       </div>
       <select id="general-home" className="select" style={{ width: "auto", maxWidth: "50%" }} value={home?.id ?? ""} disabled={!!action.busy} onChange={(e) => void move(e.target.value)}>
-        {!home && <option value="">Not settled yet</option>}
+        {!home && <option value="">No default yet</option>}
         {choices.map((m) => <option key={m.id} value={m.id}>{label(m)}</option>)}
       </select>
     </div>

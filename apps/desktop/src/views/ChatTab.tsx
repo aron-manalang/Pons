@@ -14,7 +14,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { api, errorText, GENERAL_CHAT, machineUp, tokens, watchedName, type ChatStatus, type Machine } from "../api";
 import type { Go } from "../App";
 import { dontGoBack, goBack, stayOnThis, useGeneral } from "../generalHome";
-import type { General } from "../generalHomeRules";
+import { showEarlierHistory, type General } from "../generalHomeRules";
 import { isGeneral, repoPath } from "../machineRoute";
 import { MachineChip, useRepoEvents, useRepoMachine } from "../machines";
 import { confirmDialog, usePoll } from "../ui";
@@ -45,11 +45,11 @@ function GeneralPage({ repo, general, go }: { repo: string; general: General<Mac
   const status = usePoll(() => api.chatStatus(repo).then((s) => (here ? rememberGeneralChat(s) : s)), [repo], 5000);
   useRepoEvents(repo, () => void status.reload(), status.data?.repo);
   // This computer's own, from before General lived elsewhere or while that was away.
-  const own = usePoll(() => (here ? Promise.resolve(null) : api.chatStatus(GENERAL_CHAT)), [], 0).data;
+  const own = usePoll(() => (here || !one ? Promise.resolve(null) : api.chatStatus(GENERAL_CHAT)), [here, one], 0).data;
   const [error, setError] = useState<string | null>(null);
   const stop = async (w: GeneralWatch) => {
     if (!(await confirmDialog(
-      `Stop watching ${w.repos.map((r) => r.name).join(", ")}? The general chat stops getting their events.`,
+      `Stop watching ${w.repos.map((r) => r.name).join(", ")}? This conversation will stop receiving their events.`,
       "Stop watching",
     ))) return;
     try {
@@ -60,21 +60,21 @@ function GeneralPage({ repo, general, go }: { repo: string; general: General<Mac
   };
   const bar = (
     <>
-      <MachineChip machine={machine} what="General" />
+      <MachineChip machine={machine} what="Earlier conversations" />
       {one ? (
-        machine && own && (own.turns > 0 || own.queued > 0) && (
-          <button type="button" className="link-btn faint small-text" title={`The chat this computer had of its own. General is on ${machine.name}.`}
+        machine && showEarlierHistory(own, readDraft(GENERAL_CHAT)) && (
+          <button type="button" className="link-btn faint small-text" title={`Show history saved here. History on ${machine.name} stays there.`}
             onClick={() => go({ kind: "general", chat: GENERAL_CHAT })}>Local history</button>
         )
       ) : (
         <>
-          {here && <span className="chip">This computer's</span>}
+          {here && <span className="chip">Local history</span>}
           <button type="button" className="link-btn small-text" onClick={() => go({ kind: "general" })}>Back to history</button>
         </>
       )}
     </>
   );
-  const line = one ? <ForNowLine general={general} /> : null;
+  const line = one ? <ForNowLine general={general} go={go} /> : null;
   return (
     <>
       <TopBar title="Earlier conversations" tip={status.data?.repo ?? "A chat not tied to a project"}>
@@ -92,8 +92,12 @@ function GeneralPage({ repo, general, go }: { repo: string; general: General<Mac
         <div className="general-chat">
             <ChatTab repo={repo} go={go} cwd={status.data?.repo ?? null}
               whileAway={one && machine && (
-                <button type="button" className="btn small general-for-now" onClick={() => stayOnThis(machine.id)}>
-                  Use this computer's General for now
+                <button type="button" className="btn small general-for-now" onClick={() => {
+                  // A sidebar shortcut pins the computer. Follow the temporary choice instead.
+                  stayOnThis(machine.id);
+                  go({ kind: "general" });
+                }}>
+                  Show local history for now
                 </button>
               )} />
         </div>
@@ -102,19 +106,23 @@ function GeneralPage({ repo, general, go }: { repo: string; general: General<Mac
   );
 }
 
-/** While it's this computer's General for now, and how to go back. */
-function ForNowLine({ general: { home, forNow } }: { general: General<Machine> }) {
+/** Return from local history to the preferred computer. */
+function ForNowLine({ general: { home, forNow }, go }: { general: General<Machine>; go: Go }) {
   if (!home || !forNow) return null;
   const up = machineUp(home);
+  const follow = (when: Parameters<typeof goBack>[0]) => {
+    goBack(when);
+    go({ kind: "general" });
+  };
   return (
     <div className="machine-away bar faint small-text" role="status">
       <span className="grow">
-        {up ? `${home.name} is back. This is this computer's General.`
-          : `This is this computer's General while ${home.name} is offline.${forNow.back ? " It goes back by itself." : ""}`}
+        {up ? `${home.name} is back. You’re viewing local history.`
+          : `Showing local history while ${home.name} is offline.${forNow.back ? " History will switch back automatically." : ""}`}
       </span>
-      {up ? <button type="button" className="btn small" onClick={() => goBack("now")}>Go back</button>
+      {up ? <button type="button" className="btn small" onClick={() => follow("now")}>Show history on {home.name}</button>
         : forNow.back ? <button type="button" className="btn ghost small" onClick={dontGoBack}>Stay here</button>
-          : <button type="button" className="btn ghost small" onClick={() => goBack("once it's up")}>Go back when it's online</button>}
+          : <button type="button" className="btn ghost small" onClick={() => follow("once it's up")}>Go back when it's online</button>}
     </div>
   );
 }

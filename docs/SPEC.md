@@ -8333,6 +8333,11 @@ fallback when the catalog is unavailable. A settled, empty history without
 a session or draft has no shortcut. Older hosts and active work retain
 access. Each shortcut opens the exact computer shown, even when the
 preferred computer changes. The sidebar no longer probes General setup.
+The local history link follows the same visibility rule, including drafts
+and active work without completed turns. Explicitly switching to temporary
+local history or choosing to return releases the shortcut’s device pin.
+Only the history view follows that choice. Drafts, messages and running
+work stay on their original computers.
 
 Desktop and phone load legacy General history through chat_log. The daemon
 returns history_only for a settled legacy session. A running or queued turn,
