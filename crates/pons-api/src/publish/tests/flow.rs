@@ -62,6 +62,8 @@ case "$1 $2" in
     git -C "$ORIGIN" update-ref refs/heads/main "$squash"
     touch "$D/pr-$n.merged" ;;
   'api repos/{owner}/{repo}')
+    if [ -f "$D/hold" ]; then touch "$(cat "$D/hold")/checkpoint.hold"; fi
+    if [ -f "$D/rotate" ]; then printf '%064d' 1 > "$(cat "$D/rotate")/checkpoint.generation"; fi
     if [ -f "$D/unknown" ]; then echo 'private-error' >&2; exit 1
     elif [ -f "$D/revoked" ] && [ -f "$D/pr-5.merged" ]; then echo '{"permissions":{"push":false}}'
     elif [ -f "$D/access" ]; then cat "$D/access"
@@ -108,6 +110,8 @@ fn publish_waits_for_required_checks_and_batches_landings() {
         .env(CHILD, "1")
         .env("HOME", home.path())
         .env("PONS_HOME", home.path())
+        .env_remove("PONS_LANE")
+        .env("PONS_CHAT", home.path().join("source-chat"))
         .env("PONS_DAEMON", "off")
         .env("PONS_GH", &fake)
         .env("FAKE_GH_DIR", &state)
@@ -445,6 +449,29 @@ async fn exercise() {
         assert_eq!(git(&origin, &["rev-parse", "main"]), after_first);
         std::fs::remove_file(state.join(file)).unwrap();
     }
+    // The source chat can differ from the target checkout. Change its hold
+    // during the final author access lookup, after all CI checks passed.
+    let source = crate::chat::chat_dir(&env_path("PONS_CHAT"));
+    std::fs::create_dir_all(&source).unwrap();
+    let original = DispatchHold::check(&root, "pons_publish", &Value::Null).unwrap();
+    for marker in ["hold", "rotate"] {
+        std::fs::write(state.join(marker), source.to_str().unwrap()).unwrap();
+        let out = publish(&root, &one).await.unwrap();
+        assert_eq!(out.merged, 0, "{out:?}");
+        assert!(out.failed.unwrap().contains("hold"));
+        assert_eq!(calls().matches("pr merge").count(), attempts + 1);
+        assert_eq!(git(&origin, &["rev-parse", "main"]), after_first);
+        std::fs::remove_file(state.join(marker)).unwrap();
+        if marker == "hold" {
+            std::fs::remove_file(source.join("checkpoint.hold")).unwrap();
+        }
+    }
+    // A routed MCP request must not replace a pre-approval generation with
+    // the latest one, even if the hold has since been released.
+    let before = calls();
+    let err = original.during(publish(&root, &one)).await.unwrap_err();
+    assert!(err.contains("hold"));
+    assert_eq!(calls(), before);
     let out = publish(&root, &one).await.unwrap();
     assert!(out.done && out.merged == 1, "{out:?}");
     assert_eq!(calls().matches("pr merge").count(), attempts + 2);

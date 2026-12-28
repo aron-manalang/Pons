@@ -6578,7 +6578,7 @@ impl ServerHandler for PonsMcp {
                 return Ok(CallToolResult::error(vec![ContentBlock::text(why)]).into());
             }
             let call = ToolCallContext::new(self, request, context);
-            self.tool_router.call(call).await
+            hold.during(self.tool_router.call(call)).await
         };
         if let Some(Ok(policy)) = &self.enforcement {
             policy

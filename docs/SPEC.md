@@ -367,6 +367,13 @@ after the last whole word that fits in 200 characters, with "…"; a single
 longer word is cut hard. A cut first line is kept whole at the top of the
 body, and the landing's commit message is unchanged.
 
+For chat-initiated publishing, retain the launching conversation’s
+hold generation through approval, CI waits and every batch. Recheck it
+before branch dispatch, GitHub commands (including after the final account
+lookup) and branch cleanup. A hold followed by release invalidates the old
+request too. A command already submitted may finish. Record its outcome
+and require a fresh request for further work (#303, #319).
+
 1. Fetch. Take the next unit U: the leading landings recorded with the same
    pull request as the oldest one, else up to `--batch` leading landings
    that have none.

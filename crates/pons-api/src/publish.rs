@@ -21,6 +21,7 @@ use pons_engine::{BranchPush, PrRecord, PublishState, PublishStatus, Unpublished
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::chat::approvals::DispatchHold;
 use crate::titles::{MAX_TITLE, short_title};
 use crate::{Request, decode, dispatch};
 
@@ -103,6 +104,23 @@ pub async fn publish_status(repo: &Path) -> Result<PublishStatus, String> {
 
 /// Advance publication of local landings through pull requests.
 pub async fn publish(repo: &Path, options: &PublishOptions) -> Result<PublishOutcome, String> {
+    // MCP already captured the source before owner approval. Direct CLI
+    // calls from a run must bind that run too, never the requested target.
+    let hold = match DispatchHold::current() {
+        Some(original) => original,
+        None => DispatchHold::check(repo, "pons_publish", &Value::Null)?,
+    };
+    hold.during(publish_inner(repo, options)).await
+}
+
+fn check_hold() -> Result<(), String> {
+    if let Some(hold) = DispatchHold::current() {
+        hold.recheck()?;
+    }
+    Ok(())
+}
+
+async fn publish_inner(repo: &Path, options: &PublishOptions) -> Result<PublishOutcome, String> {
     let started = Instant::now();
     let deadline = started + Duration::from_secs(options.timeout_secs);
     let mut actions = Vec::new();
@@ -110,6 +128,7 @@ pub async fn publish(repo: &Path, options: &PublishOptions) -> Result<PublishOut
     // A ceiling on steps without waiting, against loops a bug could cause.
     let mut steps = 0;
     loop {
+        check_hold()?;
         steps += 1;
         let status: PublishStatus =
             decode(dispatch(repo, Request::PublishStatus { fetch: true }).await?)?;
@@ -357,6 +376,7 @@ async fn step(
                 "Pons republishes these landings in a new pull request.",
             )
             .await;
+            check_hold()?;
             for landing in unit {
                 forget(repo, landing).await?;
             }
@@ -499,6 +519,7 @@ async fn split_batch(
         "Pons republishes these landings in smaller pull requests.",
     )
     .await;
+    check_hold()?;
     for landing in unit {
         forget(repo, landing).await?;
     }
@@ -566,6 +587,7 @@ fn refused_until_checks(error: &str) -> bool {
 }
 
 async fn push_branch(repo: &Path, unit: &[UnpublishedLanding]) -> Result<BranchPush, String> {
+    check_hold()?;
     let first = &unit[0];
     let through = unit
         .last()
@@ -801,6 +823,9 @@ pub(crate) async fn gh_for(
 
 async fn gh_as(root: &Path, args: Vec<String>, purpose: &str, who: GhAs) -> Result<String, String> {
     let root = root.to_owned();
+    // spawn_blocking does not inherit Tokio task locals. Carry the original
+    // guard across credential resolution and the final access lookup.
+    let hold = DispatchHold::current();
     let purpose = purpose.to_owned();
     let what = format!(
         "gh {}",
@@ -819,6 +844,9 @@ async fn gh_as(root: &Path, args: Vec<String>, purpose: &str, who: GhAs) -> Resu
             None => text,
         };
         let run = |args: &[String]| {
+            if let Some(guard) = &hold {
+                guard.recheck()?;
+            }
             let mut command = Command::new(&program);
             if who != GhAs::Repo {
                 // An inherited token may itself belong to an App. Without an
@@ -1257,17 +1285,23 @@ async fn gh_merge(
 }
 
 async fn delete_remote_branch(root: &Path, remote: &str, branch: &str) {
+    let hold = DispatchHold::current();
     let (root, remote, branch) = (root.to_owned(), remote.to_owned(), branch.to_owned());
     let _ = tokio::task::spawn_blocking(move || {
         let creds = pons_core::accounts::Credentials::for_root(&root)
             .ok()
             .flatten();
-        pons_core::accounts::git_command(creds.as_ref())
+        if let Some(guard) = hold
+            && guard.recheck().is_err()
+        {
+            return;
+        }
+        let _ = pons_core::accounts::git_command(creds.as_ref())
             .args(["push", "--quiet", &remote, "--delete", &branch])
             .current_dir(root)
             .stdin(Stdio::null())
             .stderr(Stdio::null())
-            .status()
+            .status();
     })
     .await;
 }

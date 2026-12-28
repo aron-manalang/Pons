@@ -1656,7 +1656,21 @@ impl RunVars {
 #[derive(Clone, PartialEq)]
 pub struct DispatchHold(Option<(PathBuf, Option<String>)>);
 
+tokio::task_local! {
+    // Each tools/call keeps the generation captured before its approval
+    // wait, even if the handler performs multiple asynchronous steps.
+    static CALL_HOLD: DispatchHold;
+}
+
 impl DispatchHold {
+    pub async fn during<F: std::future::Future>(self, operation: F) -> F::Output {
+        CALL_HOLD.scope(self, operation).await
+    }
+
+    pub(crate) fn current() -> Option<Self> {
+        CALL_HOLD.try_with(Clone::clone).ok()
+    }
+
     fn protected(tool: &str, input: &Value) -> bool {
         crate::mcp_connections::split_tool(tool).is_some()
             || matches!(
