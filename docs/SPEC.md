@@ -8517,3 +8517,10 @@ worker results remain in place until the catalog is repaired. Bound status
 reads, worker starts and result delivery reject an ambiguous owner. Create
 retries cannot resume a chat if the retry key matches multiple records.
 Other conversations continue independently.
+
+The owner Inbox can request `inbox_catalog` to receive the ordinary
+conversation list and an ownership conflict flag from the same snapshot.
+Only a withheld record visible to this caller can set the flag. No hidden
+IDs, card contents or approval controls are returned. Phone Inbox keeps
+unrelated requests available and suppresses its empty state while a
+conflict remains. Repair stays separate from reading the warning.

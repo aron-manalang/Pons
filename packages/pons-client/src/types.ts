@@ -799,6 +799,7 @@ export interface ChatThreads {
   review(card: ThreadApproval): Promise<unknown>;
   answer(card: ThreadApproval, allow: boolean, answers?: Record<string, string>): Promise<void>;
   list(): Promise<ChatThread[]>;
+  inboxCatalog?(): Promise<{ threads: ChatThread[]; ownership_conflict: boolean }>;
   create(requestId: string, options?: { message?: string; repo?: string }): Promise<ChatThread>;
   open(id: string, since?: number): Promise<{ thread: ChatThread; log: ChatLog }>;
   send(id: string, requestId: string, message: string): Promise<{ message_id: number }>;

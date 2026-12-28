@@ -25,6 +25,7 @@ pub enum Operation {
     },
     // An empty struct rejects extra targets that a unit variant would ignore.
     List {},
+    InboxCatalog {},
     Waiting {
         thread_id: String,
     },
@@ -646,6 +647,10 @@ pub fn dispatch(
     actor: Option<&str>,
     authorized: &dyn Fn(&str) -> bool,
 ) -> Result<Value, String> {
+    let inbox_catalog = matches!(op, Operation::InboxCatalog {});
+    if inbox_catalog {
+        inbox::require_owner(actor)?;
+    }
     let allowed =
         |r: &Record| r.pending_send.is_none() && r.thread.repo.as_deref().is_none_or(authorized);
     let base = registry::pons_home().join("threads");
@@ -666,7 +671,8 @@ pub fn dispatch(
         Err(e) => return Err(e.to_string()),
     };
     // Never rewrite or reconcile ambiguous records. Preserve them for repair.
-    let duplicates = if matches!(op, Operation::List {} | Operation::Create { .. })
+    let duplicates = if inbox_catalog
+        || matches!(op, Operation::List {} | Operation::Create { .. })
         || records.iter().any(|r| r.pending_send.is_some())
     {
         duplicate_ids(&records)
@@ -685,7 +691,7 @@ pub fn dispatch(
         // The durable proposal is safe to reconcile again on the next read.
         let _ = persist(&path, &records);
     }
-    if matches!(op, Operation::List {}) {
+    if inbox_catalog || matches!(op, Operation::List {}) {
         let before = records.len();
         import(
             &mut records,
@@ -704,15 +710,27 @@ pub fn dispatch(
         let waiting = WaitingRoots::read();
         let invalid = invalid_earlier_ids(&records);
         let owner = inbox::require_owner(actor).is_ok();
-        return Ok(json!(
-            records
-                .iter()
-                .filter(|r| !duplicates.contains(&r.thread.thread_id)
-                    && !invalid.contains(r.thread.thread_id.as_str())
-                    && allowed(r))
-                .map(|r| r.summary(&base, &waiting, owner))
-                .collect::<Vec<_>>()
-        ));
+        let mut conflict = false;
+        let threads = records
+            .iter()
+            .filter(|r| {
+                if duplicates.contains(&r.thread.thread_id)
+                    || invalid.contains(r.thread.thread_id.as_str())
+                {
+                    // Report only the fact that an otherwise visible record was
+                    // withheld. Never give the client a route or a receipt for it.
+                    conflict |= inbox_catalog && allowed(r);
+                    return false;
+                }
+                allowed(r)
+            })
+            .map(|r| r.summary(&base, &waiting, owner))
+            .collect::<Vec<_>>();
+        return Ok(if inbox_catalog {
+            json!({"threads":threads,"ownership_conflict":conflict})
+        } else {
+            Value::Array(threads)
+        });
     }
     if let Operation::Create {
         request_id,
@@ -2160,6 +2178,59 @@ mod tests {
         assert!(work_target(msg, Some("/other"), &|_| true).is_err());
         registry::remove(&a_path).unwrap();
         registry::remove(&b_path).unwrap();
+    }
+
+    #[test]
+    fn inbox_catalog_requires_an_owner_and_no_target() {
+        assert!(
+            dispatch(
+                Operation::InboxCatalog {},
+                None,
+                Some("agent:codex@gpt-6"),
+                &|_| true
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<Operation>(json!({"op":"inbox_catalog","thread_id":"a"}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn inbox_conflict_is_visible_only_with_access_and_does_not_expose_records() {
+        let _guard = super::super::tests::general_lock();
+        super::super::tests::temp_home();
+        let original = serve(Operation::List {}).unwrap();
+        let path = registry::pons_home().join("threads/catalog.json");
+        let saved = fs::read(&path).unwrap_or_else(|_| b"[]".to_vec());
+        let mut rows: Vec<Record> = serde_json::from_slice(&saved).unwrap();
+        let id = new_session_id();
+        for archived in [true, false] {
+            rows.push(
+                serde_json::from_value(json!({"thread":{"thread_id":id,
+                "title":"private conflict","created_ms":1,"repo":"/hidden","archived":archived}}))
+                .unwrap(),
+            );
+        }
+        persist(&path, &rows).unwrap();
+        let before = fs::read(&path).unwrap();
+        let report = serve(Operation::InboxCatalog {}).unwrap();
+        let restricted = dispatch(Operation::InboxCatalog {}, None, None, &|repo| {
+            repo != "/hidden"
+        })
+        .unwrap();
+        let after = fs::read(&path).unwrap();
+        fs::write(&path, saved).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(report["ownership_conflict"], true);
+        assert_eq!(restricted["ownership_conflict"], false);
+        assert_eq!(
+            report["threads"].as_array().unwrap().len(),
+            original.as_array().unwrap().len()
+        );
+        assert!(!report.to_string().contains(&id));
+        assert!(!report.to_string().contains("private conflict"));
     }
 
     #[test]

@@ -125,3 +125,26 @@ test("project shortcuts bind only the original chat on the paired host", () => {
   assert.deepEqual(projectShortcut(undefined, "/r"), { repo: "/r" });
   assert.equal(projectShortcut([earlier, earlier], "/r", "mini"), null);
 });
+
+test("an ownership conflict keeps unrelated requests visible from the same snapshot", async () => {
+  const threads = {
+    inboxCatalog: async () => ({ ownership_conflict: true, threads: [{ thread_id: "safe", blocked: true }] }),
+    waiting: async id => ({ host_now: 1, approvals: [{ receipt: id }] }),
+  };
+  const result = await conversationInbox({ threads }, "@general");
+  assert.equal(result.conflict, true);
+  assert.equal(result.incomplete, false);
+  assert.deepEqual(result.rows.map(r => r.card.receipt), ["safe"]);
+});
+
+test("a missing diagnostic preserves the list and distinguishes a failed read from an old host", async () => {
+  for (const [error, incomplete] of [["offline", true], ["unknown variant `inbox_catalog`", false]]) {
+    const threads = {
+      inboxCatalog: async () => { throw new Error(error); },
+      list: async () => [{ thread_id: "old", legacy_route: "@general" }],
+    };
+    const result = await conversationInbox({ threads }, "@general");
+    assert.equal(result.earlier, true);
+    assert.equal(result.incomplete, incomplete);
+  }
+});

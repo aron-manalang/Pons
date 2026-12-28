@@ -62,7 +62,7 @@ function HostInbox() {
     async (): Promise<Waiting> => {
       const active = generation.current;
       const [repos, chats] = await Promise.all([
-        client.repos(), admin ? conversationInbox(client, GENERAL_CHAT) : { rows: [], catalog: [], earlier: false, incomplete: false },
+        client.repos(), admin ? conversationInbox(client, GENERAL_CHAT) : { rows: [], catalog: [], earlier: false, incomplete: false, conflict: false },
       ]);
       // The old host chat can still have pending cards. It has no lanes.
       const routes = repos.filter(repo => repo.path !== GENERAL_CHAT);
@@ -155,10 +155,15 @@ function HostInbox() {
       {data && data.unavailable.length > 0 && (
         <Text style={{ color: t.text2, fontSize: 13 }}>Couldn't check {data.unavailable.map((r) => r.name).join(", ")}.</Text>
       )}
+      {data?.chats.conflict && (
+        <Text accessibilityRole="alert" style={{ color: t.text }}>
+          Some chats are hidden because their records conflict on this host. Their history is saved. Resolve the conflict on the host before retrying work.
+        </Text>
+      )}
       {data?.chats.incomplete && <Text style={{ color: t.text2 }}>Some chat requests could not be shown. Refresh after answering.</Text>}
       {loading && !data && <Spinner />}
       <Label>Waiting for you{count ? ` · ${count}` : ""}</Label>
-      {data && !error && !data.chats.incomplete && !data.unavailable.length && count === 0 && <Empty>Nothing waiting for you.</Empty>}
+      {data && !error && !data.chats.conflict && !data.chats.incomplete && !data.unavailable.length && count === 0 && <Empty>Nothing waiting for you.</Empty>}
       <View style={{ gap: space.md }}>
         {data?.decisions.map(({ repo, cards }) => (
           <View key={repo.path} style={[s.card, { backgroundColor: t.raised, borderColor: t.border }]}>

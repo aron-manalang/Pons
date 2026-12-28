@@ -67,12 +67,20 @@ export function sameHost(expected: string | undefined, current: string | undefin
 export async function conversationInbox(client: Pick<PonsClient, "threads">, legacy: string) {
   const api = client.threads;
   const rows: ThreadRow[] = [];
-  if (!api) return { rows, catalog: [], earlier: true, incomplete: false };
-  const catalog = await api.list().catch(() => null);
-  if (!catalog) return { rows, catalog: [], earlier: true, incomplete: true };
+  if (!api) return { rows, catalog: [], earlier: true, incomplete: false, conflict: false };
+  // A failed diagnostic must not hide actionable requests on older hosts.
+  let incomplete = false;
+  const report = await api.inboxCatalog?.().catch(error => {
+    incomplete = !/unknown variant .inbox_catalog./i.test(String(error));
+    return null;
+  });
+  const valid = report && Array.isArray(report.threads) && typeof report.ownership_conflict === "boolean";
+  if (api.inboxCatalog && report !== null && !valid) incomplete = true;
+  const conflict = valid ? report.ownership_conflict : false;
+  const catalog = valid ? report.threads : await api.list().catch(() => null);
+  if (!catalog) return { rows, catalog: [], earlier: true, incomplete: true, conflict };
   const earlier = catalog.some(t => t.legacy_route === legacy);
   const blocked = catalog.filter(t => !t.legacy_route && t.blocked);
-  let incomplete = false;
   for (let i = 0; i < blocked.length; i += 4) {
     const batch = await Promise.all(blocked.slice(i, i + 4).map(async thread => {
       try {
@@ -87,5 +95,5 @@ export async function conversationInbox(client: Pick<PonsClient, "threads">, leg
     }));
     rows.push(...batch.flat());
   }
-  return { rows, catalog, earlier, incomplete };
+  return { rows, catalog, earlier, incomplete, conflict };
 }
