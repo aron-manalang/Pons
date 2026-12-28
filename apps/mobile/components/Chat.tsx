@@ -1,4 +1,4 @@
-import { workerNotice } from "../../../packages/pons-client/src/workerNotice.ts";
+import { groupWorkerReturns, workerNotice } from "../../../packages/pons-client/src/workerNotice.ts";
 // A chat transcript and composer, shared by the main chat (orchestrator) and
 // lane agent chats. Mirrors the desktop's ChatPanel at phone size: replies as
 // text, tool calls folded into one line per run, approval cards inline with
@@ -706,8 +706,9 @@ export function ChatView(p: ChatViewProps) {
   const pending = useMemo(() => (p.status?.approvals ?? []).filter((a) => a.status === "pending"), [p.status]);
   const progress = useMemo(() => p.entries.filter((e): e is Extract<ChatEntry, { kind: "event" }> => taskProgress(e)), [p.entries]);
   const independent = !!p.renderPending;
-  const items = useMemo(() => {
-    const rows = chatItems(p.entries, pending, !!p.lane);
+  const { items, messageCount } = useMemo(() => {
+    const entries = independent ? groupWorkerReturns(p.entries) : p.entries;
+    const rows = chatItems(entries, pending, !!p.lane);
     if (independent && pending.length) {
       // The entry can predate the loaded page. Never revive an answer
       // already present in a newer transcript than our status.
@@ -719,15 +720,16 @@ export function ChatView(p: ChatViewProps) {
         if (!seen.has(approval.id)) rows.push({ kind: "approval", key: "pending-" + approval.id, approval });
       }
     }
-    return rows;
+    // An appended answer can extend the last row without adding an item.
+    return { items: rows, messageCount: rows.length + p.entries.length - entries.length };
   }, [p.entries, pending, p.lane, independent]);
-  useEffect(() => { if (atBottom.current) seen.current = items.length; }, [items.length]);
+  useEffect(() => { if (atBottom.current) seen.current = messageCount; }, [messageCount]);
   useEffect(() => () => { if (settleTimer.current) clearTimeout(settleTimer.current); }, []);
-  const unseen = away ? Math.max(0, items.length - seen.current) : 0;
+  const unseen = away ? Math.max(0, messageCount - seen.current) : 0;
   const toBottom = () => {
     atBottom.current = true;
     if (p.memory) delete p.memory.offset;
-    seen.current = items.length;
+    seen.current = messageCount;
     setAway(false);
     list.current?.scrollToEnd({ animated: true });
   };
@@ -1129,7 +1131,7 @@ export function ChatView(p: ChatViewProps) {
           const bottom = contentOffset.y + layoutMeasurement.height >= contentSize.height - 80;
           if (p.memory) p.memory.offset = bottom ? undefined : Math.max(0, contentOffset.y);
           atBottom.current = bottom;
-          if (bottom) seen.current = items.length;
+          if (bottom) seen.current = messageCount;
           setAway(!bottom);
         }}
         // The reader dragging the list ends the settling scroll-to-end.

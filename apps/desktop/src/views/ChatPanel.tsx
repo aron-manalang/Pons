@@ -1,4 +1,4 @@
-import { workerNotice } from "../../../../packages/pons-client/src/workerNotice.ts";
+import { groupWorkerReturns, workerNotice } from "../../../../packages/pons-client/src/workerNotice.ts";
 // The chat panel shared by the repo's main chat (ChatTab, #66) and lane
 // agent chats (the lane view, #67): a transcript of `ChatEntry`s that loads
 // with `log {limit}` (or `open`) and follows with `log {since, waitMs}` long-polls, and a
@@ -389,7 +389,8 @@ function Transcript(props: {
   actions: CodeActions; source: ChatSource<ChatStatus>; setError: (error: string | null) => void;
   unsentHere: Set<number>; takeBack?: (id: number, edit: boolean) => Promise<void>; onStop: () => void;
 }) {
-  const { repo, go, entries, status, loaded, empty, historyHint, away, actions, source, setError, unsentHere, takeBack, onStop } = props;
+  const { repo, go, status, loaded, empty, historyHint, away, actions, source, setError, unsentHere, takeBack, onStop } = props;
+  const entries = useMemo(() => source.thread ? groupWorkerReturns(props.entries) : props.entries, [source.thread, props.entries]);
   const scroller = useRef<HTMLDivElement>(null);
   const log = useRef<HTMLDivElement>(null);
   // Whether the reader is at the end, so the view follows it.
@@ -641,7 +642,7 @@ function Transcript(props: {
       <div className="chat-column chat-log" ref={log}>
         {loaded && !entries.length && !rows.length && empty}
         {!loaded && <div className="faint row"><Spinner /> Loading the chat…</div>}
-        {entries.length >= HISTORY && entries[0]?.seq > 1 && (
+        {props.entries.length >= HISTORY && props.entries[0]?.seq > 1 && (
           <div className="chat-notice">Showing the latest {HISTORY} entries. {historyHint}</div>
         )}
         {rows}
