@@ -2515,7 +2515,9 @@ means Ask. Otherwise workers use Auto, even when both sides are Full.
 The sandbox door cannot upgrade an owner question to an implicit allow
 through the project's Full setting. Pons checks both effective modes
 before creating the lane and again before spawning. A changed mode
-invalidates the proposal. The owner sees the effective mode, task, checkout
+invalidates the proposal. The review explains which setting requires Ask
+or why Auto applies and that approval covers only this launch.
+The owner sees the effective mode, task, checkout
 and scope on a one-use approval along with the observed local Git HEAD.
 Delegation requires a readable revision. A different or unreadable HEAD
 or a changed configured trunk name at a launch check requires fresh review.
@@ -8362,7 +8364,9 @@ op project_check and an optional full expected_revision. This runs the
 local status policy, checks the exact registered checkout and both hold
 generations, then revalidates the binding and active turn after the read.
 The result reports the effective worker mode and the local Git HEAD if
-observable. Under a separate pons_trunk_status read decision, cached_ci
+observable. The worker_rule explanation depends only on the effective
+mode. It discloses neither individual setting. The separate worker_start
+field still requires owner approval even in Auto. Under a separate pons_trunk_status read decision, cached_ci
 reports only health, revision, source and observation time for that HEAD
 within the last 120 seconds. A policy restriction is explicit. No usable
 observation yields null. A mismatched requested revision never inherits

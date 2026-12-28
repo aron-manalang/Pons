@@ -75,10 +75,27 @@ impl WorkerPolicy {
     }
 
     fn mode(self) -> ApprovalMode {
-        if self.conversation == ApprovalMode::Ask || self.project == ApprovalMode::Ask {
-            ApprovalMode::Ask
+        self.effective().0
+    }
+
+    // Keep the mode and its owner-facing reason together. The enforced
+    // caller gets only the public rule, never the individual settings.
+    fn effective(self) -> (ApprovalMode, &'static str) {
+        use ApprovalMode::*;
+        match (self.conversation, self.project) {
+            (Ask, Ask) => (Ask, "Both this chat and the project require Ask."),
+            (Ask, _) => (Ask, "This chat requires Ask."),
+            (_, Ask) => (Ask, "The project requires Ask."),
+            (Auto, Auto) => (Auto, "Both this chat and the project use Auto."),
+            _ => (Auto, "Workers are limited to Auto even with Full access."),
+        }
+    }
+
+    fn rule(self) -> &'static str {
+        if self.mode() == ApprovalMode::Ask {
+            "Ask applies when either the chat or the project requires it."
         } else {
-            ApprovalMode::Auto
+            "Auto is the maximum worker mode. Provider approval requirements still apply."
         }
     }
 }
@@ -508,7 +525,8 @@ pub(in crate::chat) async fn project_check(
     }
     Ok(
         json!({"source":"local_git_head","revision":head,"comparison":comparison,"cached_ci":checks,
-        "worker_mode":approval_mode_label(mode),"worker_start":"owner_approval",
+        "worker_mode":approval_mode_label(mode),"worker_rule":launch.policy.rule(),
+        "worker_start":"owner_approval",
         "changes_allowed":false,"rule":"read_only_project_status"}),
     )
 }
@@ -588,7 +606,8 @@ pub(in crate::chat) async fn delegate(
         .map(WorkerTarget::label)
         .collect::<Vec<_>>()
         .join(" or ");
-    let mode = approval_mode_label(launch.worker_mode());
+    let (mode, reason) = launch.policy.effective();
+    let mode = approval_mode_label(mode);
     let approval = approvals::ask(
         &approvals::RunContext::Chat {
             root: root.to_owned(),
@@ -597,7 +616,7 @@ pub(in crate::chat) async fn delegate(
             category: "tool".into(),
             tool: "pons_delegate".into(),
             summary: format!(
-                "Start one worker in {repo} with {mode} permissions. Eligible workers — {choices}. Observed local HEAD {revision}. The worker may edit {}. Requested task — {task}",
+                "Start one worker in {repo} with {mode} permissions. {reason} Approval covers this launch only. Eligible workers — {choices}. Observed local HEAD {revision}. The worker may edit {}. Requested task — {task}",
                 scope.join(", ")
             ),
             input: input.clone(),
@@ -707,6 +726,16 @@ mod tests {
                     conversation,
                     project,
                 };
+                let (mode, reason) = policy.effective();
+                assert!(policy.rule().starts_with(approval_mode_label(mode)));
+                assert_eq!(
+                    reason.contains("Full"),
+                    mode == Auto && (conversation == Full || project == Full)
+                );
+                assert_eq!(
+                    reason.contains("requires Ask") || reason.contains("require Ask"),
+                    mode == Ask
+                );
                 assert_eq!(
                     policy.mode(),
                     if conversation == Ask || project == Ask {
