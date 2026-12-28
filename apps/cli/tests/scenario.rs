@@ -77,7 +77,7 @@ view)
   n="$1"
   state=$(cat "$dir/pr-$n.state" 2>/dev/null || echo OPEN)
   sha=$(git -C "$origin" rev-parse "$(cat "$dir/pr-$n.head")" 2>/dev/null || echo "")
-  printf '{"state":"%s","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}],"url":"https://github.com/o/r/pull/%s","headRefOid":"%s"}\n' "$state" "$n" "$sha"
+  printf '{"state":"%s","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","statusCheckRollup":[{"__typename":"CheckRun","name":"ci","status":"COMPLETED","conclusion":"SUCCESS"}],"url":"https://github.com/o/r/pull/%s","headRefOid":"%s"}\n' "$state" "$n" "$sha"
   ;;
 edit)
   n="$1"; shift

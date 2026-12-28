@@ -51,7 +51,7 @@ view)
     *) rollup='[{"__typename":"CheckRun","name":"ci","status":"IN_PROGRESS","conclusion":""}]' ;;
   esac
   sha=$(git -C "$origin" rev-parse "$(cat "$dir/pr-$n.head")" 2>/dev/null || echo "")
-  printf '{"state":"%s","mergeable":"MERGEABLE","mergeStateStatus":"%s","statusCheckRollup":%s,"url":"https://github.com/o/r/pull/%s","headRefOid":"%s"}\n' "$state" "$merge_state" "$rollup" "$n" "$sha"
+  printf '{"state":"%s","baseRefName":"main","mergeable":"MERGEABLE","mergeStateStatus":"%s","statusCheckRollup":%s,"url":"https://github.com/o/r/pull/%s","headRefOid":"%s"}\n' "$state" "$merge_state" "$rollup" "$n" "$sha"
   ;;
 merge)
   n="$1"; shift

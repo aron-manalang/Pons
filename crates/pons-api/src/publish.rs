@@ -415,7 +415,17 @@ async fn step(
         )));
     }
     let required = gate.required(&status.root, &status.trunk).await.to_vec();
-    match view.checks(&required, unix_now()) {
+    let checks = match view.checks(&required, unix_now()) {
+        Checks::Passed if view.base != status.trunk => Checks::Blocked(format!(
+            "the PR base is missing or differs from {}",
+            status.trunk
+        )),
+        Checks::Passed if view.head != pr.head_commit => {
+            Checks::Blocked("the PR head is missing or differs from the published landing".into())
+        }
+        result => result,
+    };
+    match checks {
         Checks::Failed(names) => {
             pr.state = PublishState::ChecksFailed;
             pr.detail = Some(format!("checks failed: {}", names.join(", ")));
@@ -906,6 +916,12 @@ async fn gh_create(
 
 #[derive(Debug, Deserialize)]
 struct PrView {
+    #[serde(default, rename = "headRefOid")]
+    head: String,
+    #[serde(default, rename = "baseRefName")]
+    base: String,
+    #[serde(default)]
+    mergeable: String,
     state: String,
     #[serde(default, rename = "mergeStateStatus")]
     merge_state_status: String,
@@ -990,31 +1006,41 @@ impl PrView {
                 missing.join(", ")
             ));
         }
-        if self.status_check_rollup.is_empty() && self.merge_state_status != "CLEAN" {
-            // CI may not have started yet; a repo without CI reports CLEAN.
-            return Checks::Pending("waiting for checks to start".into());
+        if self.state != "OPEN" {
+            return Checks::Blocked("GitHub did not confirm an open pull request".into());
+        }
+        match self.review_decision.as_deref().unwrap_or("") {
+            "" | "APPROVED" => {}
+            "REVIEW_REQUIRED" => return Checks::Blocked("it needs an approving review".into()),
+            "CHANGES_REQUESTED" => return Checks::Blocked("a reviewer requested changes".into()),
+            _ => return Checks::Blocked("unrecognized GitHub review decision".into()),
         }
         let stale = finished.is_some_and(|t| now - t > BLOCKED_GRACE_SECS);
         match self.merge_state_status.as_str() {
-            "BLOCKED" => match self.review_decision.as_deref().unwrap_or("") {
-                "REVIEW_REQUIRED" => Checks::Blocked("it needs an approving review".into()),
-                "CHANGES_REQUESTED" => Checks::Blocked("a reviewer requested changes".into()),
-                _ if stale => Checks::Blocked(format!(
-                    "GitHub's branch rules still block the merge {} minutes after the last \
-                     check finished (a required check that never runs? required conversation \
-                     resolution or signed commits?)",
-                    BLOCKED_GRACE_SECS / 60
-                )),
-                _ => Checks::Pending(
-                    "GitHub's branch rules don't allow the merge yet; waiting for required checks"
-                        .into(),
-                ),
-            },
+            "BLOCKED" if stale => Checks::Blocked(format!(
+                "GitHub's branch rules still block the merge {} minutes after the last \
+                 check finished (a required check that never runs? required conversation \
+                 resolution or signed commits?)",
+                BLOCKED_GRACE_SECS / 60
+            )),
+            "BLOCKED" => Checks::Pending(
+                "GitHub's branch rules don't allow the merge yet; waiting for required checks"
+                    .into(),
+            ),
             // GitHub is still working out mergeability; it settles in seconds.
             "UNKNOWN" => {
                 Checks::Pending("waiting for GitHub to work out whether it can merge".into())
             }
-            _ => Checks::Passed,
+            "CLEAN" if self.mergeable == "MERGEABLE" => Checks::Passed,
+            "CLEAN" if self.mergeable == "UNKNOWN" => {
+                Checks::Pending("waiting for GitHub to confirm mergeability".into())
+            }
+            "CLEAN" => Checks::Blocked("GitHub did not confirm the PR is mergeable".into()),
+            "DRAFT" => Checks::Blocked("the pull request is a draft".into()),
+            "DIRTY" => Checks::Blocked("the pull request has merge conflicts".into()),
+            "BEHIND" => Checks::Blocked("the pull request is behind its base".into()),
+            "UNSTABLE" => Checks::Blocked("GitHub reports unstable checks".into()),
+            _ => Checks::Blocked("GitHub did not confirm a clean merge state".into()),
         }
     }
 }
@@ -1101,7 +1127,7 @@ async fn gh_view(root: &Path, number: u64) -> Result<PrView, String> {
             "view".into(),
             number.to_string(),
             "--json".into(),
-            "state,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,url,headRefOid"
+            "state,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,url,headRefOid,baseRefName"
                 .into(),
         ],
     )
@@ -1221,6 +1247,9 @@ mod tests {
 
     fn view(rollup: Value, merge: &str) -> PrView {
         PrView {
+            base: "main".into(),
+            head: "abc".into(),
+            mergeable: "MERGEABLE".into(),
             state: "OPEN".into(),
             merge_state_status: merge.into(),
             review_decision: None,

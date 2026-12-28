@@ -390,7 +390,7 @@ body, and the landing's commit message is unchanged.
    different branch (a batch shrank to one landing), the PR is closed and a
    new one opened.
 4. Otherwise ask `gh pr view --json
-   state,mergeStateStatus,reviewDecision,statusCheckRollup` and the trunk's
+   state,mergeable,mergeStateStatus,reviewDecision,statusCheckRollup,baseRefName,headRefOid` and the trunk's
    required checks (`gh api repos/{owner}/{repo}/rules/branches/<trunk>`
    for rulesets and `…/branches/<trunk>` for classic protection, read once
    per run, best effort):
@@ -400,17 +400,19 @@ body, and the landing's commit message is unchanged.
    - a required check hasn't reported yet: "waiting for required checks to
      start" (#196: Pons's own check run can finish before GitHub queues the
      workflow's checks, and merging then is refused);
-   - no checks reported and GitHub doesn't say `CLEAN`: "waiting for checks
-     to start";
-   - GitHub says `BLOCKED`: a review is required or changes were requested:
-     `blocked` right away (a person has to act); otherwise wait, since gh
+   - a required review, requested changes or an unfamiliar review decision
+     blocks even a green PR. An absent decision is normal without review rules;
+   - GitHub says `BLOCKED`: wait, since gh
      refuses to merge a `BLOCKED` PR ("the base branch policy prohibits the
      merge") and that is what a required check that isn't queued yet looks
      like. Still `BLOCKED` 10 minutes after the last check finished:
      `blocked`, naming the likely causes (a required check that never runs,
      conversation resolution, signed commits). `UNKNOWN` (GitHub still
-     computing) keeps waiting even when the checks are old; only a resolved
-     merge state permits a merge attempt;
+     computing) keeps waiting even when the checks are old; automatic publishing
+     requires an open, `CLEAN`, `MERGEABLE` PR targeting the configured trunk
+     at the recorded head. A draft, conflict, behind or unstable state, unknown
+     enum value or missing ref blocks the attempt. The head is checked again
+     by GitHub at merge time. The base check is a preflight only (#303);
    - everything passed: `gh pr merge --squash --subject "<title> (#n)"
      --body "<body with trailers>" --match-head-commit <sha>`, then delete
      the branch (Pons deletes it with `git push --delete` rather than `gh

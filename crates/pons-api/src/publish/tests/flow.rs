@@ -33,7 +33,13 @@ case "$1 $2" in
     printf '%s' "$body" > "$D/pr-$n.body"
     echo "https://github.com/o/r/pull/$n" ;;
   'pr view')
-    if [ -f "$D/pr-$3.merged" ]; then echo '{"state":"MERGED","statusCheckRollup":[]}'; else cat "$D/view"; fi ;;
+    for field in baseRefName headRefOid mergeable mergeStateStatus reviewDecision statusCheckRollup state; do
+      case ",$5," in *",$field,"*) ;; *) exit 2 ;; esac
+    done
+    if [ -f "$D/pr-$3.merged" ]; then echo '{"state":"MERGED","statusCheckRollup":[]}'; else
+      head=$(git -C "$ORIGIN" rev-parse "$(cat "$D/pr-$3.branch")")
+      sed "s/HEAD_OID/$head/" "$D/view"
+    fi ;;
   'pr merge')
     n="$3"; shift 3
     while [ $# -gt 0 ]; do
@@ -149,7 +155,7 @@ fn run(name: &str, status: &str, conclusion: &str) -> Value {
 /// What `gh pr view` reports for an open pull request.
 fn set_view(merge: &str, rollup: Value) {
     let view = serde_json::json!({
-        "state": "OPEN", "mergeStateStatus": merge, "reviewDecision": "",
+        "state": "OPEN", "mergeable":"MERGEABLE","headRefOid":"HEAD_OID","baseRefName":"main", "mergeStateStatus": merge, "reviewDecision": "",
         "statusCheckRollup": rollup,
     });
     std::fs::write(env_path("FAKE_GH_DIR").join("view"), view.to_string()).unwrap();
@@ -255,6 +261,38 @@ async fn exercise() {
         run("pons test (mac)", "COMPLETED", "SUCCESS"),
         run("quick checks", "COMPLETED", "SUCCESS")
     ]);
+    // Green checks alone cannot authorize a changed target or override a review.
+    for (field, value) in [
+        ("baseRefName", "release"),
+        ("baseRefName", ""),
+        ("headRefOid", ""),
+        ("reviewDecision", "UNRECOGNIZED"),
+        ("mergeable", "UNKNOWN"),
+        ("headRefOid", "outdated"),
+        ("reviewDecision", "CHANGES_REQUESTED"),
+        ("reviewDecision", "REVIEW_REQUIRED"),
+        ("mergeStateStatus", "DRAFT"),
+        ("mergeStateStatus", "DIRTY"),
+        ("mergeStateStatus", "BEHIND"),
+        ("mergeStateStatus", "UNSTABLE"),
+        ("mergeStateStatus", "FUTURE_STATE"),
+        ("mergeable", "CONFLICTING"),
+        ("state", "UNRECOGNIZED"),
+    ] {
+        set_view("CLEAN", passed.clone());
+        let path = env_path("FAKE_GH_DIR").join("view");
+        let mut view: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        view[field] = Value::from(value);
+        std::fs::write(path, view.to_string()).unwrap();
+        let out = publish(&root, &options).await.unwrap();
+        assert!(
+            !calls().contains("pr merge"),
+            "{field}={value}: {}",
+            calls()
+        );
+        assert!(out.failed.is_some() || out.waiting, "{out:?}");
+        assert_eq!(git(&origin, &["rev-parse", "main"]), base);
+    }
     set_view("CLEAN", passed.clone());
     std::fs::write(env_path("FAKE_GH_DIR").join("refuse"), "").unwrap();
     let out = publish(&root, &options).await.unwrap();
