@@ -786,7 +786,14 @@ export interface ThreadCheckpoint {
   lines: string[];
 }
 
+export type CatalogReview = Readonly<{ copies: number; chats: number }>;
+
 export interface ChatThreads {
+  /** Only the exact preview from this session can confirm a repair. */
+  repair?: {
+    preview(): Promise<CatalogReview | null>;
+    apply(review: CatalogReview): Promise<void>;
+  };
   /** Display-only checkpoint for this independent conversation. */
   checkpoint(id: string): Promise<ThreadCheckpoint>;
   /** Missing records never provide controls. Older hosts may omit coverage. */

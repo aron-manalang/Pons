@@ -13,6 +13,7 @@ import type {
   ChatEnded,
   ChatLog,
   ChatThread,
+  CatalogReview,
   ThreadApproval,
   ThreadWaiting,
   ThreadWorker,
@@ -148,6 +149,7 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
 
   // A visible card belongs to one paired session. Never reconstruct a
   // destination from a project, thread title, or the currently selected host.
+  const repairs = new WeakMap<CatalogReview, string>();
   const issued = new WeakSet<ThreadApproval>();
   const reviewed = new WeakSet<ThreadApproval>();
   const waiting = async (thread_id: string): Promise<ThreadWaiting> => {
@@ -194,6 +196,29 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
   };
   return {
     threads: {
+      repair: {
+        async preview() {
+          const { copies, chats, cursor } = await thread<{ copies: number; chats?: number; cursor?: string }>({ op: "preview_repair" });
+          if (copies === 0 && chats === undefined && cursor === undefined) return null;
+          if (!Number.isSafeInteger(copies) || !chats || !Number.isSafeInteger(chats) || chats < 1 || copies < chats ||
+              typeof cursor !== "string" || !/^[a-f0-9]{64}$/.test(cursor)) {
+            throw new Error("Invalid chat repair preview");
+          }
+          const review = Object.freeze({ copies, chats });
+          repairs.set(review, cursor);
+          return review;
+        },
+        async apply(review) {
+          const repair_cursor = repairs.get(review);
+          if (!repair_cursor) throw new Error("Review the copies again on this device");
+          // Even a lost response consumes the local confirmation.
+          repairs.delete(review);
+          const result = await thread<CatalogReview>({ op: "apply_repair", repair_cursor });
+          if (result.copies !== review.copies || result.chats !== review.chats) {
+            throw new Error("Could not verify the repair. Refresh the Inbox.");
+          }
+        },
+      },
       async checkpoint(thread_id) {
         const reply = await thread<ThreadEvidence>({ op: "checkpoint", thread_id });
         const { held, at, lines } = describeEvidence(thread_id, reply);

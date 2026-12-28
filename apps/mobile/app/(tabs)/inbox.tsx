@@ -7,6 +7,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { SecretRequestCard, secretActions } from "../../components/Secrets";
+import { CatalogConflict } from "../../components/CatalogConflict";
 import { ThreadRequest } from "../../components/ThreadRequest";
 import { earlierTarget, conversationInbox, inboxRequests, requestExpiry, requestKey } from "../../lib/inboxRequests";
 import { Decisions } from "../../components/Decisions";
@@ -32,8 +33,8 @@ interface Waiting {
 }
 
 export default function Inbox() {
-  const { client, me } = useSession();
-  return <HostInbox key={JSON.stringify([sessionKey(client), me?.effective])} />;
+  const { client, host, me } = useSession();
+  return <HostInbox key={JSON.stringify([sessionKey(client), host?.id, me?.id, me?.effective])} />;
 }
 
 function HostInbox() {
@@ -156,9 +157,9 @@ function HostInbox() {
         <Text style={{ color: t.text2, fontSize: 13 }}>Couldn't check {data.unavailable.map((r) => r.name).join(", ")}.</Text>
       )}
       {data?.chats.conflict && (
-        <Text accessibilityRole="alert" style={{ color: t.text }}>
-          Some chats are hidden because their records conflict on this host. Their history is saved. Resolve the conflict on the host before retrying work.
-        </Text>
+        <CatalogConflict key={fresh ? generation.current : "inactive"} host={host?.label ?? "this host"}
+          repair={fresh && admin && host ? client.threads?.repair : undefined}
+          reload={reload} />
       )}
       {data?.chats.incomplete && <Text style={{ color: t.text2 }}>Some chat requests could not be shown. Refresh after answering.</Text>}
       {loading && !data && <Spinner />}

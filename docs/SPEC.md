@@ -8540,3 +8540,9 @@ Mixed copies, earlier routes, pending sends and unavailable workspaces
 stay untouched. A catalog that cannot round-trip losslessly is refused.
 Review and confirmation do not start work, transfer access, replay sends,
 answer cards or rewrite transcripts. Paired peers cannot perform repair.
+
+Phone Inbox offers the same review to paired owners. Only aggregate
+counts reach the component. The client keeps the cursor in session
+memory and consumes it before dispatch, including on a lost response.
+Leaving the Inbox or changing host, principal or access level discards
+the confirmation. A new attempt requires a fresh preview.

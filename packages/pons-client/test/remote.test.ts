@@ -429,3 +429,45 @@ test("partial worker coverage preserves only matched controls even when all rows
   await api.stopWorker(first.workers[0]);
   assert.deepEqual(await api.workerSnapshot!(source), { workers: [], partial: true });
 });
+
+test("catalog confirmation is private, session-bound and consumed before dispatch", async () => {
+  const cursor = "c".repeat(64);
+  const { f, calls } = fakeFetch((_url, init) => {
+    const body = JSON.parse(String(init.body));
+    assert.equal(body.repo, "");
+    assert.equal(body.method, "chat_threads");
+    const op = body.params.operation;
+    const preview = op.op === "preview_repair";
+    if (!preview) assert.deepEqual(op, { op: "apply_repair", repair_cursor: cursor });
+    return { status: 200, body: { result: { copies: 3, chats: 2, ...(preview ? { cursor } : {}) } } };
+  });
+  const session = () => remoteClient("https://host.example", "test", { fetch: f }).threads!.repair!;
+  const a = session(), b = session();
+  const review = await a.preview();
+  assert.ok(review && Object.isFrozen(review));
+  assert.deepEqual(review, { copies: 3, chats: 2 });
+  await assert.rejects(b.apply(review), /Review/);
+  await assert.rejects(a.apply({ ...review }), /Review/);
+  const first = a.apply(review);
+  await assert.rejects(a.apply(review), /Review/);
+  await first;
+  assert.equal(calls.length, 2);
+});
+
+test("chat repair rejects malformed previews and unverified results without replay", async () => {
+  const cursor = "d".repeat(64);
+  let result: unknown = { copies: 0 };
+  const { f, calls } = fakeFetch(() => ({ status: 200, body: { result } }));
+  const repair = remoteClient("https://host.example", "test", { fetch: f }).threads!.repair!;
+  assert.equal(await repair.preview(), null);
+  for (result of [{ copies: 1, chats: 2, cursor }, { copies: 1, chats: 1, cursor: "bad" }, { copies: 1.5, chats: 1, cursor }]) {
+    await assert.rejects(repair.preview(), /Invalid/);
+  }
+  result = { copies: 1, chats: 1, cursor };
+  const preview = await repair.preview();
+  assert.ok(preview);
+  result = { copies: 2, chats: 1 };
+  await assert.rejects(repair.apply(preview), /verify/);
+  await assert.rejects(repair.apply(preview), /Review/);
+  assert.equal(calls.length, 6);
+});
