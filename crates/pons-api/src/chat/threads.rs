@@ -1478,11 +1478,15 @@ impl WorkerCounts {
     }
 
     fn status(&self, receipts: usize) -> Value {
-        let finished = self.succeeded + self.failed + self.unconfirmed;
-        let observed = self.running + finished;
-        if observed == 0 {
+        if self.running + self.succeeded + self.failed + self.unconfirmed == 0 {
             return json!("unknown");
         }
+        self.summary(receipts)
+    }
+
+    fn summary(&self, receipts: usize) -> Value {
+        let finished = self.succeeded + self.failed + self.unconfirmed;
+        let observed = self.running + finished;
         json!({"running":self.running, "finished":finished, "succeeded":self.succeeded,
             "failed":self.failed, "unconfirmed":self.unconfirmed, "partial":observed < receipts})
     }
@@ -1519,15 +1523,13 @@ fn snapshot(
         || !approvals.is_empty()
         || !decisions.is_empty()
         || WaitingRoots::read().contains(root);
-    let phase = if blocked {
-        "blocked"
-    } else if state.running.is_some() {
-        "running"
-    } else if !state.queue.is_empty() {
-        "queued"
-    } else {
-        "idle"
-    };
+    // Historical receipts can outlive a lane. Only a missing pending
+    // return prevents us from reporting an otherwise idle conversation.
+    let mut unseen_pending = state
+        .worker_receipts
+        .iter()
+        .filter(|r| !r.delivered)
+        .count();
     let mut workers = Vec::new();
     let mut counts = WorkerCounts::default();
     let owned = thread.repo.as_deref().filter(|repo| {
@@ -1543,8 +1545,11 @@ fn snapshot(
                     && run.lane == receipt.lane
                     && worker_identity(root, run).as_ref() == Some(&receipt.identity)
             }) {
+                counts.observe(run.running, run.exit_code);
+                if !receipt.delivered {
+                    unseen_pending -= 1;
+                }
                 if bound_turn.is_some() {
-                    counts.observe(run.running, run.exit_code);
                     continue;
                 }
                 workers.push(
@@ -1554,6 +1559,17 @@ fn snapshot(
             }
         }
     }
+    let phase = if blocked {
+        "blocked"
+    } else if state.running.is_some() || counts.running > 0 {
+        "running"
+    } else if !state.queue.is_empty() {
+        "queued"
+    } else if unseen_pending > 0 {
+        "unknown"
+    } else {
+        "idle"
+    };
     let checkout = checkout_status(thread.repo.as_deref(), github_target);
     if let Some(turn) = bound_turn {
         // Never build owner-only rows, approval IDs or project identifiers
@@ -1570,6 +1586,7 @@ fn snapshot(
         "queued":state.queue.len(),"decisions_rev":state.decisions_rev,
         "decision_ids":decisions.iter().take(16).map(|d|d.id).collect::<Vec<_>>(),
         "approval_ids":approvals.iter().take(16).map(|a|a.id).collect::<Vec<_>>(),
+        "worker_status":counts.summary(state.worker_receipts.len()),
         "workers":workers,"truncated":state.worker_receipts.len()>16||decisions.len()>16||approvals.len()>16,
         "checks":"unknown","last_verified_result":null});
     if let Some(summary) = landings {
@@ -2348,6 +2365,9 @@ mod tests {
         assert_eq!(observed.len(), 1);
         assert_eq!(watcher.running_chats().get(&repo), Some(&observed));
         assert!(finished_receipts(&root, &observed).is_empty());
+        let live = snapshot(&thread, &root, None, None, None).unwrap();
+        assert_eq!(live["phase"], "running");
+        assert_eq!(live["worker_status"]["running"], 1);
         let result = workers();
         assert_eq!(result.as_array().unwrap().len(), 1);
         assert_eq!(result[0]["running"], true);
@@ -2356,6 +2376,9 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("worker.exit"), "3").unwrap();
         assert_eq!(workers()[0]["exit_code"], 3);
+        let done = snapshot(&thread, &root, None, live["cursor"].as_str(), None).unwrap();
+        assert_eq!(done["worker_status"]["failed"], 1);
+        assert_eq!(done["phase"], "idle");
         assert!(finished_receipts(&root, &[]).is_empty());
         assert_eq!(finished_receipts(&root, &observed)[0].exit_code, Some(3));
         let id = result[0]["worker_id"].as_str().unwrap();
@@ -2387,6 +2410,17 @@ mod tests {
         assert!(finished_receipts(&root, &observed).is_empty());
         assert_eq!(workers(), json!([]));
         assert!(stop_worker(&thread, &root, id, &|_| true).is_err());
+        let missing = snapshot(&thread, &root, None, done["cursor"].as_str(), None).unwrap();
+        assert_eq!(missing["worker_status"]["partial"], true);
+        assert_eq!(missing["phase"], "idle");
+        update(&root, |chat| {
+            chat.state.worker_receipts[0].delivered = false;
+            Ok(())
+        })
+        .unwrap();
+        let pending = snapshot(&thread, &root, None, missing["cursor"].as_str(), None).unwrap();
+        assert_eq!(pending["phase"], "unknown");
+        assert_eq!(pending["workers"], json!([]));
         registry::remove(&root).unwrap();
         assert!(queue_owner_active(&root, &owner));
         queued_worker_started(&root, "other", &run);

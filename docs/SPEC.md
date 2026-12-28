@@ -2468,6 +2468,14 @@ survive session rotation. A reused lane, unbound start or
 historical lane name alone gives no status or control. Missing receipts never
 trigger a retry of a successful launch. The response contains no conversation text, tool inputs or provider session IDs. An unchanged cursor returns just identity and freshness. Unknown checks stay unknown.
 
+Owner snapshots include worker_status counts for receipt-matched runs.
+Partial counts mean at least one retained receipt could not be observed.
+A blocked conversation stays blocked. Otherwise an active turn or visible
+running worker sets the phase to running, followed in priority by queued
+messages. If a pending worker return cannot be observed, an otherwise
+idle phase becomes unknown. A missing historical run after delivery does
+not keep a conversation busy. No missing run grants a stop control.
+
 For the owning project chat, snapshots summarize up to 16 retained
 protected landing attempts and report the local commit with the latest
 confirmation time. Unverified attempts keep the phase blocked even when
