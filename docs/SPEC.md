@@ -8325,7 +8325,10 @@ still revalidates the exact dispatch and current permissions.
 
 A conversation reserves at most four requests including pending approvals
 and outstanding results. After approval, both delegated and local owner
-starts share six launch or running slots per Pons home. Waiting chats take
+starts share six launch or running slots per Pons home. An unreadable
+current run record reserves one slot until it can be checked. If the run
+directory cannot be enumerated, new starts wait and retry. A missing
+directory before the first launch is empty. Waiting chats take
 turns, FIFO within each chat. The private queue stores hashed chat identities
 and lock numbers with launch and heartbeat flags. A cancelled or dead caller loses its reservation.
 Waiters refresh their own lock timestamps. The head also refreshes the

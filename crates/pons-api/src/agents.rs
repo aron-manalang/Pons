@@ -1512,14 +1512,36 @@ pub(crate) fn scrub_all_logs(injection: &Injection) {
     }
 }
 
-/// Capacity checks need only current process liveness, never log contents.
-pub(crate) fn live_conversation_workers() -> usize {
-    states_in(&agents_dir())
-        .into_iter()
-        .filter(|(_, run)| crate::chat::threads::independent(run))
-        .map(|(_, run)| refresh_run(run, false))
-        .filter(|run| run.running)
-        .count()
+/// Unlike a best-effort list, a missing observation cannot free a slot.
+/// Count each unreadable record once and stop as soon as capacity is full.
+pub(crate) fn occupied_conversation_slots(limit: usize) -> usize {
+    occupied_slots_in(&agents_dir(), limit)
+}
+
+fn occupied_slots_in(dir: &Path, limit: usize) -> usize {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return 0,
+        Err(_) => return limit,
+    };
+    let mut occupied = 0;
+    for entry in entries {
+        let Ok(entry) = entry else { return limit };
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "json") {
+            continue;
+        }
+        if let Some(run) = read_state(&path)
+            && (!crate::chat::threads::independent(&run) || !refresh_run(run, false).running)
+        {
+            continue;
+        }
+        occupied += 1;
+        if occupied >= limit {
+            return limit;
+        }
+    }
+    occupied
 }
 
 /// Runs still going, everywhere (for stale-secret reporting).
@@ -1905,6 +1927,35 @@ fn render_lines(raw: &str) -> (Vec<String>, Vec<usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capacity_preserves_unknown_slots_until_the_records_recover() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("agents");
+        assert_eq!(occupied_slots_in(&dir, 6), 0);
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("worker.json");
+        std::fs::write(&file, b"{").unwrap();
+        assert_eq!(occupied_slots_in(&file, 6), 6);
+        assert_eq!(occupied_slots_in(&dir, 6), 1);
+        std::fs::write(dir.join("another.json"), b"").unwrap();
+        assert_eq!(occupied_slots_in(&dir, 6), 2);
+        assert_eq!(occupied_slots_in(&dir, 1), 1);
+        let log = dir.join("worker.log");
+        let mut state = serde_json::json!({
+            "repo": "fixture", "lane": "one", "lane_path": "one", "agent": "codex",
+            "task": "fixture", "pid": std::process::id(), "log": log, "started_at": 1,
+            "id": "thread-v1-live"
+        });
+        std::fs::write(&file, state.to_string()).unwrap();
+        assert_eq!(occupied_slots_in(&dir, 6), 2);
+        std::fs::write(log.with_extension("exit"), "0").unwrap();
+        assert_eq!(occupied_slots_in(&dir, 6), 1);
+        state["id"] = "ordinary".into();
+        state["log"] = serde_json::json!(dir.join("other.log"));
+        std::fs::write(dir.join("another.json"), state.to_string()).unwrap();
+        assert_eq!(occupied_slots_in(&dir, 6), 0);
+    }
 
     #[test]
     fn api_keys_are_stripped_unless_allowed() {

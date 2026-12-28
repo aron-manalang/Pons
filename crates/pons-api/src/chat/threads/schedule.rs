@@ -215,8 +215,10 @@ pub(super) async fn acquire(
         if start.elapsed() >= Duration::from_secs(30) {
             return Err("host worker capacity still busy. Retry after a worker finishes".into());
         }
-        if poll(&dir, &owner, &mut claim, agents::live_conversation_workers)
-            .map_err(|e| format!("worker scheduling unavailable: {e}"))?
+        if poll(&dir, &owner, &mut claim, || {
+            agents::occupied_conversation_slots(LIMIT)
+        })
+        .map_err(|e| format!("worker scheduling unavailable: {e}"))?
         {
             return Ok(claim.unwrap().lock);
         }
