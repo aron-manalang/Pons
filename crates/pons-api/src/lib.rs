@@ -18,6 +18,7 @@ mod agent_queue;
 mod agent_setup;
 mod agents;
 mod ask;
+pub mod browser;
 pub mod chat;
 pub mod cli_tools;
 pub mod cloud;

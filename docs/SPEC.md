@@ -1319,6 +1319,23 @@ host, not its lanes.
   credential helpers, streaming large packs instead of buffering them
   (pushes up to 1 GiB are read into memory), and repos hidden per principal.
 
+## Browser consent foundation (#296)
+
+The process-local browser session starts under owner control. The daemon
+must bind a fresh lease to an authenticated conversation, actor and run in
+a disposable context. An owner review shows that identity and one canonical
+HTTPS origin, excluding paths, queries and fragments. An approval covers
+only that exact origin, including its port. A new request replaces the
+previous review and access immediately. Denial, takeover and a fresh handback
+never restore an old approval. Repeating a URL cannot revive an old action.
+
+The driver must serialize dispatch with takeover and recheck the original
+lease and review on redirects, frame reads and result delivery. Only navigation
+and redacted reads can pass this gate. Sensitive or unclassified operations,
+input and screenshots stay owner-only. A site approval does not establish
+network isolation, page safety or permission to use a saved profile. No
+browser transport, tool or shared profile is enabled by this foundation.
+
 ## Testing agents
 
 Pons includes testing agents: agents whose job is to check a lane's change,
