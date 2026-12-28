@@ -410,3 +410,22 @@ test("earlier conversation summaries cannot issue an answerable card", async () 
   result.approvals.push({ id: 1, receipt: "a".repeat(64) });
   await assert.rejects(api.waiting("old"), /original route/);
 });
+
+test("partial worker coverage preserves only matched controls even when all rows disappear", async () => {
+  const worker_id = "b".repeat(64);
+  const { f, calls } = fakeFetch((_, init) => {
+    const op = JSON.parse(String(init.body)).params.operation;
+    assert.equal(op.thread_id, "owner");
+    const workers = calls.length === 1 ? [{ worker_id, lane: "visible", running: true, exit_code: null }] : [];
+    return { status: 200, body: { result: op.op === "snapshot"
+      ? { thread_id: "owner", workers, worker_status: { partial: true } }
+      : { thread_id: "owner", worker_id, running: false } } };
+  });
+  const api = remoteClient("https://host", "test", { fetch: f }).threads!;
+  const source = { thread_id: "owner" };
+  const first = await api.workerSnapshot!(source);
+  assert.equal(first.partial, true);
+  assert.equal(first.workers.length, 1);
+  await api.stopWorker(first.workers[0]);
+  assert.deepEqual(await api.workerSnapshot!(source), { workers: [], partial: true });
+});

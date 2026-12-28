@@ -2569,6 +2569,9 @@ verification, landing or deployment.
 For a connected independent conversation, desktop Activity and phone
 Options read workers directly by conversation ID. These controls poll
 only while open. They never fall back to the project's original chat.
+If the host reports partial coverage, both views show that recent
+worker statuses are missing, even when no rows remain. Verified rows
+retain their controls. Earlier hosts can omit the coverage flag.
 The paired client accepts a stop only from a running row issued by that
 same host session. A confirmation names the lane and preserves its edits.
 

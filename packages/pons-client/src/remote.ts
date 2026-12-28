@@ -169,11 +169,11 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
   };
 
   const stoppable = new WeakSet<ThreadWorker>();
-  const workers = async (thread_id: string): Promise<ThreadWorker[]> => {
+  const workerSnapshot = async (thread_id: string) => {
     if (!thread_id) throw new Error("Missing worker conversation");
-    const view = await thread<{ thread_id: string; workers: ThreadWorker[] }>({ op: "snapshot", thread_id });
+    const view = await thread<{ thread_id: string; workers: ThreadWorker[]; worker_status?: { partial?: boolean } }>({ op: "snapshot", thread_id });
     if (view.thread_id !== thread_id || !Array.isArray(view.workers)) throw new Error("Invalid worker snapshot");
-    return view.workers.map(({ worker_id, lane, running, exit_code }) => {
+    const workers = view.workers.map(({ worker_id, lane, running, exit_code }) => {
       if (typeof worker_id !== "string" || !/^[a-f0-9]{64}$/.test(worker_id) ||
           typeof lane !== "string" || !lane || typeof running !== "boolean" ||
           !(exit_code === null || Number.isInteger(exit_code))) throw new Error("Invalid worker status");
@@ -181,6 +181,16 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
       if (running) stoppable.add(row);
       return row;
     });
+    return { workers, partial: view.worker_status?.partial === true };
+  };
+  const projectSnapshot = async (repo: string) => {
+    const empty = { workers: [], partial: false };
+    if (!repo || repo === GENERAL_CHAT) return empty;
+    const catalog = await thread<ChatThread[]>({ op: "list" });
+    const routes = catalog.filter(t => t.legacy_route === repo);
+    const route = routes[0];
+    if (routes.length !== 1 || route.archived || route.repo !== repo || !route.thread_id) return empty;
+    return workerSnapshot(route.thread_id);
   };
   return {
     threads: {
@@ -189,16 +199,9 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
         const { held, at, lines } = describeEvidence(thread_id, reply);
         return { held, at, lines };
       },
-      workers,
-      async projectWorkers(repo) {
-        if (!repo || repo === GENERAL_CHAT) return [];
-        const catalog = await thread<ChatThread[]>({ op: "list" });
-        const routes = catalog.filter(t => t.legacy_route === repo);
-        const route = routes[0];
-        if (routes.length !== 1 || route.archived || route.repo !== repo || !route.thread_id) return [];
-        const { thread_id } = route;
-        return workers(thread_id);
-      },
+      workerSnapshot: source => "thread_id" in source ? workerSnapshot(source.thread_id) : projectSnapshot(source.repo),
+      workers: async id => (await workerSnapshot(id)).workers,
+      projectWorkers: async repo => (await projectSnapshot(repo)).workers,
       async stopWorker(worker) {
         if (!stoppable.delete(worker)) throw new Error("Refresh workers on the originating host");
         const { thread_id, worker_id } = worker;

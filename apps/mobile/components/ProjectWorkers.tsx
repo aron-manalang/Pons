@@ -11,8 +11,13 @@ export function ProjectWorkers({ threads, repo, threadId }: { threads: ChatThrea
   const [selected, setSelected] = useState<ThreadWorker>();
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
-  const workers = usePoll(() => threadId === undefined ? threads.projectWorkers(repo) : threads.workers(threadId),
-    [threads, repo, threadId], 10000);
+  const workers = usePoll(async () => {
+    if (threads.workerSnapshot) {
+      return threads.workerSnapshot(threadId === undefined ? { repo } : { thread_id: threadId });
+    }
+    const rows = await (threadId === undefined ? threads.projectWorkers(repo) : threads.workers(threadId));
+    return { workers: rows, partial: false };
+  }, [threads, repo, threadId], 10000);
 
   async function stop(worker: ThreadWorker) {
     if (busy || !selected || selected.thread_id !== worker.thread_id || selected.worker_id !== worker.worker_id) return;
@@ -29,7 +34,7 @@ export function ProjectWorkers({ threads, repo, threadId }: { threads: ChatThrea
     }
   }
 
-  if (!workers.error && !uncertain && !busy && !workers.data?.length) return null;
+  if (!workers.error && !uncertain && !busy && !workers.data?.partial && !workers.data?.workers.length) return null;
   const button = (label: string, action: () => void, name = label) => (
     <Pressable accessibilityRole="button" accessibilityLabel={name} onPress={action}
       style={{ minHeight: 44, justifyContent: "center", paddingHorizontal: space.sm }}>
@@ -40,9 +45,12 @@ export function ProjectWorkers({ threads, repo, threadId }: { threads: ChatThrea
     <View style={{ paddingVertical: space.sm }}>
       <Text style={{ color: t.text, fontWeight: "600" }}>Recent workers</Text>
       {uncertain && <Text accessibilityRole="alert" style={{ color: t.text }}>Stop unconfirmed. Check status before retrying.</Text>}
+      {!busy && !workers.error && workers.data?.partial && (
+        <Text accessibilityLiveRegion="polite" style={{ color: t.text2 }}>Some recent worker statuses are unavailable.</Text>
+      )}
       {busy ? <Text style={{ color: t.text2 }}>Stopping worker…</Text>
         : workers.error ? <Text style={{ color: t.text2 }}>Worker status unavailable. Retrying…</Text>
-        : workers.data?.map(w => {
+        : workers.data?.workers.map(w => {
           const reviewing = selected?.thread_id === w.thread_id && selected.worker_id === w.worker_id;
           return (
             <View key={w.worker_id} style={{ paddingTop: space.sm }}>

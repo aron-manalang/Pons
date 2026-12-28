@@ -5,7 +5,7 @@ import { confirmedStop, projectThread, readWorkers, type Worker } from "../threa
 type Source = { project: string; threadId?: never } | { threadId: string; project?: never };
 
 export function ProjectWorkers({ project, threadId }: Source) {
-  const [view, setView] = useState<{ thread: string; workers: Worker[] }>();
+  const [view, setView] = useState<{ thread: string; workers: Worker[]; partial: boolean }>();
   const [confirm, setConfirm] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -21,9 +21,9 @@ export function ProjectWorkers({ project, threadId }: Source) {
       try {
         if (!thread && project) thread = projectThread(project, await api.threads());
         if (disposed || !thread) return;
-        const workers = readWorkers(thread, await api.workerSnapshot(thread));
+        const { workers, partial } = readWorkers(thread, await api.workerSnapshot(thread));
         if (disposed) return;
-        setView({ thread, workers });
+        setView({ thread, workers, partial });
         setFailed(false);
         setConfirm(id => workers.some(w => w.running && w.worker_id === id) ? id : undefined);
       } catch {
@@ -56,13 +56,14 @@ export function ProjectWorkers({ project, threadId }: Source) {
     }
   }
 
-  if (!failed && !busy && !uncertain && !view?.workers.length) return null;
+  if (!failed && !busy && !uncertain && !view?.partial && !view?.workers.length) return null;
   return (
     <section>
       <h4>Recent workers</h4>
       {busy && <p role="status">Stopping worker…</p>}
       {failed && <p role="status">Worker status unavailable. Retrying…</p>}
       {uncertain && <p role="alert">Stop unconfirmed. Check the latest status before retrying.</p>}
+      {view?.partial && <p role="status">Some recent worker statuses are unavailable.</p>}
       {view?.workers.map(({ worker_id: id, lane, running, exit_code }) => (
         <div key={id}>
           <b>{lane}</b> · {running ? "Running" : exit_code === 0 ? "Completed" : "Ended"}

@@ -6,15 +6,15 @@ export function projectThread(project: string, catalog: Route[]) {
 }
 
 export type Worker = { worker_id: string; lane: string; running: boolean; exit_code: number | null };
-export function readWorkers(thread: string, value: unknown): Worker[] {
-  const data = value as { thread_id: string; workers: Worker[] };
+export function readWorkers(thread: string, value: unknown) {
+  const data = value as { thread_id: string; workers: Worker[]; worker_status?: { partial?: boolean } };
   if (data?.thread_id !== thread || !Array.isArray(data.workers) ||
       !data.workers.every(w => typeof w?.worker_id === "string" && /^[a-f0-9]{64}$/.test(w.worker_id)
         && typeof w.lane === "string" && w.lane && typeof w.running === "boolean"
         && (w.exit_code === null || Number.isInteger(w.exit_code)))) {
     throw new Error("Worker status unavailable");
   }
-  return data.workers;
+  return { workers: data.workers, partial: data.worker_status?.partial === true };
 }
 
 export function confirmedStop(thread: string, worker: string, result: unknown) {

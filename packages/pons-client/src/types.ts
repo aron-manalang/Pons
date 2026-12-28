@@ -789,6 +789,8 @@ export interface ThreadCheckpoint {
 export interface ChatThreads {
   /** Display-only checkpoint for this independent conversation. */
   checkpoint(id: string): Promise<ThreadCheckpoint>;
+  /** Missing records never provide controls. Older hosts may omit coverage. */
+  workerSnapshot?(source: { thread_id: string } | { repo: string }): Promise<{ workers: ThreadWorker[]; partial: boolean }>;
   workers(thread_id: string): Promise<ThreadWorker[]>;
   projectWorkers(repo: string): Promise<ThreadWorker[]>;
   stopWorker(worker: ThreadWorker): Promise<void>;

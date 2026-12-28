@@ -14,7 +14,12 @@ test("only one active project route can supply worker controls", () => {
 test("worker snapshots and stop receipts bind to the exact dispatch", () => {
   const worker = { worker_id: "a".repeat(64), lane: "one", running: true, exit_code: null };
   const view = { thread_id: "a", workers: [worker] };
-  assert.deepEqual(readWorkers("a", view), [worker]);
+  assert.deepEqual(readWorkers("a", view), { workers: [worker], partial: false });
+  for (const workers of [[], [worker]]) {
+    const incomplete = { ...view, workers, worker_status: { partial: true } };
+    assert.deepEqual(readWorkers("a", incomplete), { workers, partial: true });
+    assert.throws(() => readWorkers("b", incomplete));
+  }
   assert.throws(() => readWorkers("b", view));
   for (const invalid of [{ worker_id: "one" }, { running: "false" }, { lane: null }]) {
     assert.throws(() => readWorkers("a", { ...view, workers: [{ ...worker, ...invalid }] }));
