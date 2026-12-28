@@ -2711,6 +2711,14 @@ the review even if the timestamps match. Earlier checkpoints with pending
 IDs but no fingerprint need a fresh observation. The fingerprint is
 scoped to this conversation and is never an approval receipt. Checkpoint
 responses omit it. Observation time alone can differ.
+For held threads with changed evidence, the desktop can explicitly save
+a checkpoint using observe_reviewed in CLI and MCP. Its observe_cursor
+binds the current facts, hold generation, previous checkpoint and presence
+of an interrupted write. A missing checkout revision on a linked thread,
+unverified origin or regressed decision revision prevents this save.
+Pons preserves prior evidence and any interrupted write, keeps the hold,
+and requires a separate read before offering release. Refresh stays
+read-only. A stale save never falls back to unconditional observation.
 The cursor grants no permission. A failed release requires fresh review
 and never falls back to an unconditional request or resumes work.
 

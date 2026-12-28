@@ -8,6 +8,7 @@ interface Choice {
 
 export interface ThreadEvidence {
   thread_id: string;
+  observe_cursor?: string | null;
   release_cursor?: string | null;
   saved_revision?: string | null;
   current: {
@@ -82,8 +83,11 @@ export function describeEvidence(id: string, evidence: ThreadEvidence) {
     if (targetIssue && ["origin_mismatch", "origin_unverified", "unknown_source_revision", "evidence_changed"].includes(b)) continue;
     if (b !== "owner_hold") lines.push(reasons.get(b) ?? "Unrecognized blocker");
   }
+  const save = evidence.observe_cursor;
+  const observe = current.held && !targetIssue && evidence.release_cursor == null &&
+    typeof save === "string" && /^[0-9a-f]{64}$/.test(save) ? save : null;
   const cursor = evidence.release_cursor;
   const reviewBlocked = !!targetIssue || blockers.includes("interrupted_checkpoint") || blockers.includes("evidence_changed");
-  const release = current.held && !reviewBlocked && typeof cursor === "string" && /^[0-9a-f]{64}$/.test(cursor) ? cursor : null;
-  return { held: current.held, at: current.observed_ms, lines, release, targetIssue };
+  const release = current.held && save == null && !reviewBlocked && typeof cursor === "string" && /^[0-9a-f]{64}$/.test(cursor) ? cursor : null;
+  return { held: current.held, at: current.observed_ms, lines, release, observe, targetIssue };
 }

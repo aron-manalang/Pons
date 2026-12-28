@@ -290,6 +290,7 @@ fn review_cursor(root: &Path, snapshot: &Snapshot) -> Result<String, String> {
 pub(super) enum Action<'a> {
     Read,
     Observe,
+    ObserveReviewed(&'a str),
     Hold,
     Release(Option<&'a str>),
 }
@@ -404,16 +405,45 @@ pub(super) fn project(
     // An explicit refresh can bind a new checkout to the same held thread.
     // Keep the old evidence and any interrupted write, never adopt a partial
     // snapshot or turn an unknown deployed revision into a known one.
-    let refresh = issue.is_none()
-        && matches!(action, Action::Observe)
+    let can_refresh = issue.is_none()
         && prior
             .as_ref()
             .is_none_or(|old| old.decisions_rev <= now.decisions_rev && (!old.held || now.held))
         && (repo.is_none() || now.source_revision.is_some());
+    // A save and a release are distinct reviews. Bind a save to the old
+    // checkpoint too, so a second reviewer cannot overwrite a newer save.
+    let observe_cursor = if can_refresh
+        && now.held
+        && matches!(action, Action::Read | Action::ObserveReviewed(_))
+        && (interrupted
+            || mismatch
+            || prior
+                .as_ref()
+                .is_none_or(|old| review_facts(old) != review_facts(&now)))
+    {
+        Some(digest(
+            &json!([
+                "save-held-v1",
+                review_cursor(root, &now)?,
+                prior,
+                interrupted
+            ])
+            .to_string(),
+        ))
+    } else {
+        None
+    };
+    if let Action::ObserveReviewed(expected) = action
+        && observe_cursor.as_deref() != Some(expected)
+    {
+        return Err("hold retained: review the current evidence before saving".into());
+    }
+    let reviewed_save = matches!(action, Action::ObserveReviewed(_));
+    let refresh = can_refresh && (reviewed_save || matches!(action, Action::Observe));
     if issue.is_none() && target_issue().is_some() {
         return Err("GitHub target changed during checkpoint verification".into());
     }
-    if refresh && (interrupted || mismatch) {
+    if refresh && (interrupted || mismatch || reviewed_save && prior.is_some()) {
         let backup = dir.join(format!("checkpoint-recovery-{}", super::new_session_id()));
         fs::create_dir(&backup).map_err(|_| "cannot preserve checkpoint history")?;
         if prior.is_some() {
@@ -437,7 +467,8 @@ pub(super) fn project(
         }
     }
     let saved = if persist { Some(&now) } else { prior.as_ref() };
-    let cursor = if now.held
+    let cursor = if !reviewed_save
+        && now.held
         && !interrupted
         && !mismatch
         && (repo.is_none() || now.source_revision.is_some())
@@ -455,6 +486,7 @@ pub(super) fn project(
         fields.remove("pending_fingerprint");
     }
     Ok(json!({
+        "observe_cursor":if reviewed_save {None} else {observe_cursor},
         "release_cursor":cursor,"current":visible, "saved_at_ms":saved.map(|s|s.observed_ms),
         "saved_revision":saved.and_then(|s|s.source_revision.as_ref()),
         "blockers":blockers, "deployment_base":null,
@@ -604,8 +636,22 @@ mod tests {
         assert!(release_hold(&root, None).is_err());
         assert!(held(&root).unwrap());
         assert_eq!(fs::read_to_string(&path).unwrap(), original);
-        observe(&root, None).unwrap();
+        let cursor_save = changed["observe_cursor"].as_str().unwrap();
+        let save = |token| project(&root, None, None, Action::ObserveReviewed(token));
+        assert!(save(cursor).is_err());
+        assert!(release_reviewed(&root, None, cursor_save).is_err());
+        hold(&root, None).unwrap();
+        assert!(save(cursor_save).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        let review = read(&root, None).unwrap();
+        let token = review["observe_cursor"].as_str().unwrap();
+        let saved = save(token).unwrap();
+        assert_eq!(saved["current"]["held"], true);
+        assert!(saved["release_cursor"].is_null());
+        assert!(saved["observe_cursor"].is_null());
+        assert!(save(token).is_err());
         let fresh = read(&root, None).unwrap();
+        assert!(fresh["observe_cursor"].is_null());
         assert!(release_reviewed(&root, None, cursor).is_err());
         let released =
             release_reviewed(&root, None, fresh["release_cursor"].as_str().unwrap()).unwrap();

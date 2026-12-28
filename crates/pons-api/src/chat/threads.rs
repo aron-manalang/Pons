@@ -44,6 +44,10 @@ pub enum Operation {
     Hold {
         thread_id: String,
     },
+    ObserveReviewed {
+        thread_id: String,
+        cursor: String,
+    },
     ReleaseReviewed {
         thread_id: String,
         cursor: String,
@@ -802,6 +806,7 @@ pub fn dispatch(
         | Operation::Answer { thread_id, .. }
         | Operation::Checkpoint { thread_id }
         | Operation::Observe { thread_id }
+        | Operation::ObserveReviewed { thread_id, .. }
         | Operation::Hold { thread_id }
         | Operation::ReleaseReviewed { thread_id, .. }
         | Operation::ReleaseHold { thread_id }
@@ -843,6 +848,7 @@ pub fn dispatch(
         }
         Operation::Checkpoint { .. }
         | Operation::Observe { .. }
+        | Operation::ObserveReviewed { .. }
         | Operation::Hold { .. }
         | Operation::ReleaseReviewed { .. }
         | Operation::ReleaseHold { .. } => {
@@ -855,6 +861,7 @@ pub fn dispatch(
             let action = match op {
                 Operation::Checkpoint { .. } => Action::Read,
                 Operation::Observe { .. } => Action::Observe,
+                Operation::ObserveReviewed { ref cursor, .. } => Action::ObserveReviewed(cursor),
                 Operation::Hold { .. } => Action::Hold,
                 Operation::ReleaseReviewed { ref cursor, .. } => Action::Release(Some(cursor)),
                 Operation::ReleaseHold { .. } => Action::Release(None),

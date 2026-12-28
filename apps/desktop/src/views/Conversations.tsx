@@ -83,7 +83,8 @@ function OperationDetails({ thread, reload }: { thread: Conversation; reload: ()
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
-  const inspect = async (op: "checkpoint" | "hold" | "release_reviewed") => {
+  const [saved, setSaved] = useState(false);
+  const inspect = async (op: "checkpoint" | "hold" | "release_reviewed" | "observe_reviewed") => {
     if (busy) return;
     setBusy(true);
     try {
@@ -91,17 +92,27 @@ function OperationDetails({ thread, reload }: { thread: Conversation; reload: ()
         "Place new operations in “" + thread.title + "” on hold? Active processes continue. Only the owner can release the hold.",
         "Place hold",
       ))) return;
-      const cursor = report?.release;
+      const cursor = op === "observe_reviewed" ? report?.observe : report?.release;
+      if (op === "observe_reviewed" && (!cursor || !(await confirmDialog(
+        "Save the current evidence for “" + thread.title + "”? Pons keeps the previous checkpoint and any interrupted write. The hold stays in place and no work resumes.",
+        "Save checkpoint",
+      )))) return;
       if (op === "release_reviewed" && (!cursor || !(await confirmDialog(
         "Release the hold in “" + thread.title + "”? This allows new requests. No work resumes automatically and pending approvals stay unanswered.",
         "Release hold",
       )))) return;
       if (!alive.current) return;
       setError(null);
+      setSaved(false);
       setReport(undefined);
       const next = await api.threadEvidence(thread.thread_id,
-        op === "release_reviewed" ? { op, cursor: cursor! } : { op });
-      setReport(next);
+        op === "release_reviewed" || op === "observe_reviewed" ? { op, cursor: cursor! } : { op });
+      if (!alive.current) return;
+      if (op === "observe_reviewed") {
+        if (!next.held) throw new Error("Hold changed");
+        setSaved(true);
+        setReport(await api.threadEvidence(thread.thread_id, { op: "checkpoint" }));
+      } else setReport(next);
     } catch {
       setError("Could not verify the checkpoint. Refresh to check the current hold.");
     } finally {
@@ -119,10 +130,13 @@ function OperationDetails({ thread, reload }: { thread: Conversation; reload: ()
           <span className="muted"> · Checked {new Date(report.at).toLocaleString()}</span>
           {report.lines.map((line, i) => <div key={i}>{line}</div>)}
         </>}
-        {report?.held && !report.release && !report.targetIssue && <div>Review changed or incomplete evidence with the owner’s checkpoint tools before releasing.</div>}
+        {saved && <div>Checkpoint saved. No work resumed.</div>}
+        {report?.held && !report.release && !report.observe && !report.targetIssue && <div>Review changed or incomplete evidence with the owner’s checkpoint tools before releasing.</div>}
         <ErrorBox error={error} />
         <div className="row">
           <button type="button" className="btn small ghost" disabled={busy} onClick={() => inspect("checkpoint")}>Refresh evidence</button>
+          {report?.observe && thread.held &&
+            <button type="button" className="btn small" disabled={busy} onClick={() => inspect("observe_reviewed")}>Save checkpoint</button>}
           {report?.release && thread.held &&
             <button type="button" className="btn small" disabled={busy} onClick={() => inspect("release_reviewed")}>Release hold</button>}
           {report && !report.held && !thread.held &&

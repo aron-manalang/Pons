@@ -9,7 +9,7 @@ const read = (overrides = {}) => describeEvidence("a", { thread_id: "a", current
 test("evidence belongs to the open thread and requires explicit hold state", () => {
   assert.throws(() => read({ thread_id: "b" }));
   assert.throws(() => read({ current: { ...current, held: null } }));
-  assert.deepEqual(read(), { held: true, at: 42, release: null, targetIssue: null, lines: ["Decision 7 · Selected option 2 · Suggested option 1"] });
+  assert.deepEqual(read(), { held: true, at: 42, release: null, observe: null, targetIssue: null, lines: ["Decision 7 · Selected option 2 · Suggested option 1"] });
 });
 
 test("withdrawals and custom answers never inherit an option or disclose text", () => {
@@ -55,5 +55,19 @@ test("a changed or unverifiable origin takes priority over stale checkout and re
   }
   for (const blocker of ["evidence_changed", "interrupted_checkpoint"]) {
     assert.equal(read({ blockers: [blocker], release_cursor: "c".repeat(64) }).release, null);
+  }
+});
+
+test("saving reviewed evidence never reuses a release or a mismatched target", () => {
+  const observe_cursor = "d".repeat(64);
+  const report = read({ observe_cursor, blockers: ["evidence_changed"] });
+  assert.equal(report.observe, observe_cursor);
+  assert.equal(report.release, null);
+  assert.ok(!report.lines.join().includes(observe_cursor));
+  for (const overrides of [{ observe_cursor: "bad" }, { current: { ...current, held: false } },
+    { blockers: ["origin_unverified"] }, { blockers: ["origin_mismatch"] }, { release_cursor: "a".repeat(64) }]) {
+    const view = read({ observe_cursor, ...overrides });
+    assert.equal(view.observe, null);
+    assert.equal(view.release, null);
   }
 });

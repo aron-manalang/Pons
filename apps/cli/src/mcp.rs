@@ -266,7 +266,7 @@ pub struct ChatLogArgs {
 #[derive(Debug, Deserialize, JsonSchema, clap::Args, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadArgs {
-    /// create, list, open, waiting, snapshot, preflight, checkpoint, observe, hold, release_reviewed, release_hold, send, stop, stop_worker, archive, restore, rename or connect.
+    /// create, list, open, waiting, snapshot, preflight, checkpoint, observe, observe_reviewed, hold, release_reviewed, release_hold, send, stop, stop_worker, archive, restore, rename or connect.
     op: String,
     /// Stable retry key for create or send. Use a fresh key per intentional chat or message.
     #[arg(long)]
@@ -304,7 +304,7 @@ pub struct ThreadArgs {
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     since: Option<u64>,
-    /// Previous status cursor for snapshot. For release_reviewed, use the exact release_cursor from the reviewed checkpoint. Never retry with release_hold on failure.
+    /// Previous status cursor for snapshot. For observe_reviewed use the checkpoint's observe_cursor to save evidence while keeping the hold. For release_reviewed use release_cursor. Never fall back to observe or release_hold after a failed review.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     cursor: Option<String>,
@@ -4320,7 +4320,7 @@ Only for apps acting for a human; refused for the main chat and agents."
     }
 
     #[tool(
-        description = "New Chat for the local owner. Use op create with a fresh request_id and optional message or registered repo. Reuse the key only for retries. Use the returned thread_id for open or send. Never pass it as a repo. Also supports list, waiting, snapshot, preflight, checkpoint, observe, hold, release_reviewed, release_hold, stop, stop_worker, archive, restore, rename or connect. Messages run on the local daemon. Archiving preserves work."
+        description = "New Chat for the local owner. Use op create with a fresh request_id and optional message or registered repo. Reuse the key only for retries. Use the returned thread_id for open or send. Never pass it as a repo. Also supports list, waiting, snapshot, preflight, checkpoint, observe, observe_reviewed, hold, release_reviewed, release_hold, stop, stop_worker, archive, restore, rename or connect. Messages run on the local daemon. Archiving preserves work."
     )]
     async fn pons_chat_threads(
         &self,
