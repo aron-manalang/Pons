@@ -1,3 +1,4 @@
+import { previewTurn } from "../threadPolling";
 import { groupWorkerReturns, workerNotice } from "../../../../packages/pons-client/src/workerNotice.ts";
 // The chat panel shared by the repo's main chat (ChatTab, #66) and lane
 // agent chats (the lane view, #67): a transcript of `ChatEntry`s that loads
@@ -147,7 +148,7 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [connError, setConnError] = useState<string | null>(null);
-  const preview = !connError && !away && status?.running && status.prose_preview?.turn === status.turn
+  const preview = !connError && !away && status && previewTurn(status) !== undefined
     ? status.prose_preview : undefined;
   useLayoutEffect(() => { source.committed?.(entries, preview?.turn); }, [source, entries, preview?.turn]);
   // Commit only the displayed transcript, never a pending request or a

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { threadPolling, threadTimings } from './threadPolling.ts';
+import { previewTurn, threadPolling, threadTimings } from './threadPolling.ts';
 
 test('a send during a stale initial read skips the idle wait exactly once', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -30,7 +30,7 @@ test('a wake during sleep is immediate and faster reads stop after the initial b
   const idle = poll.wait(false);
   poll.wake();
   await idle;
-  for (const ms of [60, 100, 160, 250, 400, 400]) {
+  for (const ms of [55, 65, 200, 250, 400, 400]) {
     let ready = false;
     const promise = poll.wait(true).then(() => { ready = true; });
     t.mock.timers.tick(ms - 1);
@@ -61,11 +61,11 @@ test('first text is counted before completion, without older history, tools or a
   assert.deepEqual(marks, [['acknowledged', 10]]);
   a.committed(rows);
   a.committed(rows);
-  assert.deepEqual(marks, [['acknowledged', 10], ['first-text', 10]]);
+  assert.deepEqual(marks, [['acknowledged', 10], ['first-text', 10], ['saved-text', 10]]);
   rows.push({ seq: 7, kind: 'turn_end', turn: 2, result: 'first private phrase' });
   a.committed(rows);
   a.committed(rows);
-  assert.deepEqual(marks, [['acknowledged', 10], ['first-text', 10], ['complete', 10]]);
+  assert.deepEqual(marks, [['acknowledged', 10], ['first-text', 10], ['saved-text', 10], ['complete', 10]]);
 });
 
 test('failed or stopped turns without prose do not report a first answer', () => {
@@ -92,5 +92,34 @@ test('a visible prefix counts once for its own starting message, never a steer',
   tracker.committed(entries, 3);
   assert.deepEqual(samples.slice(2), [['first-text', 10]]);
   tracker.committed([...entries, { kind: 'assistant', turn: 3, seq: 12, text: 'Final' }]);
-  assert.deepEqual(samples.slice(2), [['first-text', 10], ['first-text', 20]]);
+  assert.deepEqual(samples.slice(2), [['first-text', 10], ['saved-text', 10], ['first-text', 20], ['saved-text', 20]]);
+});
+
+test('preview arrival, React commit and persisted prose are distinct and content-free', () => {
+  for (const initial of [true, false]) {
+    const marks = [];
+    const tracker = threadTimings((...args) => marks.push(args));
+    const start = [{ kind: 'turn_start', seq: 2, turn: 7, messages: [1] }];
+    tracker.acknowledged(1, 100);
+    tracker.acknowledged(3, 120);
+    if (!initial) tracker.committed(start);
+    tracker.received(start, 6);
+    tracker.received(initial ? start : [], 7);
+    tracker.received([], 7);
+    assert.deepEqual(marks.slice(2), [['preview-received', 100]]);
+    tracker.committed(start, 7);
+    tracker.committed(start, 7);
+    const rows = [...start, { kind: 'assistant', seq: 3, turn: 7, text: 'private' }];
+    tracker.committed(rows);
+    tracker.committed([...rows, { kind: 'turn_end', seq: 4, turn: 7, result: 'private' }]);
+    assert.deepEqual(marks.slice(3), [['first-text', 100], ['saved-text', 100], ['complete', 100]]);
+  }
+});
+
+test('blank, stale and stopped previews never count as rendered text', () => {
+  const status = { running: true, turn: 7, prose_preview: { turn: 7, text: 'response' } };
+  assert.equal(previewTurn(status), 7);
+  assert.equal(previewTurn({ ...status, running: false }), undefined);
+  assert.equal(previewTurn({ ...status, turn: 8 }), undefined);
+  assert.equal(previewTurn({ ...status, prose_preview: { turn: 7, text: '   ' } }), undefined);
 });

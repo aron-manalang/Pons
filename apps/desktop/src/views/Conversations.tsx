@@ -8,7 +8,7 @@ import { matchesSearch } from "../sidebarAdd";
 import { acknowledge, conversationReads, requestKey, type Conversation } from "../threadRules";
 import { confirmDialog, ErrorBox, repoLabels } from "../ui";
 import { ChatPanel, type ChatSource } from "./ChatPanel";
-import { threadPolling, threadTimings } from "../threadPolling";
+import { previewTurn, threadPolling, threadTimings } from "../threadPolling";
 import { TopBar } from "./LaneView";
 
 
@@ -171,6 +171,7 @@ export function ConversationView({ thread, repos, reload, go }: {
     const read = async (since?: number) => {
       const next = await api.threadOpen(id, since);
       if (next.thread.thread_id !== id) throw new Error("Unexpected conversation. Reopen the chat.");
+      if (alive.current) timings.received(next.log.entries, previewTurn(next.log.status));
       active = next.log.status.running || next.log.status.queued > 0;
       return next.log;
     };

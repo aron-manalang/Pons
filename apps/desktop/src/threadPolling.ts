@@ -1,4 +1,4 @@
-import type { ChatEntry } from "./api";
+import type { ChatEntry, ChatStatus } from "./api";
 
 // The daemon's thread_open is a snapshot, not a long poll. A send may be
 // acknowledged while a snapshot is in flight. Keep that wakeup until the
@@ -6,7 +6,7 @@ import type { ChatEntry } from "./api";
 export function threadPolling() {
   let pending = false;
   let resume: (() => void) | undefined;
-  const initial = [60, 100, 160, 250];
+  const initial = [55, 65, 200, 250];
   let attempt = initial.length;
   return {
     wake() {
@@ -35,7 +35,13 @@ export function threadPolling() {
   };
 }
 
-type Phase = "acknowledged" | "first-text" | "complete";
+export function previewTurn(status: Pick<ChatStatus, "running" | "turn" | "prose_preview">) {
+  const preview = status.prose_preview;
+  return status.running && preview && preview.turn === status.turn && preview.text.trim()
+    ? preview.turn : undefined;
+}
+
+type Phase = "acknowledged" | "preview-received" | "first-text" | "saved-text" | "complete";
 type Measure = (phase: Phase, start: number) => void;
 function measure(phase: Phase, start: number) {
   // Local User Timing entries only. No host timestamps, message IDs, tool
@@ -51,12 +57,28 @@ function measure(phase: Phase, start: number) {
  * necessarily visible. Track the React commit of the first assistant text
  * separately from the turn end. Never attribute an unrelated turn to a send. */
 export function threadTimings(record: Measure = measure) {
-  const pending = new Map<number, { start: number; turn?: number; inputSeq?: number; initial?: boolean; first?: boolean }>();
+  const pending = new Map<number, {
+    start: number; turn?: number; inputSeq?: number; initial?: boolean;
+    received?: boolean; first?: boolean; saved?: boolean;
+  }>();
   return {
     acknowledged(message: number, start: number) {
       record("acknowledged", start);
       if (pending.size >= 100) pending.delete(pending.keys().next().value!);
       pending.set(message, { start });
+    },
+    received(entries: ChatEntry[], turn?: number) {
+      if (!pending.size || turn === undefined) return;
+      // An incremental read may contain only status. Use either a previously
+      // committed turn start or the one in this response, never a steer.
+      const start = entries.find(e => e.kind === "turn_start" && e.turn === turn);
+      for (const [id, sample] of pending) {
+        if (sample.received || sample.first) continue;
+        if (sample.turn !== undefined ? !sample.initial || sample.turn !== turn
+          : start?.kind !== "turn_start" || !start.messages.includes(id)) continue;
+        record("preview-received", sample.start);
+        sample.received = true;
+      }
     },
     committed(entries: ChatEntry[], previewTurn?: number) {
       if (!pending.size) return;
@@ -77,9 +99,11 @@ export function threadTimings(record: Measure = measure) {
         for (const [id, sample] of pending) {
           if (sample.turn !== e.turn || sample.inputSeq === undefined || e.seq <= sample.inputSeq) continue;
           const text = e.kind === "assistant" ? e.text : e.result;
-          if (!sample.first && text?.trim()) {
-            record("first-text", sample.start);
+          if (!sample.saved && text?.trim()) {
+            if (!sample.first) record("first-text", sample.start);
             sample.first = true;
+            record("saved-text", sample.start);
+            sample.saved = true;
           }
           if (e.kind === "turn_end") {
             record("complete", sample.start);

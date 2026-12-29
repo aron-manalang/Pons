@@ -2401,9 +2401,17 @@ the original request. This association conveys no execution authority.
 
 Desktop remembers sends during an in-flight thread read and checks the
 new state immediately afterwards. The first four short polling intervals
-are 60, 100, 160 and 250 ms. Normal active and idle reads follow at 400
-and 2500 ms. Local User Timing measures submit to acknowledgement,
-first React prose commit and completion without storing conversation text.
+are 55, 65, 200 and 250 ms. Normal active and idle reads follow at 400
+and 2500 ms. Desktop User Timing uses the submitting view’s local
+clock. The five measures under `pons.thread.submit-to-` are
+`acknowledged`, `preview-received` (first matching nonblank partial
+response received by this client), `first-text` (first React prose commit),
+`saved-text` (first committed transcript prose) and `complete` (turn end).
+Receiving a preview does not imply that React displayed it. A turn without
+a preview can report first and saved text at the same commit. A steer
+never takes credit for an existing preview. Whitespace alone does not
+count. These measures contain no conversation content, stay local and
+exclude physical display latency. They do not judge answer quality.
 
 A committed queue addition wakes its own in-process Claude live runner.
 Hints coalesce, and the normal 150 ms poll still covers external writes
