@@ -49,3 +49,19 @@ test('streamed fences allow copying but wait for closure before exposing shell a
   assert.doesNotMatch(privileged, /Run here/);
   assert.match(privileged, /Open in Terminal/);
 });
+
+test('live Markdown keeps replay structure with inert links and shell commands', () => {
+  const text = [
+    '# Report', '1. **Build**', '   - [docs](https://example.org)',
+    '', '> https://example.org', '', 'Name | Value', '--- | ---',
+    'Tool | [tool](https://example.org)', '', '```sh', 'git status', '```',
+  ].join('\n');
+  const preview = value => renderToStaticMarkup(createElement(Markdown, { text: value, actions, streaming: true }));
+  const structure = html => html.match(/<(?:h3|ol|ul|li|strong|blockquote|table|td|pre)\b/g);
+  assert.deepEqual(structure(preview(text)), structure(render(text)));
+  for (const value of [text, text.slice(0, -4), '> 1. Check\n>    ```sh\n>    git status\n>    ```']) {
+    assert.match(preview(value), />Copy</);
+    assert.doesNotMatch(preview(value), /href=|Run here|Open in Terminal/);
+  }
+  assert.match(render(text), /href=.*Run here.*Open in Terminal/);
+});

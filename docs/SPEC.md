@@ -2413,6 +2413,10 @@ never takes credit for an existing preview. Whitespace alone does not
 count. These measures contain no conversation content, stay local and
 exclude physical display latency. They do not judge answer quality.
 
+Desktop thread previews use the saved Markdown layout, including nested
+lists, quotes and tables. Copy remains available. Links and shell actions
+stay inactive until the transcript arrives, even for closed fences.
+
 A committed queue addition wakes its own in-process Claude live runner.
 Hints coalesce, and the normal 150 ms poll still covers external writes
 and provider logs. Reading a running independent Claude thread also

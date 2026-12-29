@@ -691,8 +691,9 @@ function Transcript(props: {
         )}
         {rows}
         {props.preview &&
-          <div className="chat-assistant selectable" aria-label="Reply in progress"
-            style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{props.preview}</div>}
+          <div aria-label="Reply in progress">
+            <Markdown text={props.preview} className="chat-assistant selectable" streaming />
+          </div>}
         {running && !away && <Working status={status!} />}
         {waiting}
       </div>

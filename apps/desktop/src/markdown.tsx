@@ -200,7 +200,7 @@ export function parseBlocks(src: string): Block[] {
 
 const INLINE = /(`+)([\s\S]*?)\1|\*\*([\s\S]+?)\*\*|__([\s\S]+?)__|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])|~~([\s\S]+?)~~|\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)|(https?:\/\/[^\s<>)\]]+[^\s<>)\].,;:!?'"])/g;
 
-export function inline(text: string, onLink?: (href: string) => ReactNode | null): ReactNode[] {
+export function inline(text: string, onLink?: false | ((href: string) => ReactNode | null)): ReactNode[] {
   const out: ReactNode[] = [];
   let last = 0;
   let key = 0;
@@ -228,41 +228,49 @@ function pushText(out: ReactNode[], text: string, key: number) {
   });
 }
 
-function Link({ href, children, onLink }: { href: string; children: ReactNode; onLink?: (href: string) => ReactNode | null }) {
+function Link({ href, children, onLink }: { href: string; children: ReactNode; onLink?: false | ((href: string) => ReactNode | null) }) {
+  if (onLink === false) return <span className="md-link-text">{children}</span>;
   const custom = onLink?.(href);
   if (custom) return <>{custom}</>;
   if (/^https?:\/\//.test(href)) return <ExternalLink url={href}>{children}</ExternalLink>;
   return <span className="md-link-text" title={href}>{children}</span>;
 }
 
-export function Markdown({ text, className, actions }: { text: string; className?: string; actions?: CodeActions }) {
+export function Markdown({ text, className, actions, streaming = false }: {
+  text: string;
+  className?: string;
+  actions?: CodeActions;
+  streaming?: boolean;
+}) {
+  // A preview can change even after a link or fence appears complete.
+  const prose = (value: string) => inline(value, streaming ? false : undefined);
   const blocks = parseBlocks(text);
   return (
     <div className={`md ${className ?? ""}`}>
       {blocks.map((b, i) => {
         switch (b.kind) {
           case "p":
-            return <p key={i}>{inline(b.text)}</p>;
+            return <p key={i}>{prose(b.text)}</p>;
           case "h": {
             const Tag = (`h${Math.min(b.level + 2, 6)}`) as "h3" | "h4" | "h5" | "h6";
-            return <Tag key={i}>{inline(b.text)}</Tag>;
+            return <Tag key={i}>{prose(b.text)}</Tag>;
           }
           case "code":
-            return <CodeBlock key={i} lang={b.lang} text={b.text} actions={b.closed ? actions : undefined} />;
+            return <CodeBlock key={i} lang={b.lang} text={b.text} actions={b.closed && !streaming ? actions : undefined} />;
           case "quote":
-            return <blockquote key={i}><Markdown text={b.text} actions={actions} /></blockquote>;
+            return <blockquote key={i}><Markdown text={b.text} actions={actions} streaming={streaming} /></blockquote>;
           case "hr":
             return <hr key={i} />;
           case "list": {
-            const items = b.items.map((it, j) => <li key={j}><Markdown text={it} className="md-tight" actions={actions} /></li>);
+            const items = b.items.map((it, j) => <li key={j}><Markdown text={it} className="md-tight" actions={actions} streaming={streaming} /></li>);
             return b.ordered ? <ol key={i} start={b.start}>{items}</ol> : <ul key={i}>{items}</ul>;
           }
           case "table":
             return (
               <div key={i} className="md-table-wrap">
                 <table className="plain md-table">
-                  <thead><tr>{b.head.map((c, j) => <th key={j}>{inline(c)}</th>)}</tr></thead>
-                  <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k}>{inline(c)}</td>)}</tr>)}</tbody>
+                  <thead><tr>{b.head.map((c, j) => <th key={j}>{prose(c)}</th>)}</tr></thead>
+                  <tbody>{b.rows.map((r, j) => <tr key={j}>{r.map((c, k) => <td key={k}>{prose(c)}</td>)}</tr>)}</tbody>
                 </table>
               </div>
             );
