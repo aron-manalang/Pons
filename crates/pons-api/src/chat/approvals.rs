@@ -1747,6 +1747,12 @@ impl DispatchHold {
         }
     }
 
+    /// Keep the generation captured by the original CLI or MCP request
+    /// across asynchronous checks, including landings without waivers.
+    pub(crate) fn recheck_current() -> Result<(), String> {
+        CALL_HOLD.try_with(Self::recheck).unwrap_or(Ok(()))
+    }
+
     pub fn recheck(&self) -> Result<(), String> {
         if let Some((root, original)) = &self.0
             && super::checkpoint::dispatch_generation(root)? != *original
@@ -2309,6 +2315,7 @@ impl Waivers {
     }
 
     pub(crate) fn recheck(&self, repo: &Path, lane: &str) -> Result<(), String> {
+        DispatchHold::recheck_current()?;
         if let Some(guard) = &self.guard {
             if let Some(receipt) = &guard.receipt {
                 receipt.check_target(repo, lane)?;

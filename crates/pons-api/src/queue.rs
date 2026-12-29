@@ -18,7 +18,8 @@ use pons_core::{QueueEntry, QueueStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{Request, decode, dispatch, land_tested};
+use crate::chat::approvals::DispatchHold;
+use crate::{Request, decode, dispatch, land_fixing, land_tested};
 
 /// What happened to one lane in a run.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -59,12 +60,16 @@ pub async fn queue_run(repo: &Path) -> Result<QueueRun, String> {
         else {
             break;
         };
+        DispatchHold::recheck_current()?;
         let lane = next.lane;
         tried.insert(lane.clone());
         let result = land_one(repo, &lane).await;
         if result.landed {
             dispatch(repo, Request::QueueRemove { lane: lane.clone() }).await?;
         } else {
+            // A veto stops the batch. Leave unlanded work queued so the
+            // owner can retry without clearing a spurious check failure.
+            DispatchHold::recheck_current()?;
             dispatch(
                 repo,
                 Request::QueueFail {
@@ -149,18 +154,10 @@ async fn land_one(repo: &Path, lane: &str) -> QueueLaneResult {
             return result;
         }
     }
-    match dispatch(
-        repo,
-        Request::Land {
-            lane: lane.to_owned(),
-            allow_secrets: Vec::new(),
-            drop_frozen_edits: false,
-            waived_version: None,
-            set: None,
-        },
-    )
-    .await
-    .and_then(decode::<pons_engine::LandOutcome>)
+    // The shared landing path rechecks the original hold after sync.
+    match land_fixing(repo, lane, &Default::default(), None)
+        .await
+        .and_then(decode::<pons_engine::LandOutcome>)
     {
         Ok(landed) => {
             result.landed = true;

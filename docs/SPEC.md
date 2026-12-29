@@ -2521,6 +2521,14 @@ protected-path sign-off must match the approver, lane, change, tree and
 parent. A claimed card records consumption only. It cannot prove that
 landing succeeded or authorize a retry after an interruption.
 
+A queue started by a run uses the launching conversation’s hold generation
+for each lane, including when no waiver was needed. Checks already running
+can finish. A hold placed during checks prevents the next landing even if
+the owner releases it before the checks finish. The queue stops without
+marking the interrupted lane failed or starting later lanes. Earlier
+landings remain complete. A fresh queue command can resume the remaining
+lanes in order. The same check applies to direct tested landings.
+
 The chat records a protected landing attempt atomically with the first
 claimed card. A second gate for the same plan adds its approval ID to that
 attempt. Checkpoints expose the latest 16 attempts and flag truncation.

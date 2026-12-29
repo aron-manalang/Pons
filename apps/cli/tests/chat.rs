@@ -3336,6 +3336,90 @@ fn some_tools_ask_the_owner_first_in_runs() {
 }
 
 #[test]
+fn queue_cannot_land_after_a_hold_during_checks() {
+    let env = Env::new();
+    let base = env.root.parent().unwrap();
+    std::fs::write(
+        env.root.join("pons.toml"),
+        r#"[[check]]
+name = "barrier"
+run = "sh check.sh"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        env.root.join("check.sh"),
+        r#"set -e
+pwd >> "${TMPDIR:?}/started"
+for i in $(seq 1 200); do
+    if test -f "$TMPDIR/release"; then exit 0; fi
+    sleep 0.05
+done
+exit 1
+"#,
+    )
+    .unwrap();
+    git(&env.root, &["add", "."]);
+    git(
+        &env.root,
+        &["commit", "--quiet", "-m", "add controlled check"],
+    );
+    let before = git(&env.root, &["rev-parse", "main"]);
+    for lane in ["first", "second"] {
+        env.ok(&["lane", "new", lane, "--intent", lane]);
+        std::fs::write(base.join("lanes").join(lane).join(lane), "work").unwrap();
+    }
+    let queue = env.json(&["queue", "add", "first", "second"]);
+    env.ok(&["chat", "open"]);
+    let catalog = env.json(&["chat", "threads", "list"]);
+    let id = catalog[0]["thread_id"].as_str().unwrap();
+    let started = base.join("started");
+    // Share the barrier with detached check worktrees in this fixture only.
+    let mut running = env
+        .command()
+        .env("TMPDIR", base)
+        .env("PONS_CHAT", &env.root)
+        .args(["queue", "run"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    for _ in 0..200 {
+        if started.exists() {
+            break;
+        }
+        if running.try_wait().unwrap().is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(started.exists(), "check did not start");
+    env.ok(&["chat", "threads", "hold", "--thread-id", id]);
+    env.ok(&["chat", "threads", "release_hold", "--thread-id", id]);
+    std::fs::write(base.join("release"), "").unwrap();
+    let out = running.wait_with_output().unwrap();
+    assert!(
+        !out.status.success() && String::from_utf8_lossy(&out.stderr).contains("changed the hold"),
+        "{out:?}"
+    );
+    assert_eq!(git(&env.root, &["rev-parse", "main"]), before);
+    assert_eq!(env.json(&["queue", "list"]), queue);
+    assert_eq!(std::fs::read_to_string(started).unwrap().lines().count(), 1);
+    // A fresh command can resume in order without re-adding failed lanes.
+    let output = env
+        .command()
+        .env("TMPDIR", base)
+        .args(["--json", "queue", "run"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let retry: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(retry["results"][0]["lane"], "first");
+    assert_eq!(retry["results"][1]["lane"], "second");
+    assert_eq!(retry["queue"], json!([]));
+}
+
+#[test]
 fn nested_landing_approval_cannot_outlive_a_hold_and_release() {
     let env = Env::new();
     std::fs::write(
