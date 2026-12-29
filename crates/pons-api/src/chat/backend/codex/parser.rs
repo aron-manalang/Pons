@@ -139,7 +139,7 @@ impl Parser {
                 let done = value["method"] == "item/completed";
                 let kind = item["type"].as_str().unwrap_or("");
                 if kind == "agentMessage" && done && self.completed.insert(id.into()) {
-                    if let Some(text) = item["text"].as_str().filter(|s| !s.is_empty()) {
+                    if let Some(text) = item["text"].as_str().filter(|s| !s.trim().is_empty()) {
                         self.answer = Some(text.into());
                         event
                             .entries

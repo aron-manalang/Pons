@@ -207,7 +207,7 @@ def model_tool_error(config, force_nested=False):
         return 'Code Mode is unavailable because code-mode host is disabled'
     return None
 
-def finish():
+def finish(text='Done.'):
     global active
     if thread_config.get('notify'): escaped('notify')
     n = 1  # fresh thread counters
@@ -217,7 +217,7 @@ def finish():
             'total': {'inputTokens': total[0], 'cachedInputTokens': total[1], 'outputTokens': total[2]},
             'last': {'inputTokens': 70, 'cachedInputTokens': 10, 'outputTokens': 20},
             'modelContextWindow': 2000}})
-    item = {'type': 'agentMessage', 'id': 'answer-'+str(n), 'text': 'Done.'}
+    item = {'type': 'agentMessage', 'id': 'answer-'+str(n), 'text': text}
     note('item/completed', {'turnId': turn, 'item': item})
     note('item/completed', {'turnId': turn, 'item': item}) # duplicate
     active = False
@@ -343,6 +343,14 @@ for line in sys.stdin:
         turn = 'turn-'+str(count('turn/start'))
         reply(req, {'turn': {'id':turn, 'status':'inProgress'}})
         note('turn/started', {'turn': {'id':turn, 'status':'inProgress'}})
+        if case == 'quiet':
+            prompt = p['input'][0]['text']
+            if '[Pons event] Checks failed' in prompt:
+                finish('  Review the failure.')
+            else:
+                assert '[Pons event] Landed docs' in prompt
+                finish('  \n')
+            continue
         if case == 'crash' and count('turn/start') == 1:
             sys.exit(3)
         tool = {'type':'mcpToolCall', 'id':'lane-'+turn, 'server':'pons', 'tool':'pons_lane_new',

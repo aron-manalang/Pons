@@ -573,6 +573,8 @@ pub(crate) fn outcome(
     cost_base: Option<f64>,
 ) -> TurnOutcome {
     let mut parsed = parse_usage(raw);
+    // Match the streamed text filter without changing nonblank formatting.
+    parsed.answer = parsed.answer.filter(|text| !text.trim().is_empty());
     if let (Some(base), Some(cost)) = (cost_base, parsed.usage.cost_usd) {
         parsed.usage.cost_usd = Some((cost - base).max(0.0));
     }

@@ -2532,6 +2532,9 @@ turns. Later requests can use conversation history. Archive stops sends.
 Desktop groups routine tools and successful events into one expandable
 row per turn. Standalone routine updates stay in Activity. Once a turn
 consumes an event, desktop shows its context even when there is no group.
+Claude and Codex discard whitespace-only assistant messages and final
+answer text. The transcript retains the event, completion, usage and any
+error. Nonblank responses keep their original formatting.
 Both clients collapse a completed event-only turn with no reply
 into one expandable row including its events, tool details, time and cost.
 Missing inputs, unmatched tools, owner messages, errors and actionable

@@ -80,6 +80,8 @@ mod landing;
 pub mod live;
 mod preflight;
 pub mod progress;
+#[cfg(all(test, unix))]
+mod quiet;
 pub mod secrets;
 pub mod shell;
 pub mod tasks;

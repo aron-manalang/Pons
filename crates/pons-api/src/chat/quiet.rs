@@ -1,0 +1,166 @@
+//! Replay silent events through the real runners with disposable providers.
+use super::*;
+use std::os::unix::fs::PermissionsExt;
+
+const CLAUDE: &str = r#"#!/usr/bin/env python3
+import json, sys
+session = sys.argv[sys.argv.index('--resume' if '--resume' in sys.argv else '--session-id') + 1]
+def emit(kind, **args):
+    print(json.dumps(dict(type=kind, session_id=session, **args)), flush=True)
+for line in sys.stdin:
+    row = json.loads(line)
+    if '[Pons event] Checks failed' in line:
+        text = '  Review the failure.'
+    else:
+        assert '[Pons event] Landed docs' in line
+        text = '  \n'
+    emit('system', subtype='init', model='fixture')
+    emit('user', uuid=row['uuid'], isReplay=True, message={'role':'user','content':'ack'})
+    emit('assistant', message={'role':'assistant','content':[{'type':'text','text':text}]})
+    emit('result', subtype='success', is_error=False, result=text, usage={'input_tokens':5,'output_tokens':1})
+"#;
+
+fn exercise(provider: &str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path();
+    let _reaper = pons_testkit::Reaper::new(home);
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let fake = bin.join(provider);
+    let script = if provider == "claude" {
+        CLAUDE
+    } else {
+        include_str!("backend/codex/fake.py")
+    };
+    std::fs::write(&fake, script).unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let root = home.join("repo");
+    assert!(
+        pons_testkit::command("git")
+            .arg("init")
+            .arg(&root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    let out = pons_testkit::command(std::env::current_exe().unwrap())
+        .args(["--exact", "chat::quiet::driver", "--nocapture"])
+        .env("PATH", pons_testkit::path_with(&[&bin]))
+        .env("HOME", home.join("home"))
+        .env("CODEX_HOME", home.join("home/.codex"))
+        .env("PONS_HOME", home.join("pons"))
+        .env("PONS_DAEMON", "off")
+        .env("PONS_SOCKET", home.join("socket"))
+        .env("PONS_CODEX_EXPECT_SOCKET", home.join("socket"))
+        .env("PONS_CODEX_CASE", "quiet")
+        .env("PONS_CODEX_RECORD", home.join("rpc.jsonl"))
+        .env("PONS_CHAT_LIVE", "1")
+        .env("PONS_CHAT_IDLE_SECS", "0.1")
+        .env("PONS_QUIET_TEST_ROOT", &root)
+        .env("PONS_QUIET_TEST_PROVIDER", provider)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+        "{provider}: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn codex_silent_event() {
+    exercise("codex");
+}
+
+#[test]
+fn claude_silent_event() {
+    exercise("claude");
+}
+
+#[test]
+fn driver() {
+    let Some(root) = std::env::var_os("PONS_QUIET_TEST_ROOT") else {
+        return;
+    };
+    assert!(crate::agent_guard::active());
+    let root = Path::new(&root);
+    let provider = std::env::var("PONS_QUIET_TEST_PROVIDER").unwrap();
+    update(root, |chat| {
+        chat.state.backend = if provider == "codex" {
+            ChatBackend::Codex
+        } else {
+            ChatBackend::Claude
+        };
+        chat.state.subscription = Some(provider);
+        chat.state.approval_mode = Some(ApprovalMode::Ask);
+        Ok(())
+    })
+    .unwrap();
+    let sent = send(
+        root,
+        &ChatSendOptions {
+            text: "Landed docs".into(),
+            event: Some("landed".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    drain(root, &|v| assert_ne!(v["entry"]["kind"], "assistant")).unwrap();
+    let log = open(root, None).unwrap();
+    let rows = serde_json::to_value(&log.entries).unwrap();
+    let kinds: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["event", "turn_start", "turn_end"], "{rows}");
+    assert_eq!(rows[1]["messages"], json!([sent.id]));
+    assert_eq!(rows[2]["exit_code"], 0, "{rows}");
+    assert!(
+        rows[2]["error"].is_null() && rows[2]["result"].is_null(),
+        "{rows}"
+    );
+    assert!(rows[2]["usage"]["output_tokens"].as_u64().unwrap() > 0);
+    assert!(log.status.queue.is_empty());
+
+    // A later actionable event in the same conversation must still speak.
+    send(
+        root,
+        &ChatSendOptions {
+            text: "Checks failed".into(),
+            event: Some("checks_failed".into()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    drain(root, &|_| {}).unwrap();
+    let reopened = open(root, None).unwrap();
+    let replies: Vec<_> = reopened
+        .entries
+        .iter()
+        .filter_map(|e| match &e.entry {
+            ChatEntryKind::Assistant { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(replies, ["  Review the failure."], "{:?}", reopened.entries);
+}
+
+#[test]
+fn blank_error_still_reports_failure() {
+    let result = backend::claude::outcome(
+        &StreamParser::default(),
+        r#"{"type":"result","is_error":true,"result":"  "}"#,
+        Some(0),
+        None,
+        None,
+    );
+    assert!(result.answer.is_none());
+    assert_eq!(
+        result.error.as_deref(),
+        Some("Claude Code reported an error")
+    );
+}
