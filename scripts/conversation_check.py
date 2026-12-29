@@ -113,11 +113,11 @@ def exercise(home, mcp, client):
             assert "CHECK_A" not in str(view) and "WORKER_RESULT_" not in str(view)
     assert (home / "ended-burst").exists()
     assert sorted((home / "turns").read_text().splitlines()) == ["a", "b"]
-    first_use(home, client, thread, until)
+    sessions = first_use(home, client, thread, until)
     timings = [round((t - start) * 1000, 1) for t in (ack, preview, complete)]
     print(json.dumps(dict(ack_ms=timings[0], preview_ms=timings[1], complete_ms=timings[2],
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
-                          turns=2, first_use_turns=3, workers=2, progress_updates=256)), flush=True)
+                          turns=2, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 
 
 def first_use(home, client, thread, until):
@@ -151,12 +151,39 @@ def first_use(home, client, thread, until):
     child = client(action)["result"]
     assert client(action)["result"]["thread_id"] == child["thread_id"]
     chosen = delivered(child, action["message"], action["repo"])
-    assert len({original, mapped, chosen}) == 3
+    # Direct submission from a blank chat must bind and enqueue together.
+    # Hide the fixture marker between the prompt and selection to simulate
+    # an offline checkout while another match remains available.
+    blank = client(dict(op="create", request_id="blank"))["result"]
+    direct = blank["thread_id"]
+    send = dict(op="send", thread_id=direct, request_id="direct",
+                message="Work on Atlas. FIRST_USE Direct send")
+    assert client(send)["error"].startswith("Multiple repositories match.")
+    marker = home / "north/Atlas/.git"
+    marker.rename(marker.with_name("offline"))
+    try:
+        assert client(dict(send, repo=north))["error"]
+        waiting = thread("open", thread_id=direct)
+        assert waiting["thread"].get("repo") is None
+        assert waiting["thread"]["title"] == blank["title"]
+        assert not waiting["log"]["entries"]
+    finally:
+        marker.with_name("offline").rename(marker)
+    selected = dict(send, repo=north)
+    receipt = client(selected)["result"]
+    assert receipt["message_id"] > 0
+    assert client(selected)["result"] == client(send)["result"] == receipt
+    assert client(dict(send, repo=action["repo"]))["error"]
+    assert client(dict(send, request_id="conflict", message=unique))["error"]
+    assert len({original, mapped, chosen, direct}) == 4
     rows = {r["thread_id"]: r for r in thread("list")}
-    assert set(rows) == before | {chosen} and chosen not in before
+    assert set(rows) == before | {chosen, direct} and not before.intersection({chosen, direct})
+    delivered(rows[direct], send["message"], north)
+    delivered(rows[chosen], action["message"], action["repo"])
     delivered(rows[original], source, north)
     sessions = (home / "first-turns").read_text().splitlines()
-    assert len(sessions) == len(set(sessions)) == 3
+    assert len(sessions) == len(set(sessions)) == 4
+    return len(sessions)
 
 
 def run(home, binaries, transport=paired):

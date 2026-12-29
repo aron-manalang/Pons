@@ -2607,7 +2607,11 @@ and request ID in place with an explicit registered path. The daemon
 checks the name, authorization, checkout marker and existing binding
 before staging the connection with the message. Cancelling keeps the
 draft. A stale choice never falls back to a different checkout.
-The three briefs produce exactly three provider sessions, reported
+The check takes one fixture checkout offline between the prompt and
+selection, confirms the blank chat remains unchanged, then restores
+the checkout and replays the same send with and without the chosen path.
+A conflicting request cannot switch projects. The four briefs produce
+exactly four provider sessions, reported
 separately as `first_use_turns`. The source retains its own checkout and
 receives no message or reply from either new conversation.
 
