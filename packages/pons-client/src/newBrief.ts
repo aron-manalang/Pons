@@ -6,3 +6,19 @@ export function newBrief(text: string): string | undefined {
   const prefix = direct.exec(body) ?? /^new[ \t]+chat[ \t]*:[ \t\r\n]*/i.exec(body);
   return prefix ? body.slice(prefix[0].length).trim() || undefined : undefined;
 }
+
+export function needsCheckout(error: unknown) {
+  const detail = error instanceof Error ? error.message : String(error);
+  return detail.startsWith("Multiple repositories match. Connect the intended checkout first (");
+}
+
+// Only select registered matches. Never parse paths from a host error.
+export async function matchingCheckouts(
+  message: string, registry: () => Promise<{ name: string; path: string }[]>,
+) {
+  const rest = message.replace(/^(?:i want to work on |work on |connect (?:the )?(?:repository |repo )?)/i, "");
+  const name = rest.split(/\. |[:,\n]/, 1)[0].trim().replace(/[.!]+$/, "");
+  if (rest === message || name.includes("/")) return [];
+  const entries = await registry();
+  return [...new Set(entries.filter(r => r.name.toLowerCase() === name.toLowerCase()).map(r => r.path))];
+}

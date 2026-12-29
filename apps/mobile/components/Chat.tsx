@@ -548,7 +548,7 @@ export interface ChatViewProps {
   cantSend: string | null;
   canAnswer: boolean;
   /** Resolves to the sent message's id where known. */
-  onSend(text: string, attachments: AttachmentInput[]): Promise<number | void>;
+  onSend(text: string, attachments: AttachmentInput[]): Promise<number | void | false>;
   /** Take back a message no turn has yet (#183); unset where the host can't. */
   onUnsend?(id: number): Promise<ChatQueued>;
   /** Read back a stored attachment (#199): a thumbnail, or `full` the
@@ -841,7 +841,8 @@ export function ChatView(p: ChatViewProps) {
         if (files.length) throw new Error("Attachments can't go with a ! command.");
         await p.onRun!(command);
       } else {
-        await p.onSend(body, files.map(({ name, mime, data }) => ({ name, mime, data })));
+        const sent = await p.onSend(body, files.map(({ name, mime, data }) => ({ name, mime, data })));
+        if (sent === false) return; // Checkout picker dismissed. Keep the draft.
       }
       // A successful send can finish after navigating away.
       if (p.memory && p.memory.text === draftText(text, files)) p.memory.text = "";

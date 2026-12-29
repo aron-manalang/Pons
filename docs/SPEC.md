@@ -2526,13 +2526,15 @@ message or worker updates. Attachments block transfer. A remote legacy
 desktop chat cannot redirect its text onto the local computer. Legacy entries keep their original
 controls. Linking a repository conveys no permission to launch workers.
 
-When a desktop handoff names several registered checkouts with the same
+When a desktop or paired phone owner handoff names several registered checkouts with the same
 unqualified name, the host rejects the ambiguous creation before dispatch.
 The composer offers the matching local paths for the new conversation.
 Cancel preserves the draft. A selection retries the original creation ID
 with that checkout and leaves the source connection unchanged. Where
 session storage is available, a path digest binds retries after a lost
-reply. The host still validates the selected path. Connected conversations
+reply. The phone holds the choice in the paired session receipt and
+dismisses pending choices on blur, host change or loss of owner access.
+The host still validates the selected path. Connected conversations
 use the same distinguishing parent labels as the sidebar.
 
 The phone owner Inbox reads secret request metadata for each authorized

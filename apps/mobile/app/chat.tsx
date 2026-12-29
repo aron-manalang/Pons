@@ -58,7 +58,7 @@ function ChatSession({ title, memory }: { title?: string; memory?: ThreadMemory 
   const client = useClient();
   const { me, demo, host } = useSession();
   const { repo, draft, legacyId } = useLocalSearchParams<{ repo: string; draft?: string; legacyId?: string }>();
-  const transfer = useHandoff(memory ?? threadMemory(client, JSON.stringify(["legacy", repo])));
+  const { transfer, chooser } = useHandoff(memory ?? threadMemory(client, JSON.stringify(["legacy", repo])));
   const general = repo === GENERAL_CHAT;
   const name = title ?? (general ? "Earlier conversations" : (repo.split("/").pop() ?? repo));
   // The first load opens the session; later ones (even before any entry) only read.
@@ -233,6 +233,7 @@ function ChatSession({ title, memory }: { title?: string; memory?: ThreadMemory 
           </ScrollView>
         </View>
       )}
+      {chooser}
       <ChatView
         entries={chat.entries}
         status={st}
@@ -242,7 +243,8 @@ function ChatSession({ title, memory }: { title?: string; memory?: ThreadMemory 
         canAttach
         chatKey={JSON.stringify([demo ? "demo" : host?.id, "main", repo])}
         onSend={async (text, attachments) => {
-          if (await transfer(text, attachments.length)) return;
+          const result = await transfer(text, attachments.length);
+          if (result) return result === "cancelled" ? false as const : undefined;
           const sent = await client.chatSend(repo, text, attachments, choice);
           setChoice({});
           chat.setStatus(sent.status);

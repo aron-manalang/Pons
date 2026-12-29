@@ -32,7 +32,7 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
   const [title, setTitle] = useState("");
   const [repos, setRepos] = useState<RepoEntry[] | null>(null);
   const action = useAction();
-  const transfer = useHandoff(memory);
+  const { transfer, chooser } = useHandoff(memory);
   // Repository events may belong to a different chat on the same project.
   // Follow only this thread's cursor and publish metadata with its log.
   const chat = useFollowChat<ChatStatus & { thread: ChatThread; requests?: ThreadApproval[] }>(id, async since => {
@@ -87,6 +87,7 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
       <Button title={thread.archived ? "Restore" : "Archive"} disabled={!!action.busy} onPress={() => void archive()} />
       {action.error && <ErrorBox message={action.error} />}
     </ScrollView>}
+    {chooser}
     <ChatView entries={chat.entries} status={chat.status} error={chat.error}
       autoFocus memory={memory} canAnswer={false}
       renderPending={approval => {
@@ -101,7 +102,8 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
       cantSend={thread.archived ? "Restore this chat in Options to send messages." : null}
       empty="What would you like to explore?"
       onSend={async text => {
-        if (await transfer(text)) return;
+        const result = await transfer(text);
+        if (result) return result === "cancelled" ? false as const : undefined;
         const messageId = await sendOnce(memory, text, request => api.send(id, request, text));
         await chat.refresh();
         return messageId;

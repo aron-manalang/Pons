@@ -73,6 +73,7 @@ export type ThreadAction =
   | { op: "connect"; thread_id: string; repo: string }
   | { op: "archive" | "restore"; thread_id: string };
 
+import { matchingCheckouts, needsCheckout } from "../../../packages/pons-client/src/newBrief.ts";
 export { newBrief } from "../../../packages/pons-client/src/newBrief.ts";
 
 /** Reuse a key only for a retry of the same unacknowledged request. */
@@ -115,13 +116,7 @@ export async function createHandoff(
     const prior = JSON.parse(sessionStorage.getItem(storage) ?? "null");
     if (prior?.id === request_id) saved = prior.checkout;
   } catch { /* session storage is optional */ }
-  const paths = async () => {
-    const rest = message.replace(/^(?:i want to work on |work on |connect (?:the )?(?:repository |repo )?)/i, "");
-    const name = rest.split(/\. |[:,\n]/, 1)[0].trim().replace(/[.!]+$/, "");
-    if (rest === message || name.includes("/")) return [];
-    const entries = await registry();
-    return [...new Set(entries.filter(r => r.name.toLowerCase() === name.toLowerCase()).map(r => r.path))];
-  };
+  const paths = () => matchingCheckouts(message, registry);
   if (!active()) return;
   if (saved) {
     for (const path of await paths()) {
@@ -132,8 +127,7 @@ export async function createHandoff(
   try {
     return await create(operation);
   } catch (err) {
-    const detail = err instanceof Error ? err.message : String(err);
-    if (!detail.startsWith("Multiple repositories match. Connect the intended checkout first (")) throw err;
+    if (!needsCheckout(err)) throw err;
     const choices = await paths();
     if (!active()) return;
     if (choices.length < 2) throw err;

@@ -147,6 +147,7 @@ test('phone: dismiss acknowledges its reply even while an older poll is in fligh
     'react-native': { StyleSheet: { create: (s) => s } },
     'expo-router': { Stack: {}, useLocalSearchParams: () => ({ repo: 'project' }), useRouter: () => ({}) },
     '../lib/theme': { useTheme: () => ({}), space: {} },
+    '../lib/useHandoff': { useHandoff: () => ({ transfer: async () => false, chooser: null }) },
     '../lib/session': { useClient: () => client, useSession: () => session, canWrite: () => true },
     '../lib/hooks': { usePoll: () => ({ data: [] }) },
     '../lib/chat': chatModule,

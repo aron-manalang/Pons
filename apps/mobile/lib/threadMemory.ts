@@ -1,5 +1,5 @@
 import { removeAttachmentToken, type RefFile } from "../../../packages/pons-client/src/attachmentRefs.ts";
-import { newBrief } from "../../../packages/pons-client/src/newBrief.ts";
+import { matchingCheckouts, needsCheckout, newBrief } from "../../../packages/pons-client/src/newBrief.ts";
 import type { ChatThreads } from "@pons/client";
 
 // Keep unsent text and request receipts in this paired session only.
@@ -8,7 +8,7 @@ export interface ThreadMemory {
   text: string;
   offset?: number;
   seen?: number;
-  sending?: { text: string; request: string };
+  sending?: { text: string; request: string; checkout?: string };
 }
 
 const clientIds = new WeakMap<object, number>();
@@ -67,13 +67,37 @@ export { newBrief };
 export async function handoff(
   memory: ThreadMemory, text: string, attachmentCount: number, api: Pick<ChatThreads, "create"> | undefined,
   active: () => boolean, open: (id: string) => void,
-): Promise<boolean> {
+  picker?: {
+    registry: () => Promise<{ name: string; path: string }[]>;
+    choose: (paths: string[]) => Promise<string | undefined>;
+  },
+): Promise<boolean | "cancelled"> {
   const message = newBrief(text);
   if (!message) return false;
   if (attachmentCount) throw new Error("Remove attachments to start a new chat. Only the written brief will be sent.");
   if (!api) throw new Error("Starting a new chat needs a paired owner device.");
   const attempt = receipt(memory, text);
-  const child = await api.create(attempt.request, { message });
+  const current = () => active() && memory.sending === attempt;
+  const create = (repo?: string) => api.create(attempt.request, repo ? { message, repo } : { message });
+  let child;
+  if (attempt.checkout) {
+    // A lost acknowledgement must never redirect a retry to another checkout.
+    child = await create(attempt.checkout);
+  } else {
+    try {
+      child = await create();
+    } catch (error) {
+      if (!picker || !needsCheckout(error)) throw error;
+      if (!current()) return "cancelled";
+      const paths = await matchingCheckouts(message, picker.registry);
+      if (!current()) return "cancelled";
+      if (paths.length < 2) throw error;
+      const selected = await picker.choose(paths);
+      if (!selected || !paths.includes(selected) || !current()) return "cancelled";
+      attempt.checkout = selected;
+      child = await create(selected);
+    }
+  }
   if (!child.thread_id) throw new Error("The host did not return a conversation ID. Retry to recover this chat.");
   if (acknowledge(memory, attempt) && active()) open(child.thread_id);
   return true;

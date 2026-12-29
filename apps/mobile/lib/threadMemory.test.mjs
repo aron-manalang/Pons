@@ -105,3 +105,54 @@ test("restored drafts retain prose without references to detached files", () => 
   assert.equal(draftText("a[Image #1]b[File #2: b.txt]c", files), "abc");
   assert.equal(draftText("literal [Image #1]", []), "literal [Image #1]");
 });
+
+test("checkout choices are registered matches and a lost reply reuses the exact selection", async () => {
+  const text = "New chat: Work on Atlas. Review";
+  const memory = { text };
+  const calls = [];
+  const api = { async create(id, options) {
+    calls.push([id, options]);
+    if (!options.repo) throw Error("Multiple repositories match. Connect the intended checkout first (/fake).");
+    if (calls.length === 2) throw Error("lost reply");
+    return { thread_id: "child" };
+  } };
+  const picker = {
+    registry: async () => ["/north", "/north", "/south", "/other"].map(path =>
+      ({ name: path === "/other" ? "Maps" : "ATLAS", path })),
+    choose: async paths => {
+      assert.deepEqual(paths, ["/north", "/south"]);
+      return "/south";
+    },
+  };
+  const opened = [];
+  const run = () => handoff(memory, text, 0, api, () => true, id => opened.push(id), picker);
+  await assert.rejects(run(), /lost reply/);
+  assert.equal(memory.text, text);
+  picker.registry = assert.fail;
+  await run();
+  assert.deepEqual(calls[1], [calls[0][0], { message: "Work on Atlas. Review", repo: "/south" }]);
+  assert.deepEqual(calls[2], calls[1]);
+  assert.deepEqual(opened, ["child"]);
+});
+
+test("cancel, forged paths and retired host choices preserve the draft without dispatch", async () => {
+  for (const selection of [undefined, "/fake", "/south"]) {
+    const text = "New chat: Connect Atlas";
+    const memory = { text };
+    let active = true;
+    let count = 0;
+    const result = await handoff(memory, text, 0, { async create() {
+      count++;
+      throw Error("Multiple repositories match. Connect the intended checkout first (/fake).");
+    } }, () => active, assert.fail, {
+      registry: async () => ["/north", "/south"].map(path => ({ name: "Atlas", path })),
+      choose: async () => {
+        if (selection === "/south") active = false;
+        return selection;
+      },
+    });
+    assert.equal(result, "cancelled");
+    assert.equal(count, 1);
+    assert.equal(memory.text, text);
+  }
+});
