@@ -2588,11 +2588,15 @@ the reply only and convey no approval or evidence of current project state.
 On macOS, build the CLI and daemon together and run
 `python3 scripts/conversation_check.py target/debug` with the directory
 containing both binaries. The check creates a temporary repository, home,
-loopback daemon, simulated paired owner and two chats. Real enforced MCP
+loopback daemon, simulated paired owner and three chats. Real enforced MCP
 sessions run against synthetic providers. No model credentials are needed.
 
 Two independent workers wait in the first chat while the second requests
-checkout status during a burst of 256 progress events. The check rejects
+checkout status during a burst of 256 progress events. A third chat with
+no repository must remain idle until asked a casual question. Its preview
+must arrive during the same burst. The check verifies one turn, no project
+events, repository path, workers or approvals in that chat, and reports
+its separate preview latency as `casual_preview_ms`. The check rejects
 approval receipts presented in the wrong conversation and a runner request
 to list other chats. It verifies a bounded status response, a streamed
 preview before the event burst ends, two distinct results delivered once

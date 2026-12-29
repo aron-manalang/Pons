@@ -55,10 +55,11 @@ def exercise(home, mcp, client):
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=mcp.stdin, flush=True)
     root = str(home / "repo")
     a, b = [thread("create", repo=root, request_id=k)["thread_id"] for k in ("a", "b")]
-    assert a != b
+    c = thread("create", request_id="c")["thread_id"]
+    assert len({a, b, c}) == 3
     for file in (home / "data/chat").rglob("chat.json"):
         state = json.loads(file.read_text())
-        if state["repo"].endswith((a, b)):
+        if state["repo"].endswith((a, b, c)):
             state.update(subscription="claude", backend="claude", approval_mode="ask")
             file.write_text(json.dumps(state))
 
@@ -93,8 +94,17 @@ def exercise(home, mcp, client):
     until(lambda: log(b)["status"].get("prose_preview", {}).get("text") == "The checkout is present.")
     preview = time.monotonic()
     assert not (home / "ended-burst").exists(), "preview missed the event burst"
+    # An unlinked chat must also dispatch while the project is busy.
+    assert not log(c)["entries"] and not workers(c)
+    casual_start = time.monotonic()
+    question = "CHECK_C Suggest a caffeine-free drink."
+    assert "result" in client(dict(op="send", thread_id=c, request_id="c1", message=question))
+    until(lambda: log(c)["status"].get("prose_preview", {}).get("text") == "Try mint tea.")
+    casual_preview = time.monotonic()
+    assert not (home / "ended-burst").exists(), "unlinked chat waited for project activity"
     until(lambda: not log(b)["status"]["running"])
     complete = time.monotonic()
+    until(lambda: not log(c)["status"]["running"])
     running = workers(a)
     assert len(running) == 2 and all(w["running"] for w in running)
     (home / "release").touch()
@@ -111,13 +121,22 @@ def exercise(home, mcp, client):
                 assert str(view["entries"]).count("WORKER_RESULT_" + marker.stem) == 1
         else:
             assert "CHECK_A" not in str(view) and "WORKER_RESULT_" not in str(view)
+    casual = log(c)
+    assert not workers(c) and not thread("waiting", thread_id=c)["approvals"]
+    assert root not in str(casual) and "WORKER_RESULT_" not in str(casual)
+    assert not any(e["kind"] == "event" for e in casual["entries"])
+    assert sum(e["kind"] == "turn_start" for e in casual["entries"]) == 1
+    assert [e["text"] for e in casual["entries"] if e["kind"] in ("user", "assistant")] == [
+        question, "Try mint tea."]
+    assert all("CHECK_C" not in str(log(t)) for t in (a, b))
     assert (home / "ended-burst").exists()
-    assert sorted((home / "turns").read_text().splitlines()) == ["a", "b"]
+    assert sorted((home / "turns").read_text().splitlines()) == ["a", "b", "c"]
     sessions = first_use(home, client, thread, until)
     timings = [round((t - start) * 1000, 1) for t in (ack, preview, complete)]
     print(json.dumps(dict(ack_ms=timings[0], preview_ms=timings[1], complete_ms=timings[2],
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
-                          turns=2, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
+                          casual_preview_ms=round((casual_preview - casual_start) * 1000, 1),
+                          turns=3, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 
 
 def first_use(home, client, thread, until):

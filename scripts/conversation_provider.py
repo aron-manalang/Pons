@@ -46,9 +46,12 @@ def turn(row, session, server):
              usage={"input_tokens": 1, "output_tokens": 1})
         return
     owner = "CHECK_A" in row
-    assert owner != ("CHECK_B" in row)
+    casual = "CHECK_C" in row
+    assert sum([owner, "CHECK_B" in row, casual]) == 1
+    if casual:
+        assert str(HOME / "repo") not in row and "WORKER_RESULT_" not in row
     with (HOME / "turns").open("a") as out:
-        print("a" if owner else "b", file=out)
+        print("a" if owner else "c" if casual else "b", file=out)
     send("system", subtype="init", model="fixture")
     send("user", uuid=json.loads(row)["uuid"], isReplay=True,
          message={"role": "user", "content": "ack"})
@@ -97,12 +100,16 @@ def turn(row, session, server):
             denied = call("tools/call", name="pons_chat_threads", arguments={"op": "list"})
             assert denied["isError"]
             snap = thread(op="snapshot")
-            assert snap["checkout"] == "git_marker_present"
+            assert snap["checkout"] == ("not_connected" if casual else "git_marker_present")
             assert snap["worker_status"] == "unknown" and "CHECK_A" not in str(snap)
             size = len(json.dumps(snap).encode())
             assert size <= 1024
-            (HOME / "snapshot-size").write_text(str(size))
-            phrase = "The checkout is present."
+            if casual:
+                assert str(HOME / "repo") not in str(snap)
+                phrase = "Try mint tea."
+            else:
+                (HOME / "snapshot-size").write_text(str(size))
+                phrase = "The checkout is present."
         send("stream_event", event=dict(type="content_block_start", index=0,
                                         content_block=dict(type="text", text="")))
         send("stream_event", event=dict(type="content_block_delta", index=0,
