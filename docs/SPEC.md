@@ -8579,7 +8579,10 @@ without a pulse, the consecutive unresponsive chats move to the back
 together. Sampling stops before the observer’s chat or a follower running
 an older client. A changed ticket or pulse ends the group. The head can
 still yield alone after three seconds. All reservations and within-chat
-order remain intact. Resuming still requires a valid request and available
+order remain intact. A pulse-capable waiter that yielded stays parked
+across subsequent rounds. Its siblings cannot pass it. Its own next poll
+restores its position, and a released lock removes the marker with the
+ticket. Older clients still yield for one round. Resuming still requires a valid request and available
 capacity. New arrivals and elections still discard stale entries before
 counting or reserving capacity. At most 64 tickets can be active.
 The wait ends after 30 seconds or earlier on expiry or revocation. No lane

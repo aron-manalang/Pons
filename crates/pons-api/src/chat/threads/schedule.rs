@@ -15,10 +15,26 @@ struct Ticket {
     // Older clients only refresh the gate when they reach the front.
     #[serde(default)]
     pulses: bool,
+    // Only the oldest waiter in a chat can be parked. Its own next poll
+    // clears this flag. A released lock removes the marker with the ticket.
+    #[serde(default)]
+    parked: bool,
+}
+
+// Keep parked tickets in rotation order so new arrivals cannot get ahead
+// of a resumed chat. A later sibling must not use its place while it sleeps.
+fn eligible(queue: &[Ticket]) -> impl Iterator<Item = &Ticket> {
+    let mut parked = std::collections::HashSet::new();
+    queue.iter().filter(move |t| {
+        if t.parked {
+            parked.insert(&t.owner);
+        }
+        !t.starting && (parked.is_empty() || !parked.contains(&t.owner))
+    })
 }
 
 fn elect(queue: &mut [Ticket], slot: usize, live: impl FnOnce() -> usize) -> bool {
-    if queue.iter().find(|t| !t.starting).map(|t| t.slot) != Some(slot)
+    if eligible(queue).next().map(|t| t.slot) != Some(slot)
         || queue.iter().filter(|t| t.starting).count() + live() >= LIMIT
     {
         return false;
@@ -61,7 +77,7 @@ impl Claim {
 fn prefix(dir: &Path, queue: &[Ticket], owner: &str) -> std::io::Result<Vec<(usize, SystemTime)>> {
     let mut seen = std::collections::HashSet::new();
     let mut sample = Vec::new();
-    for t in queue.iter().filter(|t| !t.starting) {
+    for t in eligible(queue) {
         if !seen.insert(&t.owner) || seen.len() == 1 {
             continue;
         }
@@ -103,7 +119,10 @@ fn poll(
         waiter.lock.set_modified(SystemTime::now())?;
     }
     if let Some(waiter) = claim.as_mut()
-        && let Some(head) = queue.iter().find(|t| !t.starting)
+        // Resuming and followers of parked tickets must reap dead locks:
+        // a cancelled parked ticket immediately frees its next sibling.
+        && !queue.iter().any(|t| t.parked && t.owner == owner)
+        && let Some(head) = eligible(&queue).next()
         && head.slot != waiter.slot
     {
         match open(head.slot)?.try_lock() {
@@ -169,23 +188,36 @@ fn poll(
             owner: owner.into(),
             starting: false,
             pulses: true,
+            parked: false,
         });
         changed = true;
     }
     let waiter = claim.as_mut().unwrap();
     waiter.observed = None;
     waiter.sample = None;
-    if let Some(head) = active.iter().find(|t| !t.starting) {
-        if head.slot == waiter.slot {
+    for t in &mut active {
+        if t.slot == waiter.slot && t.parked {
+            t.parked = false;
+            changed = true;
+        }
+    }
+    let first = eligible(&active).next().map(|t| t.slot);
+    if let Some(head) = first {
+        if head == waiter.slot {
             // Only the head pulses under the gate. No queue rewrite or
             // additional lock is needed while all slots are occupied.
             gate.set_modified(SystemTime::now())?;
-        } else if stalled == Some(head.slot) {
+        } else if stalled == Some(head) {
             // Keep the lock and FIFO position within this conversation.
             // A suspended client must still win an election on resuming.
+            for t in &mut active {
+                if t.pulses && (t.slot == head || skipped.contains(&t.slot)) {
+                    t.parked = true;
+                }
+            }
             let paused: Vec<_> = active
                 .iter()
-                .filter(|t| t.slot == head.slot || skipped.contains(&t.slot))
+                .filter(|t| t.slot == head || skipped.contains(&t.slot))
                 .map(|t| t.owner.clone())
                 .collect();
             active.sort_by_key(|t| paused.contains(&t.owner));
@@ -253,6 +285,35 @@ mod tests {
         until(|| poll(dir, "a", &mut claims[0], || LIMIT - 1).unwrap());
         claims[0] = None;
         until(|| poll(dir, "a", &mut claims[1], || LIMIT - 1).unwrap());
+    }
+
+    #[test]
+    fn parked_chat_yields_multiple_rounds_until_resume_or_exit() {
+        for resume in [true, false] {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path();
+            let mut claims = [None, None, None, None];
+            for (i, owner) in ["a", "a", "b", "b"].iter().enumerate() {
+                until(|| {
+                    assert!(!poll(dir, owner, &mut claims[i], || LIMIT).unwrap());
+                    claims[i].is_some()
+                });
+            }
+            let pulse = fs::metadata(dir.join("gate")).unwrap().modified().unwrap();
+            claims[2].as_mut().unwrap().observed = Some((0, pulse, Instant::now() - STALL));
+            until(|| poll(dir, "b", &mut claims[2], || LIMIT - 1).unwrap());
+            assert!(!poll(dir, "b", &mut claims[3], || LIMIT - 1).unwrap());
+            claims[2] = None;
+            assert!(!poll(dir, "a", &mut claims[1], || 0).unwrap());
+            // A second round must not require a new three-second timeout.
+            until(|| poll(dir, "b", &mut claims[3], || LIMIT - 1).unwrap());
+            claims[3] = None;
+            if resume {
+                until(|| poll(dir, "a", &mut claims[0], || LIMIT - 1).unwrap());
+            }
+            claims[0] = None;
+            until(|| poll(dir, "a", &mut claims[1], || LIMIT - 1).unwrap());
+        }
     }
 
     #[test]
