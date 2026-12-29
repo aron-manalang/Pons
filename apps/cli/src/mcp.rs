@@ -4901,12 +4901,20 @@ a human's click; refused for chats and agents."
         if let Some(refused) = Self::refuse_elsewhere(args.repos.iter().map(String::as_str)) {
             return Ok(refused);
         }
+        let by = match crate::watch_actor() {
+            Ok(by) => by,
+            Err(e) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    e.to_string(),
+                )]));
+            }
+        };
         self.run(
             Self::general_repo(),
             Request::GeneralWatch {
                 repos: args.repos,
                 instructions: args.instructions,
-                by: std::env::var("PONS_ACTOR").ok(),
+                by: Some(by),
             },
         )
         .await

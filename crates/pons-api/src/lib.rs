@@ -1190,8 +1190,12 @@ pub fn execute_chat(
     fn json<T: Serialize>(value: &T) -> Result<Value, String> {
         serde_json::to_value(value).map_err(|e| e.to_string())
     }
+    // A runner asking to watch must already have a live General turn.
+    // Reject it without materializing the legacy workspace on a new host.
+    let runner_watch = matches!(&request, Request::GeneralWatch { by: Some(by), .. }
+        if !by.starts_with("human:"));
     let workspace;
-    let root = if request.is_write() && chat::general::is_general(root) {
+    let root = if request.is_write() && !runner_watch && chat::general::is_general(root) {
         workspace = chat::general::ensure()?;
         workspace.as_path()
     } else {

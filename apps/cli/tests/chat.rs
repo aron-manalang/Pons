@@ -2398,10 +2398,15 @@ fn general_watches_and_messages_to_repo_chats() {
     let (is_error, text) = mcp.call_tool("pons_general_unwatch", json!({ "all": true }));
     assert!(!is_error, "{text}");
     assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), json!([]));
-    let (is_error, text) = mcp.call_tool(
-        "pons_general_watch",
-        json!({ "repos": [name], "instructions": "tell me when it lands" }),
-    );
+    let request = json!({ "repos": [name], "instructions": "tell me when it lands" });
+    let (is_error, text) = mcp.call_tool("pons_general_watch", request.clone());
+    assert!(is_error && text.contains("active General turn"), "{text}");
+    assert_eq!(env.json(&["general", "watches"]), json!([]));
+    child.kill().unwrap();
+
+    // The owner can still explicitly start a watch from the same history.
+    let (mut child, mut mcp) = start_mcp(&env, &[]);
+    let (is_error, text) = mcp.call_tool("pons_general_watch", request);
     assert!(!is_error, "{text}");
     child.kill().unwrap();
     assert_eq!(
@@ -3563,6 +3568,80 @@ fn runs_start_with_their_own_variables() {
     for gone in ["PONS_CHAT", "PONS_CHAT_FIFO", "PONS_AGENT_EXIT"] {
         assert!(!agent.contains_key(gone), "{gone}: {agent:?}");
     }
+}
+
+#[test]
+fn a_watch_cannot_reactivate_history_or_inherit_a_human_actor() {
+    let env = Env::new();
+    let general = env.json(&["chat", "--general", "status"]);
+    let workspace = general["repo"].as_str().unwrap();
+    let repo = env.root.to_str().unwrap();
+    for vars in [
+        vec![("PONS_CHAT", workspace), ("PONS_ACTOR", "human:owner")],
+        vec![("PONS_CHAT", repo)],
+        vec![("PONS_CHAT", workspace), ("PONS_LANE", "other")],
+        vec![("PONS_ACTOR", "agent:general-chat")],
+    ] {
+        let out = env
+            .command()
+            .envs(vars.iter().copied())
+            .args(["general", "watch", repo, "-m", "unrequested"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{vars:?}: {out:?}");
+        let (mut child, mut mcp) = start_mcp(&env, &vars);
+        let (err, text) = mcp.call_tool(
+            "pons_general_watch",
+            json!({"repos":[repo], "instructions":"unrequested", "by":"human:owner"}),
+        );
+        assert!(err, "{vars:?}: {text}");
+        child.kill().unwrap();
+        assert!(!Path::new(workspace).exists());
+    }
+    assert_eq!(env.json(&["general", "watches"]), json!([]));
+}
+
+#[test]
+fn an_active_general_watch_stays_agent_authored() {
+    let env = Env::new();
+    let gate = env.out.join("hold-turn");
+    std::fs::write(&gate, "").unwrap();
+    let sent = env
+        .command()
+        .env("FAKE_SLOW_SECS", "0")
+        .args(["chat", "--general", "send", "SLOW watch this project"])
+        .output()
+        .unwrap();
+    assert!(sent.status.success(), "{sent:?}");
+    let wait = |running: bool| {
+        for _ in 0..120 {
+            let status = env.json(&["chat", "--general", "status"]);
+            if status["running"] == running && status["queued"] == 0 {
+                return status;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!("timed out waiting for General running={running}");
+    };
+    let live = wait(true);
+    let (mut child, mut mcp) = start_mcp(
+        &env,
+        &[
+            ("PONS_CHAT", live["repo"].as_str().unwrap()),
+            ("PONS_ACTOR", "human:owner"),
+        ],
+    );
+    let request = json!({"repos":[env.root], "instructions":"report failures"});
+    let (err, text) = mcp.call_tool("pons_general_watch", request.clone());
+    std::fs::remove_file(gate).unwrap();
+    assert!(!err, "{text}");
+    let watch: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(watch["by"], "agent:general-chat");
+    wait(false);
+    let (err, text) = mcp.call_tool("pons_general_watch", request);
+    assert!(err && text.contains("active General turn"), "{text}");
+    assert_eq!(env.json(&["general", "watches"]), json!([watch]));
+    child.kill().unwrap();
 }
 
 #[test]

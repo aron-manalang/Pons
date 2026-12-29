@@ -355,6 +355,32 @@ fn person() -> String {
     pons_core::Actor::human(pons_platform::user_name()).to_string()
 }
 
+/// An existing watch or pending reply does not authorize a dormant
+/// runner to extend its reach. Bind resolution to the current live turn.
+fn watch_turn(
+    root: &Path,
+    state: &super::ChatState,
+) -> Result<(String, u64, Option<String>), String> {
+    let turn = state
+        .running
+        .as_ref()
+        .filter(|turn| {
+            state.repo == super::root_string(root)
+                && state.session_id.as_deref() == Some(turn.session_id.as_str())
+                && !turn.session_id.is_empty()
+                && !turn.stop_requested
+                && turn.spawn_error.is_none()
+                && state.ending.is_none()
+                && state.handoff_end.is_none()
+        })
+        .ok_or("Starting a watch requires an active General turn or an explicit owner request.")?;
+    Ok((
+        turn.session_id.clone(),
+        turn.turn,
+        super::checkpoint::dispatch_generation(root)?,
+    ))
+}
+
 /// Start watching `repos` with the owner's `instructions`.
 pub fn watch(
     root: &Path,
@@ -370,6 +396,15 @@ pub fn watch(
     if instructions.is_empty() {
         return Err("give the owner's instructions: what to decide or do while watching".into());
     }
+    let by = by.map(str::to_owned).unwrap_or_else(person);
+    let caller = by.parse::<pons_core::Actor>().map_err(|e| e.to_string())?;
+    let turn = if caller.kind == pons_core::ActorKind::Human {
+        None
+    } else if caller.name == GENERAL_AGENT && root.is_dir() {
+        Some(watch_turn(root, &read_state(&chat_dir(root), root))?)
+    } else {
+        return Err("Only the owner or an active General turn can start a watch.".into());
+    };
     let mut resolved: Vec<WatchedRepo> = Vec::new();
     for r in repos {
         let (repo, there) = target(r)?;
@@ -381,8 +416,14 @@ pub fn watch(
             resolved.push(repo);
         }
     }
-    let by = by.map(str::to_owned).unwrap_or_else(person);
     let (watch, _) = update(root, |chat| {
+        if let Some(expected) = turn
+            && watch_turn(root, &chat.state)? != expected
+        {
+            return Err(
+                "The General turn or operation hold changed before the watch started.".into(),
+            );
+        }
         chat.state.last_watch += 1;
         let watch = Watch {
             id: chat.state.last_watch,

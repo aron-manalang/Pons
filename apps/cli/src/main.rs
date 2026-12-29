@@ -8930,6 +8930,14 @@ fn refuse_elsewhere<'a>(repos: impl IntoIterator<Item = &'a str>) -> Result<()> 
     Ok(())
 }
 
+/// Bind watch creation to the launcher, even if a run claims a human actor.
+fn watch_actor() -> Result<String> {
+    if pons_api::chat::approvals::in_run() && !pons_api::machines::elsewhere::general_run() {
+        bail!("Only the owner or an active General turn can start a watch.");
+    }
+    chat_message_actor(None)
+}
+
 async fn general_command(out: &Output, command: GeneralCommand) -> Result<()> {
     use pons_api::chat::general::{GeneralSent, Overview, Watch};
     let dir = PathBuf::from(pons_api::chat::general::GENERAL_ID);
@@ -9035,7 +9043,7 @@ async fn general_command(out: &Output, command: GeneralCommand) -> Result<()> {
                 Request::GeneralWatch {
                     repos,
                     instructions,
-                    by: std::env::var("PONS_ACTOR").ok(),
+                    by: Some(watch_actor()?),
                 },
             )
             .await?;

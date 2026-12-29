@@ -8698,6 +8698,15 @@ returns created=false. A fresh profile gets an empty history. Settled history
 cannot invoke or enumerate MCP connections. Existing watches and outstanding
 work use the original identity. Explicit legacy writes remain compatible.
 
+A runner can add a legacy watch only during an active General turn.
+A project chat, lane, or agent name alone cannot start one. The CLI
+and MCP derive the actor from the launch environment even when it
+claims a human identity. The host checks the session, turn and operation
+hold before resolving targets and again under the chat lock before saving.
+An existing watch or a pending reply cannot authorize a new watch.
+People can still start and stop watches explicitly. A rejected agent
+request on a fresh profile leaves the General workspace absent.
+
 A runner left attached to settled General history cannot initiate a
 protected MCP operation such as landing, pushing or publishing, even
 when it names a different project. The permission callback and the
