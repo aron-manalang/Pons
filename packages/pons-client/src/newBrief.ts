@@ -22,3 +22,20 @@ export async function matchingCheckouts(
   const entries = await registry();
   return [...new Set(entries.filter(r => r.name.toLowerCase() === name.toLowerCase()).map(r => r.path))];
 }
+
+// A running conversation may already own workers, approvals or a hold.
+// Correct the destination without moving its work or replaying its brief.
+type ConnectedChat = { thread_id: string; repo: string | null; archived: boolean };
+export async function separateCheckout(
+  source: ConnectedChat, path: string, choices: { path: string }[], request: string,
+  create: (id: string, options: { repo: string }) => Promise<ConnectedChat>,
+) {
+  if (!source.repo || source.archived || !path || path === source.repo || !choices.some(r => r.path === path)) {
+    throw new Error("Choose another registered repository.");
+  }
+  const next = await create(request, { repo: path });
+  if (!next.thread_id || next.thread_id === source.thread_id || next.repo !== path || next.archived) {
+    throw new Error("Could not verify the new chat. Check Recents before retrying.");
+  }
+  return next.thread_id;
+}

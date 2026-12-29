@@ -2526,6 +2526,14 @@ message or worker updates. Attachments block transfer. A remote legacy
 desktop chat cannot redirect its text onto the local computer. Legacy entries keep their original
 controls. Linking a repository conveys no permission to launch workers.
 
+A connected chat on desktop or an owner phone offers “Use another
+repository”. Choosing a different registered checkout opens a separate
+blank conversation. This never sends a brief, changes the source binding,
+transfers approvals or moves running work. The client verifies the
+returned checkout and new thread ID before navigating. A late response
+cannot take focus from a different conversation. An unconnected chat
+still connects in place.
+
 When a desktop or paired phone owner handoff names several registered checkouts with the same
 unqualified name, the host rejects the ambiguous creation before dispatch.
 The composer offers the matching local paths for the new conversation.

@@ -156,3 +156,33 @@ test("cancel, forged paths and retired host choices preserve the draft without d
     assert.equal(memory.text, text);
   }
 });
+
+test("a repository correction creates only a blank chat and preserves the source receipt", async () => {
+  const { openCheckout } = await import("./threadMemory.ts");
+  const memory = { text: "draft", sending: { request: "original", text: "draft" } };
+  const source = { thread_id: "A", repo: "/one", archived: false };
+  const choices = [{ path: "/two" }];
+  const calls = [];
+  const api = { async create(id, options) {
+    calls.push([id, options]);
+    if (calls.length === 1) throw Error("lost reply");
+    return { ...source, thread_id: "B", repo: "/two" };
+  } };
+  const open = () => openCheckout(memory, source, "/two", choices, api, () => false, assert.fail);
+  await assert.rejects(open(), /lost reply/);
+  await open();
+  assert.deepEqual(calls[0], calls[1]);
+  assert.deepEqual(calls[0][1], { repo: "/two" });
+  assert.deepEqual(memory, { text: "draft", sending: { request: "original", text: "draft" } });
+});
+
+test("a correction rejects unknown paths and stale or misdirected replies", async () => {
+  const { openCheckout } = await import("./threadMemory.ts");
+  const source = { thread_id: "A", repo: "/one", archived: false };
+  const attempt = (path, create) => openCheckout({}, source, path, [{ path: "/two" }], { create }, () => true, assert.fail);
+  await assert.rejects(attempt("/other", assert.fail), /registered/);
+  for (const row of [{ thread_id: "B", repo: "/one" }, { thread_id: "A", repo: "/two" },
+    { thread_id: "B", repo: "/two", archived: true }]) {
+    await assert.rejects(attempt("/two", async () => row), /verify/);
+  }
+});

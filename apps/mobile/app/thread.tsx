@@ -30,9 +30,9 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
   const { client } = useSession();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
-  const [repos, setRepos] = useState<RepoEntry[] | null>(null);
+  const [picker, setPicker] = useState<{ source: string | null; choices: RepoEntry[] } | null>(null);
   const action = useAction();
-  const { transfer, chooser } = useHandoff(memory);
+  const { transfer, chooser, changeCheckout } = useHandoff(memory);
   // Repository events may belong to a different chat on the same project.
   // Follow only this thread's cursor and publish metadata with its log.
   const chat = useFollowChat<ChatStatus & { thread: ChatThread; requests?: ThreadApproval[] }>(id, async since => {
@@ -45,10 +45,11 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
   useReadPosition(thread ? memory : undefined, chat.entries.at(-1)?.seq);
   if (!thread) return chat.error ? <ErrorBox message={chat.error} /> : <Spinner />;
 
+  const repos = picker?.source === thread.repo ? picker?.choices : null;
   const update = (perform: () => Promise<ChatThread>) => action.run("update", async () => {
     await perform();
     setEditing(false);
-    setRepos(null);
+    setPicker(null);
     await chat.refresh();
   });
   const archive = async () => {
@@ -59,7 +60,7 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
   };
   const toggle = () => {
     setTitle(thread.title);
-    setRepos(null);
+    setPicker(null);
     setEditing(!editing);
     action.setError(null);
   };
@@ -74,13 +75,27 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
         <Button title="Rename" disabled={!!action.busy || !title.trim() || title === thread.title}
           onPress={() => void update(() => api.rename(id, title))} />
       </View>
-      {thread.repo ? <Text style={{ color: t.text2 }}>{thread.repo}</Text> :
-        <Button title="Connect repository" disabled={!!action.busy}
-          onPress={() => void action.run("repos", async () => setRepos(await client.repos()))} />}
-      {repos && <>
-        <Text style={{ color: t.text2 }}>{repos.length ? "Connecting keeps your chat here. You’ll review each worker request." : "No repositories registered on this host."}</Text>
+      {thread.repo && <Text style={{ color: t.text2 }}>{thread.repo}</Text>}
+      {!thread.archived && <Button title={repos ? "Cancel" : thread.repo ? "Use another repository" : "Connect repository"}
+        disabled={!!action.busy} onPress={() => {
+          if (repos) return setPicker(null);
+          void action.run("repos", async () => setPicker({
+            source: thread.repo, choices: (await client.repos()).filter(r => r.path !== thread.repo),
+          }));
+        }} />}
+      {!thread.archived && repos && <>
+        <Text style={{ color: t.text2 }}>{!repos.length ? "No other repositories registered on this host."
+          : thread.repo ? "Choose a repository to open a blank chat. Messages, drafts and running work stay here."
+          : "Connecting keeps your chat here. You’ll review each worker request."}</Text>
         {repos.map(repo => <Button key={repo.path} title={repo.path} disabled={!!action.busy}
-          onPress={() => void update(() => api.connect(id, repo.path))} />)}
+          onPress={() => {
+            if (!thread.repo) return void update(() => api.connect(id, repo.path));
+            void action.run("checkout", async () => {
+              await changeCheckout(thread, repo.path, repos);
+              setPicker(null);
+              setEditing(false);
+            });
+          }} />)}
       </>}
       {thread.repo && <ProjectWorkers threads={api} threadId={id} />}
       <OperationDetails api={api} id={id} />
@@ -94,11 +109,16 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
         const card = chat.status?.requests?.find(a => a.id === approval.id && a.created_at === approval.created_at);
         return card && !chat.error && <ThreadRequest key={card.receipt} card={card} api={api} inChat reload={chat.refresh} />;
       }}
-      aboveComposer={thread.origin === "discord" && (
-        <Text style={{ color: t.text2, fontSize: 13, lineHeight: 18, paddingVertical: space.xs }}>
-          Discord requests get private replies. Messages here aren’t automatically sent to Discord, but later Discord requests can use this chat’s context.
-        </Text>
-      )}
+      aboveComposer={<>
+        {thread.repo && !editing && <Text numberOfLines={1} ellipsizeMode="head"
+          style={{ color: t.text2, fontSize: 13, paddingVertical: space.xs }} onPress={toggle}
+          accessibilityRole="button" accessibilityLabel={`Repository options for ${thread.repo}`}>{thread.repo}</Text>}
+        {thread.origin === "discord" && (
+          <Text style={{ color: t.text2, fontSize: 13, lineHeight: 18, paddingVertical: space.xs }}>
+            Discord requests get private replies. Messages here aren’t automatically sent to Discord, but later Discord requests can use this chat’s context.
+          </Text>
+        )}
+      </>}
       cantSend={thread.archived ? "Restore this chat in Options to send messages." : null}
       empty="What would you like to explore?"
       onSend={async text => {

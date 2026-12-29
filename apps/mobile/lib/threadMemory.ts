@@ -1,6 +1,6 @@
 import { removeAttachmentToken, type RefFile } from "../../../packages/pons-client/src/attachmentRefs.ts";
-import { matchingCheckouts, needsCheckout, newBrief } from "../../../packages/pons-client/src/newBrief.ts";
-import type { ChatThreads } from "@pons/client";
+import { matchingCheckouts, needsCheckout, newBrief, separateCheckout } from "../../../packages/pons-client/src/newBrief.ts";
+import type { ChatThread, ChatThreads } from "@pons/client";
 
 // Keep unsent text and request receipts in this paired session only.
 // Never store chat text in navigation URLs or the device's public storage.
@@ -8,6 +8,7 @@ export interface ThreadMemory {
   text: string;
   offset?: number;
   seen?: number;
+  checkoutRequest?: { path: string; id: string };
   sending?: { text: string; request: string; checkout?: string };
 }
 
@@ -101,4 +102,16 @@ export async function handoff(
   if (!child.thread_id) throw new Error("The host did not return a conversation ID. Retry to recover this chat.");
   if (acknowledge(memory, attempt) && active()) open(child.thread_id);
   return true;
+}
+
+export async function openCheckout(
+  memory: ThreadMemory, source: ChatThread, path: string, choices: { path: string }[],
+  api: Pick<ChatThreads, "create">, active: () => boolean, open: (id: string) => void,
+) {
+  if (memory.checkoutRequest?.path !== path) memory.checkoutRequest = { path, id: requestId() };
+  const attempt = memory.checkoutRequest;
+  const next = await separateCheckout(source, path, choices, attempt.id, (id, options) => api.create(id, options));
+  if (memory.checkoutRequest !== attempt) return;
+  delete memory.checkoutRequest;
+  if (active()) open(next);
 }

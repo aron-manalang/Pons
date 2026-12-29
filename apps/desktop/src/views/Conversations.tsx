@@ -1,3 +1,4 @@
+import { separateCheckout } from "../../../../packages/pons-client/src/newBrief.ts";
 import { archiveLabel, earlierWork } from "../../../../packages/pons-client/src/earlierWork.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Go, Route } from "../App";
@@ -153,6 +154,7 @@ export function ConversationView({ thread, repos, reload, go }: {
 }) {
   const id = thread.thread_id;
   const labels = useMemo(() => repoLabels(repos), [repos]);
+  const [choosing, setChoosing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(thread.title);
   const [error, setError] = useState<string | null>(null);
@@ -206,6 +208,24 @@ export function ConversationView({ thread, repos, reload, go }: {
       },
     };
   }, [id, reload]);
+  const alternatives = repos.filter(r => r.path !== thread.repo);
+  const changeCheckout = async (path: string) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const scope = "checkout:" + id;
+      const request = await requestKey(scope, path);
+      if (!alive.current) return;
+      const next = await separateCheckout(thread, path, alternatives, request,
+        (request_id, options) => api.thread({ op: "create", request_id, ...options }));
+      acknowledge(scope, request);
+      if (alive.current) {
+        go({ kind: "thread", id: next });
+        void reload();
+      }
+    } catch (e) { setError(errorText(e)); }
+    finally { setBusy(false); }
+  };
   const update = async (op: "rename" | "archive" | "restore" | "connect", repo?: string) => {
     if (op === "archive" && !(await confirmDialog(
       "Move this chat to Archived? Running and queued work continues. Restore the chat to send another message.", "Archive",
@@ -255,8 +275,19 @@ export function ConversationView({ thread, repos, reload, go }: {
           <div className="row muted small-text">
             <span className="ellipsis" title={thread.repo}>{labels.get(thread.repo) ?? thread.repo}</span>
             <span>Review worker requests here. Manage workers in Activity.</span>
+            {!thread.archived && alternatives.length > 0 &&
+              <button type="button" className="btn ghost small" aria-expanded={choosing} disabled={busy}
+                onClick={() => setChoosing(!choosing)}>{choosing ? "Cancel" : "Use another repository"}</button>}
           </div>
         )}
+        {choosing && thread.repo && !thread.archived && alternatives.length > 0 && <>
+          <span className="muted small-text">Choose a repository to open a blank chat. Messages, drafts and running work stay here.</span>
+          <select aria-label="Repository for a separate chat" value="" disabled={busy}
+            onChange={e => void changeCheckout(e.target.value)}>
+            <option value="" disabled>Choose repository</option>
+            {alternatives.map(r => <option key={r.path} value={r.path}>{r.name} · {r.path}</option>)}
+          </select>
+        </>}
         <ErrorBox error={error} />
       </div>
       <div className="content">

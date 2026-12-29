@@ -4,7 +4,8 @@ import { Modal, ScrollView, Text, View } from "react-native";
 import { Button } from "../components/ui";
 import { space, useTheme } from "./theme";
 import { useSession } from "./session";
-import { handoff, type ThreadMemory } from "./threadMemory";
+import type { ChatThread } from "@pons/client";
+import { handoff, openCheckout, type ThreadMemory } from "./threadMemory";
 
 /** Only a composer submit can start a new conversation. Retiring a selection
  * leaves accepted work running but prevents a delayed reply from navigating. */
@@ -32,6 +33,14 @@ export function useHandoff(memory: ThreadMemory) {
     active.current++;
     return retire;
   }, [retire]));
+
+  const changeCheckout = (source: ChatThread, path: string, choices: { path: string }[]) => {
+    if (!owner || !hostId || !client.threads) throw new Error("Open this chat on its paired host.");
+    const generation = active.current;
+    return openCheckout(memory, source, path, choices, client.threads,
+      () => active.current === generation,
+      id => router.push({ pathname: "/thread", params: { id, hostId } }));
+  };
 
   const transfer = (text: string, attachmentCount = 0) => {
     const generation = active.current;
@@ -65,5 +74,5 @@ export function useHandoff(memory: ThreadMemory) {
       </View>
     </Modal>
   );
-  return { transfer, chooser };
+  return { transfer, chooser, changeCheckout };
 }
