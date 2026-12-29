@@ -308,7 +308,7 @@ for line in sys.stdin:
             else: raise AssertionError('orphan must be gone before resume')
         assert cfg['projects'][os.getcwd()] == {'trust_level': 'untrusted'}
         assert p['sandbox'] == 'read-only' and p['approvalPolicy'] == 'never'
-        if case == 'guidance':
+        if case in ('guidance', 'permissions'):
             assert 'pons_chat_threads' in p['developerInstructions']
         else:
             assert 'pons_edit' in p['developerInstructions']
@@ -350,6 +350,9 @@ for line in sys.stdin:
         turn = 'turn-'+str(count('turn/start'))
         reply(req, {'turn': {'id':turn, 'status':'inProgress'}})
         note('turn/started', {'turn': {'id':turn, 'status':'inProgress'}})
+        if case == 'permissions':
+            finish(permissions(server, 'codex'))  # injected by conversation_provider.py
+            continue
         if case == 'guidance':
             finish('Fixture answer.')
             continue

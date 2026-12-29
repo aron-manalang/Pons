@@ -183,11 +183,49 @@ def exercise(home, mcp, client):
     assert sum(e["kind"] == "user" for e in answered["entries"]) == 2
     assert [e["text"] for e in answered["entries"] if e["kind"] == "assistant"][-1] == "Noted."
     assert "My answer" not in str(log(d))
+    matrix = permission_matrix(home, root, thread, client, log, workers, until)
     timings = [round((t - start) * 1000, 1) for t in (ack, preview, complete)]
-    print(json.dumps(dict(ack_ms=timings[0], preview_ms=timings[1], complete_ms=timings[2],
+    print(json.dumps(dict(permissions=matrix, ack_ms=timings[0], preview_ms=timings[1], complete_ms=timings[2],
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
                           casual_preview_ms=round((casual_preview - casual_start) * 1000, 1),
                           turns=3, decision_turns=3, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
+
+
+def permission_matrix(home, root, thread, client, log, workers, until):
+    """Run identical scripted operations, including retries after denial."""
+    matrix = {}
+    for provider in ("claude", "codex"):
+        for mode in ("ask", "auto"):
+            key = provider + "-" + mode
+            t = thread("create", repo=root, request_id=key)["thread_id"]
+            file, = (f for f in (home / "data/chat").glob("*/chat.json")
+                     if json.loads(f.read_text())["repo"].endswith(t))
+            state = json.loads(file.read_text())
+            state.update(subscription=provider, backend=provider, approval_mode=mode)
+            file.write_text(json.dumps(state))
+            (home / "expected-policy").write_text(key)
+            thread("send", thread_id=t, request_id=key + "-send",
+                   message="CHECK_POLICY Inspect test failures and review log retention.")
+            card, = until(lambda: thread("waiting", thread_id=t)["approvals"])
+            assert "tests.rs" in card["summary"]
+            assert client(dict(op="answer", thread_id=t, id=card["id"],
+                               receipt=card["receipt"], allow=False))["result"]
+            until(lambda: any(e["kind"] == "turn_end" for e in log(t)["entries"]))
+            view = log(t)
+            assert not workers(t) and not view["status"].get("approvals")
+            entries = view["entries"]
+            messages = [e["text"] for e in entries if e["kind"] == "assistant"]
+            counts = dict(approvals=sum(e["kind"] == "approval_request" for e in entries),
+                          decisions=len(view["status"]["decisions"]),
+                          questions=sum(m.count("?") for m in messages),
+                          handoffs=sum("terminal" in m.lower() for m in messages),
+                          duplicates=len(messages) - len(set(messages)))
+            expected = dict(approvals=1, decisions=1, questions=0, handoffs=0, duplicates=0)
+            assert counts == expected, (key, counts, [e["kind"] for e in entries])
+            assert sum(e["kind"] == "turn_end" for e in entries) == 1
+            assert messages == ["Checked the revision. No worker started."], messages
+            matrix[key] = counts
+    return matrix
 
 
 def first_use(home, client, thread, until):
@@ -266,7 +304,13 @@ def run(home, binaries, transport=paired):
         path = tools / name
         path.write_bytes(Path(__file__).with_name("conversation_provider.py").read_bytes())
         path.chmod(0o700)
-    env = dict(HOME=str(home), PATH=str(tools) + ":/usr/bin:/bin",
+    (home / ".codex").mkdir()
+    fake = Path(__file__).resolve().parents[1] / "crates/pons-api/src/chat/backend/codex/fake.py"
+    (tools / "fake.py").write_bytes(fake.read_bytes())
+    env = dict(CODEX_HOME=str(home / ".codex"), PONS_CODEX_RECORD=str(home / "record"),
+               PONS_CODEX_CASE="permissions", PONS_TEST_FORBID_REAL_AGENTS="1",
+               PONS_TEST_AGENT_ROOTS=str(tools), PONS_CODEX_EXPECT_SOCKET=str(home / "socket"),
+               HOME=str(home), PATH=str(tools) + ":/usr/bin:/bin",
                PONS_HOME=str(home / "data"), PONS_SOCKET=str(home / "socket"),
                PONS_DAEMON="off", PONS_SECRET_BACKEND="file:" + str(home / "fake"),
                GIT_CONFIG_NOSYSTEM="1", PONS_APPROVAL_TIMEOUT_SECS="30",

@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 """Local protocol double for conversation_check.py. No model or network calls."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -31,41 +32,8 @@ def worker(lane):
     emit("result", subtype="success", result=reply, is_error=False)
 
 
-def turn(row, session, server):
-    def send(kind, **fields):
-        emit(kind, session_id=session, parent_tool_use_id=None, **fields)
-
-    if "My answer: 30 days" in row:
-        assert "How long should we keep logs?" in row
-        send("system", subtype="init", model="fixture")
-        send("user", uuid=json.loads(row)["uuid"], isReplay=True,
-             message={"role": "user", "content": "ack"})
-        send("assistant", message={"role": "assistant", "content": [{"type": "text", "text": "Noted."}]})
-        send("result", subtype="success", is_error=False, result="Noted.",
-             usage={"input_tokens": 1, "output_tokens": 1})
-        return
-    if "FIRST_USE" in row:
-        with (HOME / "first-turns").open("a") as out:
-            print(session, file=out)
-        send("system", subtype="init", model="fixture")
-        send("user", uuid=json.loads(row)["uuid"], isReplay=True,
-             message={"role": "user", "content": "ack"})
-        send("assistant", message={"role": "assistant", "content": [{"type": "text", "text": "Ready."}]})
-        send("result", subtype="success", is_error=False, result="Ready.",
-             usage={"input_tokens": 1, "output_tokens": 1})
-        return
-    decision = "CHECK_D" in row
-    owner = "CHECK_A" in row
-    casual = "CHECK_C" in row
-    assert sum([owner, "CHECK_B" in row, casual, decision]) == 1
-    if casual:
-        assert str(HOME / "repo") not in row and "WORKER_RESULT_" not in row
-    with (HOME / "turns").open("a") as out:
-        print("d" if decision else "a" if owner else "c" if casual else "b", file=out)
-    send("system", subtype="init", model="fixture")
-    send("user", uuid=json.loads(row)["uuid"], isReplay=True,
-         message={"role": "user", "content": "ack"})
-    assert server["args"] == ["mcp", "--enforce", session]
+@contextmanager
+def enforced(server):
     with subprocess.Popen([server["command"], *server["args"]],
                           env={**os.environ, **server["env"]}, text=True,
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE) as mcp:
@@ -85,6 +53,73 @@ def turn(row, session, server):
         call("initialize", protocolVersion="2025-06-18", capabilities={},
              clientInfo={"name": "combined", "version": "1"})
         call("notifications/initialized")
+        yield call, thread
+
+
+def permissions(server, provider):
+    expected, mode = (HOME / "expected-policy").read_text().split("-")
+    assert expected == provider
+    with enforced(server) as (call, thread):
+        for _ in range(2):
+            check = thread(op="project_check")
+            assert check["revision"] and not check["changes_allowed"]
+            assert check["worker_mode"] == mode.title(), check
+            assert check["worker_start"] == "owner_approval"
+        assert thread(op="snapshot")["pending_decisions"] == 0
+        for _ in range(2):
+            assert thread(op="propose_decision", question="How long should we keep logs?",
+                          options=[dict(label="30 days", description="Limits storage."),
+                                   dict(label="90 days", description="Extends investigations.")],
+                          recommended="30 days", reason="Covers the review window.") == {"status": "pending"}
+        assert thread(op="snapshot")["pending_decisions"] == 1
+        for _ in range(2):
+            denied = call("tools/call", name="pons_chat_threads",
+                          arguments=dict(op="delegate", task="Check tests", scope=["tests.rs"]))
+            assert denied["isError"] and "denied" in str(denied), denied
+        return "Checked the revision. No worker started."
+
+
+def turn(row, session, server):
+    def send(kind, **fields):
+        emit(kind, session_id=session, parent_tool_use_id=None, **fields)
+
+    if "My answer: 30 days" in row:
+        assert "How long should we keep logs?" in row
+        send("system", subtype="init", model="fixture")
+        send("user", uuid=json.loads(row)["uuid"], isReplay=True,
+             message={"role": "user", "content": "ack"})
+        send("assistant", message={"role": "assistant", "content": [{"type": "text", "text": "Noted."}]})
+        send("result", subtype="success", is_error=False, result="Noted.",
+             usage={"input_tokens": 1, "output_tokens": 1})
+        return
+    if "FIRST_USE" in row or "CHECK_POLICY" in row:
+        send("system", subtype="init", model="fixture")
+        send("user", uuid=json.loads(row)["uuid"], isReplay=True,
+             message={"role": "user", "content": "ack"})
+        if "CHECK_POLICY" in row:
+            assert server["args"] == ["mcp", "--enforce", session]
+            phrase = permissions(server, "claude")
+        else:
+            with (HOME / "first-turns").open("a") as out:
+                print(session, file=out)
+            phrase = "Ready."
+        send("assistant", message={"role": "assistant", "content": [{"type": "text", "text": phrase}]})
+        send("result", subtype="success", is_error=False, result=phrase,
+             usage={"input_tokens": 1, "output_tokens": 1})
+        return
+    decision = "CHECK_D" in row
+    owner = "CHECK_A" in row
+    casual = "CHECK_C" in row
+    assert sum([owner, "CHECK_B" in row, casual, decision]) == 1
+    if casual:
+        assert str(HOME / "repo") not in row and "WORKER_RESULT_" not in row
+    with (HOME / "turns").open("a") as out:
+        print("d" if decision else "a" if owner else "c" if casual else "b", file=out)
+    send("system", subtype="init", model="fixture")
+    send("user", uuid=json.loads(row)["uuid"], isReplay=True,
+         message={"role": "user", "content": "ack"})
+    assert server["args"] == ["mcp", "--enforce", session]
+    with enforced(server) as (call, thread):
         if decision:
             tools = call("tools/list")["tools"]
             assert [t["name"] for t in tools] == ["pons_chat_threads"]
@@ -159,6 +194,9 @@ if __name__ == "__main__":
             print("Logged in using ChatGPT")
         elif os.environ.get("PONS_LANE"):
             worker(os.environ["PONS_LANE"])
+        elif "app-server" in sys.argv:
+            import runpy
+            runpy.run_path(str(HOME / "bin/fake.py"), init_globals={"permissions": permissions})
         else:
             session_id = sys.argv[sys.argv.index("--resume" if "--resume" in sys.argv else "--session-id") + 1]
             config = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])

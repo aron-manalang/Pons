@@ -2627,6 +2627,15 @@ containing both binaries. The check creates a temporary repository, home,
 loopback daemon, simulated paired owner and three chats. Real enforced MCP
 sessions run against synthetic providers. No model credentials are needed.
 
+Four additional conversations exercise Ask and Auto with each of Claude
+and Codex. Two read-only project checks must run without approval. Repeating
+a retention proposal must leave one decision card. Declining a worker must
+prevent another approval or launch on retry in the same turn. The
+`permissions` results count approval requests, pending cards, question
+marks, terminal mentions and duplicate assistant messages separately.
+Exact scripted replies verify delivery. These counts cannot predict how
+often a live model would ask a question.
+
 Two independent workers wait in the first chat while the second requests
 checkout status during a burst of 256 progress events. A third chat with
 no repository must remain idle until asked a casual question. Its preview
