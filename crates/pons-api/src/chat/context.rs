@@ -46,7 +46,41 @@ fn words(text: &str) -> String {
     words
 }
 
+// For "X, not Y", retain only the unambiguous positive side. A
+// rejected device alone must not become the next turn's recommendation.
+// Keep the word boundaries from words() on each side of the separator.
 fn place(text: &str) -> Option<Place> {
+    if [
+        " don t ",
+        " never ",
+        " avoid ",
+        " won t ",
+        " shouldn t ",
+        " can t ",
+    ]
+    .iter()
+    .any(|phrase| text.contains(phrase))
+    {
+        return None;
+    }
+    let mut contrast = None;
+    for separator in [" not ", " instead of ", " rather than "] {
+        if let Some(at) = text.find(separator) {
+            if contrast.is_some() || text[at + separator.len() - 1..].contains(separator) {
+                return None;
+            }
+            let preferred = named_place(&text[..=at])?;
+            let rejected = named_place(&text[at + separator.len() - 1..])?;
+            if preferred == rejected {
+                return None;
+            }
+            contrast = Some(preferred);
+        }
+    }
+    contrast.or_else(|| named_place(text))
+}
+
+fn named_place(text: &str) -> Option<Place> {
     let mini = text.contains(" mac mini ") || text.contains(" macmini ");
     let laptop = text.contains(" macbook ") || text.contains(" laptop ");
     match (mini, laptop) {
@@ -97,13 +131,14 @@ impl Cue {
         } else {
             None
         };
+        let place = place(&text);
         let correction = has(&[
             " actually ",
             " instead ",
             " correction ",
             " i meant ",
             " rather than ",
-        ]);
+        ]) || (place.is_some() && text.contains(" not "));
         // A pronoun alone is too broad ("what time is it?"). Prefer to
         // omit a hint over leaking stale context into a fresh subject.
         let follow_up = correction
@@ -134,7 +169,7 @@ impl Cue {
             );
         Self {
             topic,
-            place: place(&text),
+            place,
             depth,
             follow_up,
             correction,
@@ -445,6 +480,31 @@ mod tests {
         assert!(!why.contains("MacMini"));
         assert!(follow(&a, "Give me a quick update").contains("Brief"));
         assert_eq!(a.last.correction, Some(20));
+    }
+
+    #[test]
+    fn device_corrections_never_promote_the_rejected_target() {
+        for (message, expected) in [
+            (
+                "Actually, use the MacBook, not the Mac Mini",
+                Some(Place::MacBook),
+            ),
+            ("Mac Mini rather than MacBook", Some(Place::MacMini)),
+            (
+                "Use the laptop instead of the Mac Mini",
+                Some(Place::MacBook),
+            ),
+            ("Actually, not the Mac Mini", None),
+            ("Do not use the MacBook", None),
+            ("MacBook not Mac Mini not local", None),
+            ("MacBook instead of Mac Mini, not remote", None),
+            ("Don't use Mac Mini", None),
+            ("MacBook, not the laptop", None),
+            ("Use local instead of remote", Some(Place::Local)),
+            ("Compare the Mac Mini and MacBook", None),
+        ] {
+            assert_eq!(Cue::new(message).place, expected, "{message}");
+        }
     }
 
     #[test]

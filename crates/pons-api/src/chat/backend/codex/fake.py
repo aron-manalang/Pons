@@ -343,6 +343,9 @@ for line in sys.stdin:
         turn = 'turn-'+str(count('turn/start'))
         reply(req, {'turn': {'id':turn, 'status':'inProgress'}})
         note('turn/started', {'turn': {'id':turn, 'status':'inProgress'}})
+        if case == 'focus':
+            finish('I recommend the Mac Mini.' if 'where should' in p['input'][0]['text'] else 'Noted.')
+            continue
         if case == 'quiet':
             prompt = p['input'][0]['text']
             if '[Pons event] Checks failed' in prompt:

@@ -1,15 +1,22 @@
-//! Replay silent events through the real runners with disposable providers.
+//! Replay silent events and follow-ups through the real runners with disposable providers.
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 
 const CLAUDE: &str = r#"#!/usr/bin/env python3
 import json, sys
+from pathlib import Path
+home = Path(__file__).parent.parent
 session = sys.argv[sys.argv.index('--resume' if '--resume' in sys.argv else '--session-id') + 1]
 def emit(kind, **args):
     print(json.dumps(dict(type=kind, session_id=session, **args)), flush=True)
 for line in sys.stdin:
     row = json.loads(line)
-    if '[Pons event] Checks failed' in line:
+    if (home / 'focus').exists():
+        prompt = row['message']['content']
+        with (home / 'rpc.jsonl').open('a') as log:
+            print(json.dumps(row), file=log)
+        text = 'I recommend the Mac Mini.' if 'where should' in prompt else 'Noted.'
+    elif '[Pons event] Checks failed' in line:
         text = '  Review the failure.'
     else:
         assert '[Pons event] Landed docs' in line
@@ -20,12 +27,15 @@ for line in sys.stdin:
     emit('result', subtype='success', is_error=False, result=text, usage={'input_tokens':5,'output_tokens':1})
 "#;
 
-fn exercise(provider: &str) {
+fn exercise(provider: &str, case: &str) {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path();
     let _reaper = pons_testkit::Reaper::new(home);
     let bin = home.join("bin");
     std::fs::create_dir(&bin).unwrap();
+    if case == "focus" {
+        std::fs::write(home.join("focus"), "").unwrap();
+    }
     let fake = bin.join(provider);
     let script = if provider == "claude" {
         CLAUDE
@@ -53,7 +63,7 @@ fn exercise(provider: &str) {
         .env("PONS_DAEMON", "off")
         .env("PONS_SOCKET", home.join("socket"))
         .env("PONS_CODEX_EXPECT_SOCKET", home.join("socket"))
-        .env("PONS_CODEX_CASE", "quiet")
+        .env("PONS_CODEX_CASE", case)
         .env("PONS_CODEX_RECORD", home.join("rpc.jsonl"))
         .env("PONS_CHAT_LIVE", "1")
         .env("PONS_CHAT_IDLE_SECS", "0.1")
@@ -71,12 +81,98 @@ fn exercise(provider: &str) {
 
 #[test]
 fn codex_silent_event() {
-    exercise("codex");
+    exercise("codex", "quiet");
 }
 
 #[test]
 fn claude_silent_event() {
-    exercise("claude");
+    exercise("claude", "quiet");
+}
+
+#[test]
+fn codex_focus_after_handoff() {
+    exercise("codex", "focus");
+}
+
+#[test]
+fn claude_focus_after_handoff() {
+    exercise("claude", "focus");
+}
+
+fn check_focus(root: &Path) {
+    let submit = |text: &str, event: Option<&str>| {
+        send(
+            root,
+            &ChatSendOptions {
+                text: text.into(),
+                event: event.map(String::from),
+                from: Some(
+                    if event.is_some() {
+                        "pons"
+                    } else {
+                        "human:owner"
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        drain(root, &|_| {}).unwrap();
+        let entries = read_entries(&chat_dir(root));
+        assert!(
+            matches!(
+                entries.last().map(|e| &e.entry),
+                Some(ChatEntryKind::TurnEnd {
+                    exit_code: Some(0),
+                    stopped: false,
+                    error: None,
+                    ..
+                })
+            ),
+            "{entries:?}"
+        );
+        let rows = std::fs::read_to_string(std::env::var("PONS_CODEX_RECORD").unwrap()).unwrap();
+        let prompt = rows
+            .lines()
+            .rev()
+            .find_map(|line| {
+                let v: Value = serde_json::from_str(line).unwrap();
+                v["message"]["content"]
+                    .as_str()
+                    .or_else(|| v["params"]["input"][0]["text"].as_str())
+                    .map(String::from)
+            })
+            .unwrap();
+        assert!(prompt.contains(text), "{prompt}");
+        prompt
+    };
+    submit("Briefly, where should we deploy? PRIVATE_MARKER", None);
+    submit("Agent finished on MacBook", Some("agent_finished"));
+    let initial = submit("Why there?", None);
+    assert!(
+        initial.contains("MacMini") && initial.contains("Brief") && !initial.contains("MacBook"),
+        "{initial}"
+    );
+    submit(
+        "Use the MacBook, not the Mac Mini. Walk me through it.",
+        None,
+    );
+    submit("Agent finished in Mac Mini", Some("agent_finished"));
+    update(root, |chat| archive_session(chat, "handoff", None)).unwrap();
+    let why = submit("Why there?", None);
+    for hint in [
+        "MacBook",
+        "StepByStep",
+        "Deployment",
+        "no permission",
+        "Why there?",
+    ] {
+        assert!(why.contains(hint), "{why}");
+    }
+    assert!(!why.contains("MacMini") && !why.contains("PRIVATE_MARKER"));
+    reset(root).unwrap();
+    assert_eq!(submit("Why there?", None), "Why there?");
 }
 
 #[test]
@@ -98,6 +194,9 @@ fn driver() {
         Ok(())
     })
     .unwrap();
+    if std::env::var("PONS_CODEX_CASE").unwrap() == "focus" {
+        return check_focus(root);
+    }
     let sent = send(
         root,
         &ChatSendOptions {
