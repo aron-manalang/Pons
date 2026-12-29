@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Scripted 0.159.2 app-server contract; never calls an agent or model."""
-import glob
 import json
 import os
 import sys
@@ -122,6 +121,12 @@ except ImportError:
         return result
 signal.alarm(20)
 from pathlib import Path
+
+def current_chat():
+    # The fixture may also contain a sibling conversation.
+    states = (json.loads(path.read_text()) for path in (Path(os.environ['PONS_HOME']) / 'chat').glob('*/chat.json'))
+    return next(state for state in states if Path(state['repo']).samefile(Path.cwd()))
+
 
 argv = sys.argv[1:]
 launch = {}
@@ -292,7 +297,7 @@ for line in sys.stdin:
         assert server['env']['PONS_DAEMON'] == 'require'
         assert server['env']['PONS_SOCKET'] == os.environ['PONS_CODEX_EXPECT_SOCKET']
         assert set(server['env']) == {'PONS_ACTOR', 'PONS_THREAD', 'PONS_CHAT', 'PONS_HOME', 'PONS_SOCKET', 'PONS_DAEMON', 'PONS_APPROVAL_TIMEOUT_SECS'}
-        state = json.loads(Path(glob.glob(os.environ['PONS_HOME']+'/chat/*/chat.json')[0]).read_text())
+        state = current_chat()
         assert state['codex']['policy_session'] == server['args'][2]
         assert state['codex']['child_pid'] == os.getpid()
         assert state['codex']['generation'] > 0
@@ -335,8 +340,7 @@ for line in sys.stdin:
         assert p['threadId'] == thread
         assert p['approvalPolicy'] == 'never'
         assert p['sandboxPolicy'] == {'type':'readOnly', 'networkAccess':False}
-        states = glob.glob(os.environ['PONS_HOME']+'/chat/*/chat.json')
-        state = json.loads(Path(states[0]).read_text())
+        state = current_chat()
         assert state['session_id'] == thread
         assert state['running']['session_id'] == thread
         assert state['codex']['delivery'] == 'sending'

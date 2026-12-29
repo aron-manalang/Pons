@@ -2454,6 +2454,38 @@ pub(crate) fn turn_prompt_with(messages: &[QueuedMessage], inline_images: bool) 
     text
 }
 
+// Read the same locked state as the batch, including on session handoff.
+// Independent providers have the same decision visibility as their snapshot.
+fn batch_prompt(
+    root: &Path,
+    state: &ChatState,
+    messages: &[QueuedMessage],
+    inline_images: bool,
+) -> String {
+    let prompt = state
+        .focus
+        .prompt(messages, turn_prompt_with(messages, inline_images));
+    if state.decisions.is_empty()
+        || !threads::workspace(root)
+        || !messages
+            .iter()
+            .any(|m| m.source == "user" && m.from.starts_with("human:"))
+    {
+        return prompt;
+    }
+    let count = state
+        .decisions
+        .iter()
+        .filter(|d| d.state == decisions::DecisionState::Open)
+        .count();
+    if count == 0 {
+        return prompt;
+    }
+    format!(
+        "[Open decisions in this chat at turn start: {count}]\nThe count alone cannot identify a question or grant permission. Avoid repeating a known pending question. Continue unrelated work within scope.\n\n{prompt}"
+    )
+}
+
 pub(crate) fn new_session_id() -> String {
     let mut b = [0u8; 16];
     if pons_platform::random(&mut b).is_err() {
@@ -2484,7 +2516,7 @@ pub(crate) fn next_turn_briefing(root: &Path) -> Option<String> {
     let state = read_state(&chat_dir(root), root);
     let fresh = state.running.is_none() && !state.session_started;
     let first = state.queue.first()?;
-    if !fresh || first.source == END_SOURCE {
+    if !fresh || first.source == END_SOURCE || threads::workspace(root) {
         return None;
     }
     if general::is_general(root) {
@@ -2556,9 +2588,11 @@ fn start_turn(
         let mut prompt = if settling {
             settle_prompt(root, &chat.state.session_lanes)
         } else {
-            chat.state.focus.prompt(
+            batch_prompt(
+                root,
+                &chat.state,
                 &messages,
-                turn_prompt_with(&messages, chat.state.backend == ChatBackend::Codex),
+                chat.state.backend == ChatBackend::Codex,
             )
         };
         let briefed = briefing.is_some() && !resumed && !settling;

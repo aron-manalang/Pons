@@ -72,7 +72,7 @@ use super::backend::{EventParser, Started, WriteError};
 use super::{
     ApprovalMode, Chat, ChatEntryKind, ChatState, END_SOURCE, POLL, QueuedMessage, RunningTurn,
     agents, attachments, chat_dir, emit_entries, emit_status, finish_in, new_session_id,
-    next_turn_briefing, now_ms, read_state, settle_prompt, turn_prompt, turn_prompt_with, update,
+    next_turn_briefing, now_ms, read_state, settle_prompt, turn_prompt, update,
 };
 
 // The runner lock guarantees one reader per chat. A single buffered hint
@@ -1133,9 +1133,7 @@ fn send(
         let mut prompt = if settling {
             settle_prompt(root, &chat.state.session_lanes)
         } else {
-            chat.state
-                .focus
-                .prompt(&batch, turn_prompt_with(&batch, true))
+            super::batch_prompt(root, &chat.state, &batch, true)
         };
         let images: Vec<attachments::ChatAttachment> = batch
             .iter()

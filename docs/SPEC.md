@@ -2593,7 +2593,11 @@ Independent chats give both providers the same guidance for brief updates,
 walkthroughs and consequential choices. Routine reversible details can be
 decided within existing permissions. When the owner needs to decide, reuse
 a visible decision or ask once with consequences and a recommendation.
-A conversational answer cannot approve a worker.
+A conversational answer cannot approve a worker. When an independent turn
+starts with owner input and open decisions, the provider receives the count
+in that conversation, including after a handoff. This hint excludes card
+text, choices and IDs. It is omitted for event-only turns. Even a stray
+.pons directory in a thread workspace cannot enable project briefings.
 
 For short follow-ups, the active thread records a bounded set of categories
 for the topic, location, requested detail and known questions. No free-form

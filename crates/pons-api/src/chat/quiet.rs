@@ -114,14 +114,53 @@ fn independent_chat_guidance() {
 
 fn check_guidance(root: &Path) {
     assert!(threads::workspace(root));
-    for message in [
-        "Quick update on the tests.",
-        "Walk me through it.",
-        "Which retention period should I pick?",
-    ] {
-        assert!(submit_turn(root, message, None).ends_with(message));
-    }
+    use crate::via::{ClientKind, Via};
+    let ask = decisions::NewDecision {
+        question: "PRIVATE_RETENTION_QUESTION".into(),
+        options: ["Yes", "No"]
+            .map(|label| decisions::DecisionOption {
+                label: label.into(),
+                description: None,
+            })
+            .to_vec(),
+        recommended: Some("Yes".into()),
+        ..Default::default()
+    };
+    let record =
+        |path: &Path| decisions::add(path, std::slice::from_ref(&ask), Some("agent:chat")).unwrap();
+    let other = root.with_file_name("other-thread");
+    std::fs::create_dir_all(&other).unwrap();
+    record(&other);
+    // A stray marker must never opt a thread into a project briefing.
+    std::fs::create_dir(root.join(".pons")).unwrap();
+    assert_eq!(
+        submit_turn(root, "Quick update on the tests.", None),
+        "Quick update on the tests."
+    );
+    let cards = record(root);
+    update(root, |chat| archive_session(chat, "handoff", None)).unwrap();
+    assert_eq!(record(root), cards);
+    let prompt = submit_turn(root, "Walk me through it.", None);
+    assert!(
+        prompt.contains("Open decisions in this chat at turn start: 1"),
+        "{prompt}"
+    );
+    assert!(prompt.ends_with("Walk me through it."));
+    let event = submit_turn(root, "Checks complete", Some("checks_complete"));
+    assert!(!event.contains("Open decisions"));
+    decisions::dismiss(
+        root,
+        cards[0].id,
+        Some("human:owner"),
+        Some(&Via::said(ClientKind::Desktop)),
+    )
+    .unwrap();
+    assert_eq!(decisions::list(&other, false).len(), 1);
+    let prompt = submit_turn(root, "Which retention period should I pick?", None);
+    assert!(prompt.ends_with("Which retention period should I pick?"));
+    assert!(!prompt.contains("Open decisions"));
     let rows = std::fs::read_to_string(std::env::var("PONS_CODEX_RECORD").unwrap()).unwrap();
+    assert!(!rows.contains("PRIVATE_RETENTION_QUESTION"));
     let mut count = 0;
     for line in rows.lines() {
         let row: Value = serde_json::from_str(line).unwrap();
@@ -148,7 +187,7 @@ fn check_guidance(root: &Path) {
         }
         assert!(!prompt.contains("pons_question") && !prompt.contains("pons_edit"));
     }
-    assert_eq!(count, 3);
+    assert_eq!(count, 4);
 }
 
 fn submit_turn(root: &Path, text: &str, event: Option<&str>) -> String {
