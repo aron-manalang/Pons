@@ -7051,9 +7051,10 @@ First run and updates (requested 2026-12-01):
   the notes are written once with the change.
 
 Tours as built (#20, #22; auto-update is still to come):
-- **First-run tour.** A spotlight (the window dims, a blue outline marks
+- **First-run tour.** The sidebar offers a dismissible tour beside Help.
+  A click starts a spotlight at New Chat (the window dims, a blue outline marks
   the part, a callout sits beside it) with one stop per part of the app:
-  projects, lanes, Start work (New lane), Land / Test & land, the Landing
+  New Chat, projects, lanes, Start work (New lane), Land / Test & land, the Landing
   queue, Issues, History, the remote chip with Fetch and Push, Shared assets
   and secrets, and Help. Steps say where they live (a repo tab, any lane,
   shared assets), and the tour opens that place, then returns to where the
@@ -7075,9 +7076,9 @@ Tours as built (#20, #22; auto-update is still to come):
 - **What's new.** `apps/desktop/src/whatsnew/index.ts` holds one entry per
   app version (version, date, items with title, text and an optional anchor
   and place). On launch, if the app's version is newer than the last-seen
-  one, every missed entry plays as one tour, newest first and grouped by
+  one, the sidebar offers every missed entry as one tour, newest first and grouped by
   version, with Skip all and Skip <version>. A fresh install gets the
-  first-run tour instead; finishing or skipping either tour marks the
+  first-run offer instead. Dismissing the offer or finishing or skipping the tour marks the
   current version seen. Bump the version in `package.json` and
   `src-tauri/tauri.conf.json` together and add its entry in the same change.
 - **State** (`firstRunDone`, `lastSeenVersion`) is `tours.json` in the app
@@ -7600,15 +7601,15 @@ build before `tauri-action` and passes both overlays (sidecars, release).
   the one linked into this app (`cli.shadow`), the card says so and shows
   copyable commands to remove it: `cargo uninstall pons-cli` for one in a
   `cargo/bin` directory, and `rm <path>` (no inline comments). It also
-  makes the launch panel show once per version.
+  makes the sidebar offer setup once per version.
 
 **UI.** Settings has a "Command line tools" card: bundled version and path,
 the `pons` on PATH (path → target, version, whose), the service (binary,
 running version) with Install / Reinstall / Update link, Install service /
 Reinstall / Use the app's ponsd, and Restart service. After the first-run
 tour, if something needs doing, an "Install the command line tools" step
-comes before "Connect your agents"; returning users get the same panel on
-launch once per app version (`cliOfferedVersion` in `tours.json`). The
+comes before "Connect your agents"; returning users can open the same panel from a dismissible sidebar
+offer once per app version (`cliOfferedVersion` in `tours.json`). The
 browser preview mocks it (`?cli=missing|foreign|installed|old-daemon`,
 plus `cargo-daemon` and `restart-failed` for the daemon banner and
 `shadowed` for the PATH warning).

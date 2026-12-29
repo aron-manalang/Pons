@@ -1,10 +1,6 @@
-// Which tour is showing, and when. On launch: a fresh install gets the
-// first-run tour (then "Install the command line tools" if needed, then
-// "Connect your agents", then "Use Pons from your phone"); an update gets every
-// what's-new entry it missed, newest first, stacked into one tour grouped by
-// version. Finishing or skipping either marks the current version seen.
-// Help (in the sidebar) replays any of them via `openTour`.
-
+// Launch offers live in the sidebar. Only a deliberate click starts a tour.
+import { createPortal } from "react-dom";
+import { acknowledgeOffer, launchOffer, type LaunchOffer } from "./launchOffer";
 import { useEffect, useRef, useState } from "react";
 import { api, type RepoEntry } from "../api";
 import type { Route } from "../App";
@@ -14,7 +10,7 @@ import { FIRST_RUN_STEPS } from "./firstRun";
 import { PhoneSetup } from "./PhoneSetup";
 import { Spotlight, TourText } from "./Spotlight";
 import type { TourStep } from "./types";
-import { formatDate, missedEntries, WHATS_NEW, whatsNewSteps, type WhatsNewEntry } from "../whatsnew";
+import { formatDate, WHATS_NEW, whatsNewSteps, type WhatsNewEntry } from "../whatsnew";
 
 type Active =
   | { kind: "first-run"; startAt?: number }
@@ -32,7 +28,7 @@ export function openTour(req: TourRequest) {
   open?.(req);
 }
 
-export function TourHost(props: { repos: RepoEntry[] | null; reposFailed: boolean; route: Route | null; go: (r: Route) => void }) {
+export function TourHost(props: { repos: RepoEntry[] | null; slot: HTMLDivElement | null; route: Route | null; go: (r: Route) => void }) {
   const { repos, route, go } = props;
   const [active, setActive] = useState<Active | null>(null);
   const version = useRef<string | null>(null);
@@ -42,7 +38,8 @@ export function TourHost(props: { repos: RepoEntry[] | null; reposFailed: boolea
   reposRef.current = repos;
   // Where the person was before a spotlight tour moved them around.
   const before = useRef<Route | null>(null);
-  const launched = useRef(false);
+  const acknowledged = useRef(false);
+  const [offer, setOffer] = useState<LaunchOffer | null>(null);
 
   useEffect(() => {
     open = (req) => {
@@ -56,39 +53,16 @@ export function TourHost(props: { repos: RepoEntry[] | null; reposFailed: boolea
     };
   });
 
-  // Decide once, after the repo list has loaded so anchors exist.
   useEffect(() => {
-    if (launched.current || (!repos && !props.reposFailed)) return;
-    launched.current = true;
-    void api.tourState().then(({ version: v, state }) => {
+    let current = true;
+    void api.tourState().then(async ({ version: v, state }) => {
+      if (!current) return;
       version.current = v;
-      if (!state || !state.firstRunDone) {
-        start({ kind: "first-run" });
-        return;
-      }
-      const missed = state.lastSeenVersion ? missedEntries(state.lastSeenVersion, v) : [];
-      if (missed.length) start({ kind: "whats-new", entries: missed, markSeen: true });
-      else
-        void (async () => {
-          if (state.lastSeenVersion !== v) await api.tourStateSet({ ...state, firstRunDone: true, lastSeenVersion: v });
-          await offerCliTools(v);
-        })().catch(() => undefined);
+      const next = await launchOffer(v, state, async () => cliNeedsAttention(await api.cliToolsStatus()));
+      if (current && !acknowledged.current) setOffer(next);
     }).catch(() => undefined);
-  }, [repos, props.reposFailed]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Once per app version: offer the bundled command line tools when `pons`
-  // is missing or older, or the service isn't set up.
-  async function offerCliTools(v: string) {
-    try {
-      const { state } = await api.tourState();
-      if (!state || state.cliOfferedVersion === v) return;
-      if (!cliNeedsAttention(await api.cliToolsStatus())) return;
-      await api.tourStateSet({ ...state, cliOfferedVersion: v });
-      setActive((cur) => cur ?? { kind: "cli", inTour: false });
-    } catch {
-      /* not offered this time */
-    }
-  }
+    return () => { current = false; };
+  }, []);
 
   async function afterFirstRun() {
     restoreRoute();
@@ -112,12 +86,14 @@ export function TourHost(props: { repos: RepoEntry[] | null; reposFailed: boolea
     setActive(a);
   }
 
-  const markSeen = async () => {
+  const markSeen = async (cli = false) => {
+    acknowledged.current = true;
+    setOffer(null);
     try {
       const v = version.current ?? (await api.tourState()).version;
       version.current = v;
       const prev = (await api.tourState()).state;
-      await api.tourStateSet({ ...prev, firstRunDone: true, lastSeenVersion: v });
+      await api.tourStateSet(acknowledgeOffer(v, prev, cli));
     } catch {
       /* not remembered: the tour shows again next launch */
     }
@@ -134,7 +110,7 @@ export function TourHost(props: { repos: RepoEntry[] | null; reposFailed: boolea
     if (seen) void markSeen();
   };
 
-  const prepare = async (step: TourStep) => {
+  const prepare = async (step: TourStep, current: () => boolean) => {
     const place = step.place;
     if (!place) return;
     if (place.kind === "assets") {
@@ -153,7 +129,7 @@ export function TourHost(props: { repos: RepoEntry[] | null; reposFailed: boolea
     if (cur?.kind === "lane" && cur.repo === repo) return;
     const lanes = await api.lanes(repo).catch(() => []);
     const lane = lanes.find((l) => l.status === "open");
-    if (lane) go({ kind: "lane", repo, lane: lane.name });
+    if (lane && current()) go({ kind: "lane", repo, lane: lane.name });
   };
 
   const missingNote = (step: TourStep) =>
@@ -163,7 +139,23 @@ export function TourHost(props: { repos: RepoEntry[] | null; reposFailed: boolea
         ? "Add a project to see this part of the app."
         : "This part of the app isn't on screen right now.";
 
-  if (!active) return null;
+  if (!active) {
+    if (!offer || !props.slot) return null;
+    const cli = offer.kind === "cli";
+    const label = cli ? "Review CLI setup" : offer.kind === "first-run" ? "Take the tour" : "What’s new";
+    return createPortal(
+      <>
+        <button className="side-item" onClick={() => {
+          if (cli) void markSeen(true);
+          start(offer);
+        }}>
+          <span className="side-icon" aria-hidden>ⓘ</span>
+          <span className="grow">{label}</span>
+        </button>
+        <button className="btn ghost small" aria-label={`Dismiss ${label}`} onClick={() => void markSeen(cli)}>×</button>
+      </>, props.slot,
+    );
+  }
 
   if (active.kind === "first-run") {
     return (

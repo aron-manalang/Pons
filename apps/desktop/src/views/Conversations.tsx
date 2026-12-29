@@ -29,7 +29,7 @@ export function NewChat({ created, route }: { created: (thread: Conversation) =>
   };
   return (
     <div className="thread-new">
-      <button type="button" className="side-item repo-row" disabled={busy} onClick={create}>
+      <button type="button" data-tour="new-chat" className="side-item repo-row" disabled={busy} onClick={create}>
         <span className="side-icon"><PlusIcon /></span>New Chat
       </button>
       <ErrorBox error={error} />

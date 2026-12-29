@@ -89,6 +89,7 @@ export function App() {
   };
   const reloadAgents = () => { void agents.reload(); machineAgents.reload(); };
   const daemon = usePoll(() => api.daemon(), [], 10000);
+  const [tourSlot, setTourSlot] = useState<HTMLDivElement | null>(null);
   const [route, setRoute] = useState<Route | null>(loadRoute);
   const collapsed = useCollapsed();
   const sidebar = useSidebar();
@@ -165,7 +166,7 @@ export function App() {
     <div className={`app ${overlayTitleBar ? "overlay-titlebar" : ""} ${sidebar.hidden ? "sidebar-hidden" : ""}`}>
       <ConfirmHost />
       <ContextMenuHost />
-      <TourHost repos={repos.data} reposFailed={!!repos.error} route={route} go={go} />
+      <TourHost repos={repos.data} slot={tourSlot} route={route} go={go} />
       <UpdateToast />
       <DaemonBanner />
       <DiskGuardBanner />
@@ -251,6 +252,7 @@ export function App() {
             <span className="faint side-icon">▤</span>
             <span className="grow">Storage</span>
           </button>
+          <div ref={setTourSlot} className="tour-slot" />
           <HelpMenu />
           <SettingsMenu active={route?.kind === "settings"}
             open={(section) => go(section ? { kind: "settings", section, at: Date.now() } : { kind: "settings" })} />

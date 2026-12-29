@@ -5,8 +5,9 @@ import type { TourStep } from "./types";
 
 export const FIRST_RUN_STEPS: TourStep[] = [
   {
-    title: "Welcome to Pons",
-    text: "Pons is source control built for agents: every agent (and you) works in its own lane, Pons records everything on disk, and each change keeps who made it, why, and in which conversation. Your history stays plain git. This tour takes a minute; skip it any time and replay it from Help.",
+    title: "Start with New Chat",
+    text: "Ask a question or describe a task. Pons names the conversation from your first message. Connect a repository when you need one. Each chat keeps its own work and replies.",
+    anchor: "new-chat",
   },
   {
     title: "Projects",

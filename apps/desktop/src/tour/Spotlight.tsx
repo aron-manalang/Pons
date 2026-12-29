@@ -76,7 +76,7 @@ export function Spotlight(props: {
   steps: TourStep[];
   startAt?: number;
   /** Get the app to where a step's anchor lives (open a repo tab, a lane…). */
-  prepare: (step: TourStep) => Promise<void>;
+  prepare: (step: TourStep, current: () => boolean) => Promise<void>;
   onFinish: () => void;
   onSkip: () => void;
   finishLabel?: string;
@@ -101,7 +101,7 @@ export function Spotlight(props: {
     showSidebar();
     const anchor = step?.anchor;
     void (async () => {
-      if (step) await prepare(step).catch(() => undefined);
+      if (step) await prepare(step, () => alive).catch(() => undefined);
       if (!alive || !anchor) return;
       const started = Date.now();
       let scrolled = false;
