@@ -1355,6 +1355,17 @@ unknown subtrees, and rejects ambiguous ancestry. Visible page text remains
 untrusted and can contain personal data. This filter cannot authorize reads
 from a signed-in profile.
 
+The macOS read driver attaches to one host-selected disposable target for
+one lease. It matches both the request ID and flattened Chromium session.
+Each command accepts at most 128 intervening events and 8 MiB of replies.
+A read shares a ten-second deadline across frame lookup, accessibility
+capture and frame recheck. Navigation events invalidate the document even
+if the URL returns to its original value. A lost connection or mismatched
+reply ends the driver. Consent is checked before dispatch and again before
+returning content, without holding the owner lock during browser I/O.
+Only the test harness can inject a synthetic page. The driver exposes no
+navigation, arbitrary CDP commands, profile selection or agent tools.
+
 ## Testing agents
 
 Pons includes testing agents: agents whose job is to check a lane's change,

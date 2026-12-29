@@ -2,8 +2,12 @@
 //!
 //! The daemon owns the session and the mapping from an authenticated
 //! conversation/run to its lease. Neither leases nor owner decisions are
-//! agent-supplied wire data. No profile access, CDP transport or tools here.
+//! agent-supplied wire data. No profile access or agent tools here.
 
+#[cfg(target_os = "macos")]
+mod driver;
+#[cfg(target_os = "macos")]
+pub use driver::{Driver, DriverError};
 mod read;
 pub use read::{Document, PageItem, ReadError, ReadTicket};
 

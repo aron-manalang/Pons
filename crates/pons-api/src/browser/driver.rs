@@ -1,0 +1,257 @@
+//! Read-only driver for one trusted disposable target. No arbitrary CDP
+//! calls, execution contexts, or raw browser replies cross this boundary.
+use super::{Document, Lease, Operation, PageItem, ReadError, Review, Session};
+use pons_platform::process::browser::BrowserPipe;
+use serde_json::{Value, json};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum DriverError {
+    Disconnected,
+    Protocol,
+    Limit,
+    Read(ReadError),
+}
+
+use DriverError::{Disconnected, Limit, Protocol, Read};
+
+pub struct Driver {
+    pipe: BrowserPipe,
+    target: String,
+    session: Option<String>,
+    lease: Lease,
+    sequence: u64,
+    epoch: u64,
+    failed: bool,
+}
+
+fn field<'a>(value: &'a Value, key: &str) -> Result<&'a str, DriverError> {
+    value[key]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or(Protocol)
+}
+
+fn left(deadline: Instant) -> Result<Duration, DriverError> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+        .ok_or(Limit)
+}
+
+impl Driver {
+    /// Only the host selects the target, from a freshly isolated context.
+    /// The connection and its lease cannot be reassigned to a new run.
+    pub fn attach(pipe: BrowserPipe, target: String, lease: &Lease) -> Result<Self, DriverError> {
+        if target.is_empty() || target.len() > 256 {
+            return Err(Protocol);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut driver = Self {
+            pipe,
+            target,
+            session: None,
+            lease: lease.clone(),
+            sequence: 0,
+            epoch: 0,
+            failed: false,
+        };
+        let result = driver.call(
+            "Target.attachToTarget",
+            json!({"targetId":driver.target,"flatten":true}),
+            deadline,
+        )?;
+        driver.session = Some(field(&result, "sessionId")?.into());
+        driver.call("Page.enable", json!({}), deadline)?;
+        Ok(driver)
+    }
+
+    /// Hold the consent lock only for checks and projection. An owner can
+    /// revoke the lease while the browser is still producing a response.
+    pub fn read(
+        &mut self,
+        consent: &Mutex<Session>,
+        review: &Review,
+    ) -> Result<Vec<PageItem>, DriverError> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        consent
+            .lock()
+            .map_err(|_| Disconnected)?
+            .check(
+                &self.lease,
+                review,
+                review.origin(),
+                Operation::ReadRedacted,
+            )
+            .map_err(|e| Read(ReadError::Consent(e)))?;
+        let before = self.document(deadline)?;
+        let args = json!({"frameId":before.frame});
+        let ticket = consent
+            .lock()
+            .map_err(|_| Disconnected)?
+            .begin_read(&self.lease, review, before)
+            .map_err(Read)?;
+        let result = self.call("Accessibility.getFullAXTree", args, deadline)?;
+        let after = self.document(deadline)?;
+        let nodes = result["nodes"].as_array().ok_or(Protocol)?;
+        consent
+            .lock()
+            .map_err(|_| Disconnected)?
+            .finish_read(ticket, &after, nodes)
+            .map_err(Read)
+    }
+
+    fn document(&mut self, deadline: Instant) -> Result<Document, DriverError> {
+        let result = self.call("Page.getFrameTree", json!({}), deadline)?;
+        let frame = &result["frameTree"]["frame"];
+        if frame.get("parentId").is_some() || frame.get("unreachableUrl").is_some() {
+            return Err(Read(ReadError::WrongDocument));
+        }
+        Ok(Document {
+            target: self.target.clone(),
+            frame: field(frame, "id")?.into(),
+            loader: field(frame, "loaderId")?.into(),
+            epoch: self.epoch,
+            url: field(frame, "url")?.into(),
+            security_origin: field(frame, "securityOrigin")?.into(),
+        })
+    }
+
+    fn call(
+        &mut self,
+        method: &str,
+        params: Value,
+        deadline: Instant,
+    ) -> Result<Value, DriverError> {
+        if self.failed {
+            return Err(Disconnected);
+        }
+        self.failed = true;
+        self.sequence = self.sequence.checked_add(1).ok_or(Limit)?;
+        let mut request = json!({"id":self.sequence,"method":method,"params":params});
+        if let Some(session) = &self.session {
+            request["sessionId"] = json!(session);
+        }
+        self.pipe
+            .send(
+                &serde_json::to_vec(&request).map_err(|_| Protocol)?,
+                left(deadline)?,
+            )
+            .map_err(|_| Disconnected)?;
+        let mut budget = 8 * 1024 * 1024usize;
+        for _ in 0..=128 {
+            let bytes = self
+                .pipe
+                .receive(left(deadline)?)
+                .map_err(|_| Disconnected)?;
+            budget = budget.checked_sub(bytes.len()).ok_or(Limit)?;
+            if let Some(result) = response(&request, &bytes, &mut self.epoch)? {
+                self.failed = false;
+                return Ok(result);
+            }
+        }
+        Err(Limit)
+    }
+
+    pub fn close(mut self) -> Result<(), DriverError> {
+        if !self.failed {
+            let _ = self.pipe.send(
+                br#"{"id":0,"method":"Browser.close"}"#,
+                Duration::from_millis(250),
+            );
+        }
+        self.pipe.close().map_err(|_| Disconnected)
+    }
+}
+
+// Match the flattened target session as well as the message ID. Never
+// forward Chrome error strings, which can contain URLs or page data.
+fn response(request: &Value, bytes: &[u8], epoch: &mut u64) -> Result<Option<Value>, DriverError> {
+    let mut message: Value = serde_json::from_slice(bytes).map_err(|_| Protocol)?;
+    if message.get("sessionId") != request.get("sessionId") || message.get("error").is_some() {
+        return Err(Protocol);
+    }
+    if message.get("id").is_some() {
+        if message["id"] != request["id"]
+            || message.get("method").is_some()
+            || !message["result"].is_object()
+        {
+            return Err(Protocol);
+        }
+        return Ok(Some(message["result"].take()));
+    }
+    if !message["params"].is_object() || message.get("result").is_some() {
+        return Err(Protocol);
+    }
+    match field(&message, "method")? {
+        "Target.detachedFromTarget"
+        | "Inspector.detached"
+        | "Inspector.targetCrashed"
+        | "Target.targetCrashed" => return Err(Disconnected),
+        "Page.frameNavigated"
+        | "Page.navigatedWithinDocument"
+        | "Page.frameDetached"
+        | "Page.frameStartedNavigating"
+        | "Page.frameStartedLoading"
+        | "Page.documentOpened" => {
+            *epoch = epoch.checked_add(1).ok_or(Limit)?;
+        }
+        _ => {}
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn strict_matching_and_sanitized_errors() {
+        let request = json!({"id":4,"sessionId":"a"});
+        let parse =
+            |message: Value| response(&request, &serde_json::to_vec(&message).unwrap(), &mut 0);
+        assert_eq!(
+            parse(json!({"id":4,"sessionId":"a","result":{}})),
+            Ok(Some(json!({})))
+        );
+        for bad in [
+            json!({"id":3,"sessionId":"a","result":{}}),
+            json!({"id":4,"sessionId":"b","result":{}}),
+            json!({"id":4,"result":{}}),
+            json!({"id":4,"sessionId":"a","error":{"message":"private"}}),
+            json!({"id":4,"sessionId":"a","method":"Page.frameNavigated","result":{}}),
+            json!({"sessionId":"b","method":"Page.loadEventFired","params":{}}),
+            json!({"sessionId":"a","method":"Page.frameNavigated","params":null}),
+        ] {
+            assert_eq!(parse(bad), Err(Protocol));
+        }
+        assert_eq!(response(&request, b"partial", &mut 0), Err(Protocol));
+    }
+
+    #[test]
+    fn event_continuity_is_required_even_for_the_same_url() {
+        let request = json!({"id":1,"sessionId":"a"});
+        let mut epoch = 0;
+        for name in [
+            "Page.frameStartedNavigating",
+            "Page.navigatedWithinDocument",
+            "Page.frameNavigated",
+            "Page.documentOpened",
+            "Page.frameDetached",
+            "Page.loadEventFired",
+        ] {
+            let bytes =
+                serde_json::to_vec(&json!({"sessionId":"a","method":name,"params":{}})).unwrap();
+            assert_eq!(response(&request, &bytes, &mut epoch), Ok(None));
+        }
+        assert_eq!(epoch, 5);
+        assert_eq!(
+            response(
+                &request,
+                br#"{"sessionId":"a","method":"Inspector.detached","params":{}}"#,
+                &mut epoch
+            ),
+            Err(Disconnected)
+        );
+    }
+}
