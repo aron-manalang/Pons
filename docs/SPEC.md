@@ -2690,6 +2690,10 @@ through the project's Full setting. Pons checks both effective modes
 before creating the lane and again before spawning. A changed mode
 invalidates the proposal. The review explains which setting requires Ask
 or why Auto applies and that approval covers only this launch.
+The review also shows the owner’s Pons sandbox setting and distinguishes
+the Claude wrapper from Codex’s own sandbox. Changing this setting at a
+launch check invalidates the proposal. Before reserving a worker, the
+prepared wrapper must match the reviewed policy and platform support.
 The owner sees the effective mode, task, checkout
 and scope on a one-use approval along with the observed local Git HEAD.
 Delegation requires a readable revision. A different or unreadable HEAD

@@ -47,6 +47,7 @@ fn admit(root: &Path) -> Result<fs::File, String> {
 struct WorkerPolicy {
     conversation: ApprovalMode,
     project: ApprovalMode,
+    sandbox: bool,
 }
 
 impl WorkerPolicy {
@@ -61,17 +62,27 @@ impl WorkerPolicy {
         } else {
             None
         };
-        let default = if conversation.is_none() || project.is_none() {
-            pons_core::agent_settings::load(None)
-                .map_err(|_| "cannot verify default worker permissions")?
-                .approval_mode
-        } else {
-            ApprovalMode::Ask
-        };
+        let settings = pons_core::agent_settings::load(None)
+            .map_err(|_| "cannot verify owner worker settings")?;
         Ok(Self {
-            conversation: conversation.unwrap_or(default),
-            project: project.unwrap_or(default),
+            conversation: conversation.unwrap_or(settings.approval_mode),
+            project: project.unwrap_or(settings.approval_mode),
+            sandbox: settings.sandbox,
         })
+    }
+
+    fn expects_wrapper(self, agent: &str) -> bool {
+        agent == "claude" && self.sandbox && pons_platform::confine::SUPPORTED
+    }
+
+    fn sandbox_summary(self) -> &'static str {
+        if !self.sandbox {
+            "Pons sandbox off. Codex uses its own sandbox."
+        } else if pons_platform::confine::SUPPORTED {
+            "Pons sandbox on for Claude. Codex uses its own sandbox."
+        } else {
+            "Pons sandbox requested but unavailable here. Codex uses its own sandbox."
+        }
     }
 
     fn mode(self) -> ApprovalMode {
@@ -206,6 +217,15 @@ pub async fn start_worker(
 impl Launch {
     pub(crate) fn worker_mode(&self) -> ApprovalMode {
         self.policy.mode()
+    }
+
+    // Match the prepared command, even if the setting changed and changed
+    // back between policy checks while the sandbox was being built.
+    pub(crate) fn check_wrapper(&self, agent: &str, wrapped: bool) -> Result<(), String> {
+        if self.policy.expects_wrapper(agent) != wrapped {
+            return Err("worker sandbox changed. Request a fresh review before starting".into());
+        }
+        Ok(())
     }
 
     fn capture(repo: &Path, thread_id: &str) -> Result<Self, String> {
@@ -607,6 +627,7 @@ pub(in crate::chat) async fn delegate(
         .collect::<Vec<_>>()
         .join(" or ");
     let (mode, reason) = launch.policy.effective();
+    let sandbox = launch.policy.sandbox_summary();
     let mode = approval_mode_label(mode);
     let approval = approvals::ask(
         &approvals::RunContext::Chat {
@@ -616,7 +637,7 @@ pub(in crate::chat) async fn delegate(
             category: "tool".into(),
             tool: "pons_delegate".into(),
             summary: format!(
-                "Start one worker in {repo} with {mode} permissions. {reason} Approval covers this launch only. Eligible workers — {choices}. Observed local HEAD {revision}. The worker may edit {}. Requested task — {task}",
+                "Start one worker in {repo} with {mode} permissions. {reason} {sandbox} Approval covers this launch only. Eligible workers — {choices}. Observed local HEAD {revision}. The worker may edit {}. Requested task — {task}",
                 scope.join(", ")
             ),
             input: input.clone(),
@@ -718,6 +739,27 @@ mod tests {
     }
 
     #[test]
+    fn worker_review_distinguishes_the_pons_wrapper_from_codex_isolation() {
+        let off = WorkerPolicy {
+            conversation: ApprovalMode::Auto,
+            project: ApprovalMode::Auto,
+            sandbox: false,
+        };
+        let on = WorkerPolicy {
+            sandbox: true,
+            ..off
+        };
+        assert!(off != on);
+        assert_ne!(off.sandbox_summary(), on.sandbox_summary());
+        assert!(!off.expects_wrapper("claude"));
+        assert_eq!(
+            on.expects_wrapper("claude"),
+            pons_platform::confine::SUPPORTED
+        );
+        assert!(!off.expects_wrapper("codex") && !on.expects_wrapper("codex"));
+    }
+
+    #[test]
     fn worker_policy_never_inherits_full_or_exceeds_either_ask_setting() {
         use ApprovalMode::*;
         for conversation in [Ask, Auto, Full] {
@@ -725,6 +767,7 @@ mod tests {
                 let policy = WorkerPolicy {
                     conversation,
                     project,
+                    sandbox: false,
                 };
                 let (mode, reason) = policy.effective();
                 assert!(policy.rule().starts_with(approval_mode_label(mode)));

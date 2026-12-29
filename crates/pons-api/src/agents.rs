@@ -523,7 +523,7 @@ pub(crate) async fn start_bound(
             without_sandbox: options.without_sandbox,
         },
         None,
-        owner.map(|launch| launch.worker_mode()),
+        owner,
         || match owner {
             Some(owner) => owner.reserve(&view),
             None => Ok(None),
@@ -756,7 +756,7 @@ fn spawn_with_policy(
     needs: &[String],
     spec: SpawnSpec,
     resume: Option<&str>,
-    worker_mode: Option<ApprovalMode>,
+    owner: Option<&crate::chat::threads::Launch>,
     reserve: impl FnOnce() -> Result<Option<String>, String>,
 ) -> Result<AgentRun, String> {
     // Also check saved queues and follow-ups, before archiving an earlier run.
@@ -781,7 +781,9 @@ fn spawn_with_policy(
     let injection = agent_injection(&root, &actor, lane)?;
     let scope = lane_scope(view);
     // Conversation launches carry their reviewed mode through reservation.
-    let mode = worker_mode.unwrap_or_else(|| crate::chat::approval_mode(&root));
+    let mode = owner
+        .map(|launch| launch.worker_mode())
+        .unwrap_or_else(|| crate::chat::approval_mode(&root));
     let agent_name = if spec.agent == "claude" {
         "claude"
     } else {
@@ -852,6 +854,9 @@ fn spawn_with_policy(
     } else {
         None
     };
+    if let Some(owner) = owner {
+        owner.check_wrapper(agent_name, sandboxed.is_some())?;
+    }
     let approvals = spec.agent == "claude" && crate::chat::approvals::agent_approvals_enabled();
     if approvals {
         // Permission prompts go to Pons (#68): the policy allows lane work,
