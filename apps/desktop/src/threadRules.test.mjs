@@ -123,3 +123,21 @@ test("standalone and unique handoffs skip setup, cancellation and navigation nev
     assert.equal(calls, 1);
   }
 });
+
+test("direct sends clarify only host ambiguity and preserve the draft on cancellation", async () => {
+  const { submitWithCheckout } = await import("./threadRules.ts");
+  const registry = async () => [{name:"Atlas",path:"/one"}, {name:"Atlas",path:"/two"}];
+  const attempts = [];
+  const submit = async path => {
+    attempts.push(path);
+    if (!path) throw Error("Multiple repositories match. Connect the intended checkout first (/other).");
+    return {message_id: 7};
+  };
+  const send = choose => submitWithCheckout("thread", "request", "  Work on Atlas. Test", () => true, submit, registry, choose);
+  assert.equal(await send(async () => undefined), undefined);
+  assert.equal(await send(async () => "/other"), undefined);
+  assert.deepEqual(await send(async choices => choices[1]), {message_id: 7});
+  assert.deepEqual(attempts, [undefined, undefined, undefined, "/two"]);
+  await assert.rejects(submitWithCheckout("t","r","Work on Atlas", () => true,
+    async () => { throw Error("Already connected"); }, assert.fail, assert.fail), /Already connected/);
+});

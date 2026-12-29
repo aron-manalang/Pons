@@ -5,7 +5,7 @@ import type { Go, Route } from "../App";
 import { api, errorText, GENERAL_CHAT, type RepoEntry } from "../api";
 import { PlusIcon } from "../icons";
 import { matchesSearch } from "../sidebarAdd";
-import { acknowledge, conversationReads, requestKey, type Conversation } from "../threadRules";
+import { acknowledge, conversationReads, requestKey, submitWithCheckout, type Conversation } from "../threadRules";
 import { confirmDialog, ErrorBox, repoLabels } from "../ui";
 import { ChatPanel, type ChatSource } from "./ChatPanel";
 import { previewTurn, threadPolling, threadTimings } from "../threadPolling";
@@ -188,12 +188,15 @@ export function ConversationView({ thread, repos, reload, go }: {
         if (!alive.current) throw new Error("Conversation closed");
         return read(since);
       },
-      send: async (message) => {
+      send: async (message, _extras, checkout) => {
         const started = performance.now();
         const request_id = await requestKey(id, message);
         // The daemon resolves intent against the current authorized registry
         // in the same operation as send, including retries and handoffs.
-        const receipt = await api.threadSend({ op: "send", request_id, thread_id: id, message });
+        const receipt = await submitWithCheckout(id, request_id, message, checkout.active,
+          repo => api.threadSend({ op: "send", request_id, thread_id: id, message, ...(repo && { repo }) }),
+          api.repos, checkout.choose);
+        if (!receipt) return false;
         timings.acknowledged(receipt.message_id, started);
         acknowledge(id, request_id);
         active = true;

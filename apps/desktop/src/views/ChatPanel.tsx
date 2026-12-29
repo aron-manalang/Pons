@@ -56,7 +56,10 @@ export interface ChatSource<S extends ChatStatus = ChatStatus> {
   committed?: (entries: ChatEntry[], previewTurn?: number) => void;
   /** The first load, when opening also makes the session (the main chat's `chat_open`, #128). */
   open?: (opts: { limit: number }) => Promise<{ entries: ChatEntry[]; status: S }>;
-  send: (text: string, extras: SendExtras) => Promise<{ status: S } | void>;
+  send: (text: string, extras: SendExtras, checkout: {
+    active: () => boolean;
+    choose: (paths: string[]) => Promise<string | undefined>;
+  }) => Promise<{ status: S } | void | false>;
   /** Stop the running turn; `clearQueue` also drops queued messages. */
   stop: (clearQueue: boolean) => Promise<S | void>;
   /** Whether `stop` can drop the queue. */
@@ -250,20 +253,20 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
 
   // A late creation response must not steal focus after navigation.
   const selection = useRef(0);
-  const [picker, setPicker] = useState<{ paths: string[]; finish: (path?: string) => void } | null>(null);
+  const [picker, setPicker] = useState<{ direct: boolean; paths: string[]; finish: (path?: string) => void } | null>(null);
   const cancelPick = useRef<(() => void) | null>(null);
   useLayoutEffect(() => () => {
     selection.current++;
     cancelPick.current?.();
   }, [draftKey, reloadKey]);
-  const choose = (paths: string[]) => new Promise<string | undefined>(resolve => {
+  const choose = (paths: string[], direct = false) => new Promise<string | undefined>(resolve => {
     const finish = (path?: string) => {
       cancelPick.current = null;
       setPicker(null);
       resolve(path);
     };
     cancelPick.current = finish;
-    setPicker({ paths, finish });
+    setPicker({ direct, paths, finish });
   });
   const send = async (text: string, extras: SendExtras) => {
     setError(null);
@@ -283,7 +286,12 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
         if (generation === selection.current) go({ kind: "thread", id: child.thread_id });
         return true;
       }
-      const sent = await source.send(text, extras);
+      const generation = selection.current;
+      const sent = await source.send(text, extras, {
+        active: () => generation === selection.current,
+        choose: paths => choose(paths, true),
+      });
+      if (sent === false) return false;
       if (sent) setStatus(sent.status);
       return true;
     } catch (err) {
@@ -363,15 +371,15 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
                 }} />
             )}
             {picker && (
-              <dialog className="modal handoff-picker" aria-label="Choose a repository for the new chat"
+              <dialog className="modal handoff-picker" aria-label={picker.direct ? "Choose a repository for this chat" : "Choose a repository for the new chat"}
                 ref={node => {
                   if (!node || node.open) return;
                   node.showModal();
                   node.querySelector<HTMLButtonElement>("[data-cancel]")?.focus();
                 }}
                 onCancel={e => { e.preventDefault(); picker.finish(); }}>
-                <strong>Which checkout should the new chat use?</strong>
-                <p>This conversation stays as it is.</p>
+                <strong>Which checkout should {picker.direct ? "this chat" : "the new chat"} use?</strong>
+                <p>{picker.direct ? "Choosing a checkout connects it to this chat and sends your message." : "This conversation stays as it is."}</p>
                 {picker.paths.map(path => <button type="button" className="btn" key={path}
                   onClick={() => picker.finish(path)}><bdi dir="ltr">{path}</bdi></button>)}
                 <button type="button" className="btn ghost" data-cancel onClick={() => picker.finish()}>Cancel</button>

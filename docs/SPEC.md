@@ -2602,6 +2602,11 @@ API and verifies the resulting logs over MCP. A standalone chat accepts
 a later connection without changing its title. A unique name resolves
 directly. An ambiguous name creates no chat until the owner picks a path.
 Replaying that selection with the same request ID returns the same chat.
+For a direct desktop send, the same picker retries the original message
+and request ID in place with an explicit registered path. The daemon
+checks the name, authorization, checkout marker and existing binding
+before staging the connection with the message. Cancelling keeps the
+draft. A stale choice never falls back to a different checkout.
 The three briefs produce exactly three provider sessions, reported
 separately as `first_use_turns`. The source retains its own checkout and
 receives no message or reply from either new conversation.

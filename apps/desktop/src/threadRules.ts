@@ -68,7 +68,7 @@ export const conversationReads = readPositions();
 
 export type ThreadAction =
   | { op: "create"; request_id: string; message?: string; repo?: string }
-  | { op: "send"; thread_id: string; request_id: string; message: string }
+  | { op: "send"; repo?: string; thread_id: string; request_id: string; message: string }
   | { op: "rename"; thread_id: string; title: string }
   | { op: "connect"; thread_id: string; repo: string }
   | { op: "archive" | "restore"; thread_id: string };
@@ -106,8 +106,17 @@ export async function createHandoff(
   registry: () => Promise<{ name: string; path: string }[]>,
   choose: (paths: string[]) => Promise<string | undefined>,
 ): Promise<Conversation | undefined> {
+  return submitWithCheckout(scope, request_id, message, active,
+    repo => create({ op: "create", request_id, message, ...(repo && { repo }) }), registry, choose);
+}
+
+export async function submitWithCheckout<T>(
+  scope: string, request_id: string, message: string, active: () => boolean,
+  submit: (repo?: string) => Promise<T>,
+  registry: () => Promise<{ name: string; path: string }[]>,
+  choose: (paths: string[]) => Promise<string | undefined>,
+): Promise<T | undefined> {
   const storage = `pons.request:${scope}`;
-  const operation = { op: "create" as const, request_id, message };
   const digest = async (path: string) => Array.from(new Uint8Array(
     await crypto.subtle.digest("SHA-256", new TextEncoder().encode(path)),
   )).join(".");
@@ -116,16 +125,16 @@ export async function createHandoff(
     const prior = JSON.parse(sessionStorage.getItem(storage) ?? "null");
     if (prior?.id === request_id) saved = prior.checkout;
   } catch { /* session storage is optional */ }
-  const paths = () => matchingCheckouts(message, registry);
+  const paths = () => matchingCheckouts(message.trim(), registry);
   if (!active()) return;
   if (saved) {
     for (const path of await paths()) {
-      if (await digest(path) === saved && active()) return create({ ...operation, repo: path });
+      if (await digest(path) === saved && active()) return submit(path);
     }
-    throw new Error("The selected checkout is no longer available. Check Recents before starting another chat.");
+    throw new Error("The selected checkout is no longer available. Check Recents before retrying.");
   }
   try {
-    return await create(operation);
+    return await submit();
   } catch (err) {
     if (!needsCheckout(err)) throw err;
     const choices = await paths();
@@ -139,6 +148,6 @@ export async function createHandoff(
       const prior = JSON.parse(sessionStorage.getItem(storage) ?? "null");
       if (prior?.id === request_id) sessionStorage.setItem(storage, JSON.stringify({ ...prior, checkout }));
     } catch { /* same storage policy as requestKey */ }
-    return create({ ...operation, repo });
+    return submit(repo);
   }
 }

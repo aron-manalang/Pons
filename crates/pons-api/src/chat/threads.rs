@@ -72,6 +72,8 @@ pub enum Operation {
         cursor: Option<String>,
     },
     Send {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
         thread_id: String,
         request_id: String,
         message: String,
@@ -963,6 +965,7 @@ pub fn dispatch(
             );
         }
         Operation::Send {
+            repo: chosen,
             message,
             request_id,
             ..
@@ -992,7 +995,11 @@ pub fn dispatch(
             let digest = fingerprint(text);
             let (id, _) = update(&root, |chat| {
                 if let Some((original, id)) = chat.state.thread_receipts.get(&key) {
-                    if original != &digest {
+                    if original != &digest
+                        || chosen
+                            .as_ref()
+                            .is_some_and(|path| records[index].thread.repo.as_ref() != Some(path))
+                    {
                         return Err("message request ID already used".into());
                     }
                     return Ok(*id);
@@ -1010,7 +1017,30 @@ pub fn dispatch(
                 {
                     return Err("The connected GitHub target changed or is unavailable. Start a new chat to use another checkout.".into());
                 }
-                let repo = work_target(text, record.thread.repo.as_deref(), authorized)?;
+                let repo = if let Some(path) = chosen.as_deref() {
+                    // An explicit choice must never fall back to another match.
+                    if record.thread.repo.as_deref().is_some_and(|old| old != path) {
+                        return Err("This conversation already uses another checkout.".into());
+                    }
+                    let name = requested_target(text)
+                        .filter(|name| !name.contains('/'))
+                        .ok_or("Expected a named project request.")?;
+                    if !authorized(path)
+                        || registered(path)? != path
+                        || !registry::list()
+                            .map_err(|_| "cannot read repository registry")?
+                            .iter()
+                            .any(|r| r.path == path && r.name.eq_ignore_ascii_case(name))
+                        || !has_checkout_marker(Path::new(path))
+                    {
+                        return Err(
+                            "The selected checkout is unavailable or no longer matches.".into()
+                        );
+                    }
+                    Some(path.to_owned())
+                } else {
+                    work_target(text, record.thread.repo.as_deref(), authorized)?
+                };
                 selection::select(chat, &root, &options, &from)?;
                 let (id, _) = send_in(chat, &options, &from, vec![])?;
                 let title = record.first_title(id, text);
@@ -1986,6 +2016,7 @@ mod tests {
         assert!(serve(open.clone()).unwrap()["thread"]["repo"].is_null());
         assert!(read().last().unwrap().pending_send.is_none());
         let send = Operation::Send {
+            repo: None,
             thread_id,
             request_id,
             message: message.into(),
@@ -2153,6 +2184,7 @@ mod tests {
         .unwrap();
         let id = blank["thread_id"].as_str().unwrap().to_owned();
         let send = Operation::Send {
+            repo: None,
             thread_id: id.clone(),
             request_id: new_session_id(),
             message: "I want to work on UniqueFixture. Improve the chat layout.".into(),
@@ -2192,6 +2224,50 @@ mod tests {
         );
         assert_eq!(work_target(msg, Some(&path), &|_| true).unwrap(), None);
         assert!(work_target(msg, Some("/other"), &|_| true).is_err());
+        let blank = serve(Operation::Create {
+            request_id: new_session_id(),
+            message: None,
+            repo: None,
+        })
+        .unwrap();
+        let thread_id = blank["thread_id"].as_str().unwrap().to_string();
+        let request_id = new_session_id();
+        let submit = |repo: Option<&str>, text: &str, allow: bool| {
+            dispatch(
+                Operation::Send {
+                    thread_id: thread_id.clone(),
+                    request_id: request_id.clone(),
+                    message: text.into(),
+                    repo: repo.map(str::to_owned),
+                },
+                Some(&|_| {}),
+                None,
+                &|_| allow,
+            )
+        };
+        assert!(
+            submit(None, msg, true)
+                .unwrap_err()
+                .contains("Multiple repositories")
+        );
+        assert!(submit(Some(&offline), msg, true).is_err());
+        assert!(submit(Some(&path), msg, false).is_err());
+        assert!(submit(Some(&path), "Work on other/UniqueFixture", true).is_err());
+        assert!(submit(Some(&path), "Work on Another", true).is_err());
+        let open = || {
+            serve(Operation::Open {
+                thread_id: thread_id.clone(),
+                since: None,
+            })
+            .unwrap()
+        };
+        assert!(open()["thread"]["repo"].is_null());
+        let receipt = submit(Some(&path), msg, true).unwrap();
+        assert_eq!(submit(Some(&path), msg, true).unwrap(), receipt);
+        assert_eq!(submit(None, msg, true).unwrap(), receipt);
+        assert!(submit(Some(&offline), msg, true).is_err());
+        assert_eq!(open()["thread"]["repo"], path);
+        assert_eq!(open()["log"]["entries"].as_array().unwrap().len(), 1);
         registry::remove(&a_path).unwrap();
         registry::remove(&b_path).unwrap();
     }
