@@ -182,6 +182,8 @@ fn check_guidance(root: &Path) {
             "expected result",
             "Each worker requires owner approval",
             "op project_check",
+            "op propose_decision",
+            "leave the question on the card",
         ] {
             assert!(prompt.contains(phrase), "missing {phrase}");
         }

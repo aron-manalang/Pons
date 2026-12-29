@@ -412,6 +412,15 @@ pub fn list(root: &Path, all: bool) -> Vec<Decision> {
 /// Record decisions atomically. A named caller retrying the same open
 /// request gets its original card, including its revision and evidence cutoff.
 pub fn add(root: &Path, new: &[NewDecision], by: Option<&str>) -> Result<Vec<Decision>, String> {
+    add_guarded(root, new, by, |_, _| Ok(()))
+}
+
+pub(super) fn add_guarded(
+    root: &Path,
+    new: &[NewDecision],
+    by: Option<&str>,
+    guard: impl FnOnce(&ChatState, &[NewDecision]) -> Result<(), String>,
+) -> Result<Vec<Decision>, String> {
     if new.is_empty() {
         return Err("give at least one decision".into());
     }
@@ -420,6 +429,7 @@ pub fn add(root: &Path, new: &[NewDecision], by: Option<&str>) -> Result<Vec<Dec
         .map(NewDecision::checked)
         .collect::<Result<_, _>>()?;
     let (added, _) = update(root, |chat| {
+        guard(&chat.state, &new)?;
         let mut added = Vec::new();
         let mut seen = HashSet::new();
         for ask in new {

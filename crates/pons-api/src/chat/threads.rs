@@ -2,7 +2,9 @@
 //! Repository association is metadata, never the storage key or a permission.
 use super::*;
 mod dispatch;
+mod proposal;
 pub(super) use dispatch::{delegate, project_check};
+pub(super) use proposal::propose_decision;
 mod inbox;
 pub use inbox::DecisionReply;
 mod repair;

@@ -35,6 +35,15 @@ def turn(row, session, server):
     def send(kind, **fields):
         emit(kind, session_id=session, parent_tool_use_id=None, **fields)
 
+    if "My answer: 30 days" in row:
+        assert "How long should we keep logs?" in row
+        send("system", subtype="init", model="fixture")
+        send("user", uuid=json.loads(row)["uuid"], isReplay=True,
+             message={"role": "user", "content": "ack"})
+        send("assistant", message={"role": "assistant", "content": [{"type": "text", "text": "Noted."}]})
+        send("result", subtype="success", is_error=False, result="Noted.",
+             usage={"input_tokens": 1, "output_tokens": 1})
+        return
     if "FIRST_USE" in row:
         with (HOME / "first-turns").open("a") as out:
             print(session, file=out)
@@ -45,13 +54,14 @@ def turn(row, session, server):
         send("result", subtype="success", is_error=False, result="Ready.",
              usage={"input_tokens": 1, "output_tokens": 1})
         return
+    decision = "CHECK_D" in row
     owner = "CHECK_A" in row
     casual = "CHECK_C" in row
-    assert sum([owner, "CHECK_B" in row, casual]) == 1
+    assert sum([owner, "CHECK_B" in row, casual, decision]) == 1
     if casual:
         assert str(HOME / "repo") not in row and "WORKER_RESULT_" not in row
     with (HOME / "turns").open("a") as out:
-        print("a" if owner else "c" if casual else "b", file=out)
+        print("d" if decision else "a" if owner else "c" if casual else "b", file=out)
     send("system", subtype="init", model="fixture")
     send("user", uuid=json.loads(row)["uuid"], isReplay=True,
          message={"role": "user", "content": "ack"})
@@ -75,7 +85,27 @@ def turn(row, session, server):
         call("initialize", protocolVersion="2025-06-18", capabilities={},
              clientInfo={"name": "combined", "version": "1"})
         call("notifications/initialized")
-        if owner:
+        if decision:
+            tools = call("tools/list")["tools"]
+            assert [t["name"] for t in tools] == ["pons_chat_threads"]
+            assert "propose_decision" in tools[0]["inputSchema"]["properties"]["op"]["enum"]
+            proposal = dict(op="propose_decision", question="How long should we keep logs?",
+                            options=[dict(label="30 days", description="Limits storage."),
+                                     dict(label="90 days", description="Extends investigations.")],
+                            recommended="30 days", reason="Covers the review window.")
+            for bad in [dict(proposal, thread_id="other"), dict(proposal, by="human:owner"),
+                        dict(proposal, options=[dict(o, allow=True) for o in proposal["options"]]),
+                        dict(proposal, recommended="1"), dict(proposal, reason=" "),
+                        dict(op="resolve_decision", id=1, reply={"kind": "dismiss"})]:
+                assert call("tools/call", name="pons_chat_threads", arguments=bad)["isError"]
+            assert thread(op="snapshot")["pending_decisions"] == 0
+            for _ in range(2):
+                assert thread(**proposal) == {"status": "pending"}
+            assert call("tools/call", name="pons_chat_threads",
+                        arguments=dict(proposal, question="Another choice?"))["isError"]
+            assert thread(op="snapshot")["pending_decisions"] == 1
+            phrase = "I left the retention choice on the card."
+        elif owner:
             for name in ("one", "two"):
                 result = thread(op="delegate", task="Check " + name, scope=[name + ".rs"])
                 assert result["status"] == "started"
@@ -130,7 +160,7 @@ if __name__ == "__main__":
         elif os.environ.get("PONS_LANE"):
             worker(os.environ["PONS_LANE"])
         else:
-            session_id = sys.argv[sys.argv.index("--session-id") + 1]
+            session_id = sys.argv[sys.argv.index("--resume" if "--resume" in sys.argv else "--session-id") + 1]
             config = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])
             for line in sys.stdin:
                 turn(line, session_id, config["mcpServers"]["pons"])

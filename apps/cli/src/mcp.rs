@@ -6434,8 +6434,14 @@ impl ServerHandler for PonsMcp {
             if matches!(&self.enforcement, Some(Ok(_))) {
                 tools.push(serde_json::from_value(serde_json::json!({
                     "name":"pons_chat_threads",
-                    "description":"Snapshot this conversation, use project_check for the linked local HEAD, cached CI for that revision and worker permissions without launching a worker, or request one owner-approved coding worker in the linked project. Delegate takes a task and an exclusive scope of relative file paths. No history transfer.",
-                    "inputSchema":{"type":"object","properties":{"op":{"type":"string","enum":["snapshot","project_check","delegate"]},"expected_revision":{"type":"string","pattern":"^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"},"task":{"type":"string","maxLength":1200},"scope":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string"}},"cursor":{"type":"string","pattern":"^[0-9a-f]{64}$"}},"required":["op"],"additionalProperties":false}
+                    "description":"Propose one nonblocking owner choice with propose_decision, question, 2-4 options with consequences, recommended label and reason. Never asks for tool permission. Snapshot this conversation, use project_check for the linked local HEAD, cached CI for that revision and worker permissions without launching a worker, or request one owner-approved coding worker in the linked project. Delegate takes a task and an exclusive scope of relative file paths. No history transfer.",
+                    "inputSchema":{"type":"object","properties":{"op":{"type":"string","enum":["snapshot","project_check","delegate","propose_decision"]},
+                        "question":{"type":"string","maxLength":400},
+                        "options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{
+                            "label":{"type":"string","maxLength":80},"description":{"type":"string","maxLength":400}},
+                            "required":["label","description"],"additionalProperties":false}},
+                        "recommended":{"type":"string","maxLength":80},"reason":{"type":"string","maxLength":400},
+                        "expected_revision":{"type":"string","pattern":"^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$"},"task":{"type":"string","maxLength":1200},"scope":{"type":"array","minItems":1,"maxItems":8,"items":{"type":"string"}},"cursor":{"type":"string","pattern":"^[0-9a-f]{64}$"}},"required":["op"],"additionalProperties":false}
                 })).map_err(|_| McpError::internal_error("invalid snapshot schema",None))?);
             }
         } else {
@@ -6480,6 +6486,12 @@ impl ServerHandler for PonsMcp {
                                 .delegate(serde_json::Value::Object(
                                     request.arguments.clone().unwrap_or_default(),
                                 ))
+                                .await
+                        } else if let Some(args) = request.arguments.as_ref().filter(|args| {
+                            args.get("op").and_then(|v| v.as_str()) == Some("propose_decision")
+                        }) {
+                            policy
+                                .propose_decision(serde_json::Value::Object(args.clone()))
                                 .await
                         } else if let Some(args) = request.arguments.as_ref().filter(|args| {
                             args.get("op").and_then(|v| v.as_str()) == Some("project_check")

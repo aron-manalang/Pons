@@ -323,6 +323,16 @@ impl Enforcement {
         super::threads::delegate(&self.root, &self.session, input).await
     }
 
+    pub async fn propose_decision(&self, input: Value) -> Result<Value, String> {
+        let (caller, cancelled) = current_waiter().ok_or("missing enforced caller")?;
+        if caller.root != self.root || caller.session != self.session || caller.actor != self.actor
+        {
+            return Err("conversation caller changed".into());
+        }
+        super::threads::propose_decision(&self.root, &self.session, &self.actor, input, cancelled)
+            .await
+    }
+
     pub async fn project_check(&self, expected: Option<&str>) -> Result<Value, String> {
         super::threads::project_check(&self.root, &self.session, expected).await
     }

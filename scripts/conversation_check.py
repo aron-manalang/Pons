@@ -132,11 +132,50 @@ def exercise(home, mcp, client):
     assert (home / "ended-burst").exists()
     assert sorted((home / "turns").read_text().splitlines()) == ["a", "b", "c"]
     sessions = first_use(home, client, thread, until)
+    # Exercise the enforced model route, then the paired owner route. A
+    # clarification and a dismissal must never start another provider turn.
+    d = client(dict(op="create", request_id="retention",
+                    message="CHECK_D Investigate failing tests and ask about log retention."))["result"]["thread_id"]
+    until(lambda: any(e["kind"] == "turn_end" for e in log(d)["entries"]))
+    view = log(d)
+    card, = view["status"]["decisions"]
+    assert card["recommended"] == "30 days" and card["question"] == "How long should we keep logs?"
+    assert not view["status"].get("approvals") and not workers(d)
+    assert [e["text"] for e in view["entries"] if e["kind"] == "assistant"] == [
+        "I left the retention choice on the card."]
+    assert not log(c)["status"].get("decisions")
+    resolve = dict(op="resolve_decision", thread_id=d, id=card["id"],
+                   receipt=card["thread_decision"]["receipt"], reply=dict(kind="dismiss"))
+    assert client(dict(resolve, thread_id=c)).get("error")
+    clarify = dict(resolve, reply=dict(kind="clarify", question="Why?", request_id="why"))
+    for _ in range(2):
+        assert client(clarify)["result"]["decision"]["state"] == "open"
+    assert log(d)["status"]["decisions"] == [card]
+    assert client(resolve)["result"]["decision"]["state"] == "dismissed"
+    assert client(resolve).get("error")
+    assert not log(d)["status"].get("decisions")
+    assert (home / "turns").read_text().splitlines().count("d") == 1
+    linked = client(dict(op="create", request_id="linked-retention", repo=root,
+                         message="CHECK_D Review retention in this project."))["result"]["thread_id"]
+    until(lambda: any(e["kind"] == "turn_end" for e in log(linked)["entries"]))
+    second, = log(linked)["status"]["decisions"]
+    assert second["id"] == card["id"]
+    assert client(dict(resolve, thread_id=linked)).get("error")
+    answer = dict(resolve, thread_id=linked, receipt=second["thread_decision"]["receipt"],
+                  reply=dict(kind="option", label="30 days"))
+    assert client(answer)["result"]["decision"]["state"] == "answered"
+    assert client(answer).get("error")
+    until(lambda: sum(e["kind"] == "turn_end" for e in log(linked)["entries"]) == 2)
+    answered = log(linked)
+    assert not answered["status"].get("decisions") and not workers(linked)
+    assert sum(e["kind"] == "user" for e in answered["entries"]) == 2
+    assert [e["text"] for e in answered["entries"] if e["kind"] == "assistant"][-1] == "Noted."
+    assert "My answer" not in str(log(d))
     timings = [round((t - start) * 1000, 1) for t in (ack, preview, complete)]
     print(json.dumps(dict(ack_ms=timings[0], preview_ms=timings[1], complete_ms=timings[2],
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
                           casual_preview_ms=round((casual_preview - casual_start) * 1000, 1),
-                          turns=3, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
+                          turns=3, decision_turns=3, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 
 
 def first_use(home, client, thread, until):

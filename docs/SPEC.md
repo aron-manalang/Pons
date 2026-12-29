@@ -2341,8 +2341,17 @@ workspace and conveys no grants. List discovers existing General and
 registered project histories in place. Legacy runners, decisions, watches
 and sessions keep their existing roots. Agent runs and repository tokens cannot browse the catalog.
 An independent chat with a bound MCP server sees only
-`pons_chat_threads` with `op=snapshot` or `op=delegate`. Neither
-accepts a thread selector.
+`pons_chat_threads` with `snapshot`, `project_check`, `delegate` or
+`propose_decision`. None accepts a thread selector.
+A decision proposal needs a question, two to four options with consequences,
+a recommended label and a reason. The host requires an owner message among
+the active turn inputs in the latest 512 transcript entries. A queued message
+cannot qualify an event-only turn. Archived chats and holds reject proposals.
+The session, turn and decision policy are rechecked under the chat lock.
+An exact retry reuses the pending card. A different pending choice or a
+card already closed from this turn prevents another proposal. The only
+success response is pending. The model cannot obtain the owner receipt,
+answer, dismiss, grant permission or start a worker through this operation.
 The current session and running turn must still match. A live Claude
 tool call arriving before the daemon records the replay may wait up to
 600 ms for the same process, session and already-sent batch. A different
