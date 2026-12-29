@@ -1,12 +1,5 @@
-import { callKey, routine } from "../../../packages/pons-client/src/turnActivity.ts";
+export { taskProgress, transcriptActivity } from "../../../packages/pons-client/src/turnActivity.ts";
 import type { ChatEntry } from "@pons/client";
-
-/** Standalone running transitions belong in Activity. Keep terminal, mixed
- * and unknown events in the transcript, even if they mention progress. */
-export function taskProgress(entry: ChatEntry): boolean {
-  return entry.kind === "event" && entry.source === "task_progress" && entry.turn === undefined
-    && /^Task t\d+ (sub-tasks|coder|tester|reviewer) running$/.test(entry.text);
-}
 
 /** Local transcript summaries. Never interpret a successful launch as a completed assignment. */
 export interface Activity {
@@ -110,59 +103,4 @@ export function stepSummary(calls: Activity[], notes: string[]): string {
   const tests = notes.join("\n").match(/^\s*\d+ (?:tests? )?(?:passed|failed)(?:, \d+ (?:passed|failed|skipped))*\.?\s*$/gim)?.at(-1)?.trim();
   const files = counts.length ? "Files · " + counts.join(", ") : "";
   return [files || (calls.length ? calls.length + " tool steps" : "Agent activity"), tests].filter(Boolean).join(" · ");
-}
-
-type EventEntry = Extract<ChatEntry, { kind: "event" }>;
-
-/** Fold only complete event-only turns. Never infer the input from a
- * turn_input at the beginning of a truncated history page. */
-export function transcriptActivity(entries: ChatEntry[]) {
-  const results = new Map<string, Extract<ChatEntry, { kind: "tool_result" }>>();
-  const calls = new Set<string>();
-  const events = new Map<number, EventEntry>();
-  const pending = new Map<number, Set<string>>();
-  const inputs = new Map<number, number[]>();
-  const visible = new Set<number>();
-  const quiet = new Map<number, EventEntry[]>();
-  const folded = new Set<number>();
-  for (const e of entries) {
-    if (e.kind === "event" && routine(e) && !taskProgress(e)) events.set(e.seq, e);
-    if (e.kind === "tool_result") results.set(callKey(e), e);
-    if (e.kind === "tool_call") calls.add(callKey(e));
-    const turn = e.turn;
-    if (turn === undefined) continue;
-    switch (e.kind) {
-      case "turn_start":
-        if (!e.messages?.length) visible.add(turn);
-        inputs.set(turn, [...(e.messages ?? [])]);
-        break;
-      case "turn_input":
-        if (!e.messages?.length) visible.add(turn);
-        else inputs.get(turn)?.push(...e.messages);
-        break;
-      case "tool_result":
-        if (e.is_error || !pending.get(turn)?.delete(e.id)) visible.add(turn);
-        break;
-      case "tool_call": {
-        const ids = pending.get(turn) ?? new Set<string>();
-        ids.add(e.id);
-        pending.set(turn, ids);
-        break;
-      }
-      case "assistant":
-        if (e.text.trim()) visible.add(turn);
-        break;
-      case "turn_end": {
-        const ids = inputs.get(turn);
-        if (visible.has(turn) || pending.get(turn)?.size || e.exit_code !== 0 || e.stopped || e.error || e.result?.trim()
-            || !ids?.length || !ids.every(id => events.has(id))) break;
-        quiet.set(turn, ids.map(id => events.get(id)!));
-        for (const id of ids) folded.add(id);
-        break;
-      }
-      default:
-        visible.add(turn);
-    }
-  }
-  return { results, calls, quiet, folded };
 }

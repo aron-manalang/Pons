@@ -88,3 +88,27 @@ test('verified task progress stays in the activity panel on stream and replay', 
     assert.deepEqual(panel.slice(0, updates.length), updates);
   }
 });
+
+test('a turn keeps its event visible when no group will render it', () => {
+  for (const entries of [[event, start], [event, start, answer, end],
+    [event, start, { ...end, stopped: true }], [event, start, { ...end, exit_code: 1 }]]) {
+    const view = turnActivity(entries);
+    assert.ok(!view.hidden.has(event.seq));
+    assert.ok(!view.hidden.has(end.seq));
+  }
+  const complete = turnActivity([event, start, call, result, end]);
+  assert.ok(complete.hidden.has(event.seq));
+  assert.equal(complete.groups.get(start.seq).quiet, end);
+});
+
+test('partial inputs, pending tools and action cards cannot be labelled quiet', () => {
+  const injection = { ...start, kind: 'turn_input' };
+  for (const middle of [[injection], [start, call], [start, result],
+    [start, { ...injection, messages: [] }], [start, { ...injection, messages: [9] }],
+    ...['approval_request', 'connector_sign_in', 'notice', 'secret_request'].map(kind =>
+      [start, { kind, seq: 6, turn: 4 }])]) {
+    const view = turnActivity([event, ...middle, end]);
+    assert.ok(!view.hidden.has(end.seq));
+    assert.ok(!view.groups.get(2)?.quiet);
+  }
+});

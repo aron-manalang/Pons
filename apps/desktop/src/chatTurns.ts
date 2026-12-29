@@ -1,10 +1,9 @@
-import { callKey, routine } from "../../../packages/pons-client/src/turnActivity.ts";
+import { callKey, taskProgress, transcriptActivity } from "../../../packages/pons-client/src/turnActivity.ts";
 export { callKey };
 import type { ChatEntry, ChatStatus } from "./api";
 
 type Event = Extract<ChatEntry, { kind: "event" }>;
 type Call = Extract<ChatEntry, { kind: "tool_call" }>;
-type Result = Extract<ChatEntry, { kind: "tool_result" }>;
 type End = Extract<ChatEntry, { kind: "turn_end" }>;
 
 export interface Activity {
@@ -20,38 +19,22 @@ function completed(end: End): boolean {
 /** Derive rows from the persisted transcript, including partial history.
  * Index once per update, independent of the order tools finish in. */
 export function turnActivity(entries: ChatEntry[]) {
-  const results = new Map<string, Result>();
-  const calls = new Set<string>();
-  const events = new Map<number, Event>();
+  const { results, calls, events, quiet } = transcriptActivity(entries);
   const spoke = new Set<number>();
   const hidden = new Set<number>();
   const groups = new Map<number, Activity>();
   const byTurn = new Map<number, Activity>();
-  const inputs = new Map<number, number[]>();
   const ends = new Map<number, End>();
-  const problems = new Set<number>();
   const latestText = new Map<number, string>();
   for (const e of entries) {
-    if (e.kind === "tool_result") results.set(callKey(e), e);
-    if (e.kind === "tool_call") calls.add(callKey(e));
-    if (e.kind === "event" && routine(e)) {
-      events.set(e.seq, e);
-      // Panel-only entries never get turn_start or turn_input.
-      hidden.add(e.seq);
-    }
+    if (taskProgress(e) || events.has(e.seq)) hidden.add(e.seq);
     if (e.turn === undefined) continue;
-    if (e.kind === "turn_start" || e.kind === "turn_input") {
-      const messages = inputs.get(e.turn) ?? [];
-      messages.push(...(e.messages ?? []));
-      inputs.set(e.turn, messages);
-    }
     if (e.kind === "turn_end") ends.set(e.turn, e);
     if (e.kind === "assistant" && e.text.trim()) {
       spoke.add(e.turn);
       if (latestText.get(e.turn) === e.text) hidden.add(e.seq);
       latestText.set(e.turn, e.text);
     }
-    if (e.kind === "tool_result" && e.is_error) problems.add(e.turn);
   }
   for (const e of entries) {
     if (e.kind === "tool_result" && calls.has(callKey(e))) hidden.add(e.seq);
@@ -74,9 +57,12 @@ export function turnActivity(entries: ChatEntry[]) {
   }
   for (const [turn, group] of byTurn) {
     const end = ends.get(turn);
-    const messages = inputs.get(turn);
-    if (end && completed(end) && !end.result?.trim() && !spoke.has(turn) && !problems.has(turn)
-        && messages?.length && messages.every((id) => events.has(id))) {
+    // Standalone updates stay in Activity. Once a turn takes an event,
+    // show its context even if there is no WorkGroup to render it.
+    if (!group.calls.length && !quiet.has(turn)) {
+      for (const event of group.events) hidden.delete(event.seq);
+    }
+    if (end && quiet.has(turn)) {
       group.quiet = end;
       hidden.add(end.seq);
     }

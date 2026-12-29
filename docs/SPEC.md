@@ -2524,10 +2524,12 @@ correlates the answer to a single submitted message and suppresses mixed
 turns. Later requests can use conversation history. Archive stops sends.
 
 Desktop groups routine tools and successful events into one expandable
-row per turn. Phones collapse a completed event-only turn with no reply
+row per turn. Standalone routine updates stay in Activity. Once a turn
+consumes an event, desktop shows its context even when there is no group.
+Both clients collapse a completed event-only turn with no reply
 into one expandable row including its events, tool details, time and cost.
-Missing inputs, owner messages, errors and actionable cards keep their
-normal rows. Both clients match tool responses by turn and call ID.
+Missing inputs, unmatched tools, owner messages, errors and actionable
+cards prevent quiet handling. Both clients match tool responses by turn and call ID.
 Failures and actionable cards stay visible. Local follow-ups
 can fill an empty draft without sending it. Approval waiters check the
 original caller, action and target before accepting an answer. One-use
