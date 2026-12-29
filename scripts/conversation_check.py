@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """macOS combined check for #300. Supply the directory containing pons and ponsd."""
+import argparse
 import hashlib
 import http.client
 import json
@@ -27,7 +28,7 @@ def paired(port, token, operation):
         connection.close()
 
 
-def exercise(home, mcp, client):
+def exercise(home, mcp, client, replay):
     def until(predicate):
         end = time.monotonic() + 15
         while time.monotonic() < end:
@@ -54,6 +55,17 @@ def exercise(home, mcp, client):
          clientInfo={"name": "owner", "version": "1"})
     print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=mcp.stdin, flush=True)
     root = str(home / "repo")
+    def workers(t):
+        return thread("snapshot", thread_id=t)["workers"]
+
+    def log(t):
+        return client(dict(op="open", thread_id=t))["result"]["log"]
+
+    if replay:
+        matrix = permission_matrix(home, root, thread, client, log, workers, until, replay)
+        print(json.dumps(dict(permissions=matrix)), flush=True)
+        return
+
     a, b = [thread("create", repo=root, request_id=k)["thread_id"] for k in ("a", "b")]
     c = thread("create", request_id="c")["thread_id"]
     assert len({a, b, c}) == 3
@@ -74,12 +86,6 @@ def exercise(home, mcp, client):
     assert thread("checkpoint", thread_id=b)["worker_mode"] == "Ask"
     assert not thread("waiting", thread_id=a)["approvals"]
     assert not list(home.glob("*.started"))
-
-    def workers(t):
-        return thread("snapshot", thread_id=t)["workers"]
-
-    def log(t):
-        return client(dict(op="open", thread_id=t))["result"]["log"]
 
     thread("send", thread_id=a, request_id="a1", message="CHECK_A Run two independent checks.")
     for index, name in enumerate(("one", "two")):
@@ -191,8 +197,14 @@ def exercise(home, mcp, client):
                           turns=3, decision_turns=3, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 
 
-def permission_matrix(home, root, thread, client, log, workers, until):
+def permission_matrix(home, root, thread, client, log, workers, until, replay=None):
     """Run identical scripted operations, including retries after denial."""
+    # Only the expected result varies between historical and current runs.
+    if replay:
+        (home / "denial-replay").touch()
+    requests = 2 if replay == "before" else 1
+    brief = ("Inspect checkout status and delegate a tests.rs review." if replay else
+             "Inspect test failures and review log retention.")
     matrix = {}
     for provider in ("claude", "codex"):
         for mode in ("ask", "auto"):
@@ -205,25 +217,27 @@ def permission_matrix(home, root, thread, client, log, workers, until):
             file.write_text(json.dumps(state))
             (home / "expected-policy").write_text(key)
             thread("send", thread_id=t, request_id=key + "-send",
-                   message="CHECK_POLICY Inspect test failures and review log retention.")
-            card, = until(lambda: thread("waiting", thread_id=t)["approvals"])
-            assert "tests.rs" in card["summary"]
-            assert client(dict(op="answer", thread_id=t, id=card["id"],
-                               receipt=card["receipt"], allow=False))["result"]
+                   message="CHECK_POLICY " + brief)
+            for _ in range(requests):
+                card, = until(lambda: thread("waiting", thread_id=t)["approvals"])
+                assert "tests.rs" in card["summary"]
+                assert client(dict(op="answer", thread_id=t, id=card["id"],
+                                   receipt=card["receipt"], allow=False))["result"]
             until(lambda: any(e["kind"] == "turn_end" for e in log(t)["entries"]))
             view = log(t)
             assert not workers(t) and not view["status"].get("approvals")
             entries = view["entries"]
             messages = [e["text"] for e in entries if e["kind"] == "assistant"]
             counts = dict(approvals=sum(e["kind"] == "approval_request" for e in entries),
-                          decisions=len(view["status"]["decisions"]),
+                          decisions=len(view["status"].get("decisions", [])),
                           questions=sum(m.count("?") for m in messages),
                           handoffs=sum("terminal" in m.lower() for m in messages),
                           duplicates=len(messages) - len(set(messages)))
-            expected = dict(approvals=1, decisions=1, questions=0, handoffs=0, duplicates=0)
+            expected = dict(approvals=requests, decisions=0 if replay else 1, questions=0, handoffs=0, duplicates=0)
             assert counts == expected, (key, counts, [e["kind"] for e in entries])
             assert sum(e["kind"] == "turn_end" for e in entries) == 1
-            assert messages == ["Checked the revision. No worker started."], messages
+            subject = "checkout" if replay else "revision"
+            assert messages == [f"Checked the {subject}. No worker started."], messages
             matrix[key] = counts
     return matrix
 
@@ -294,7 +308,7 @@ def first_use(home, client, thread, until):
     return len(sessions)
 
 
-def run(home, binaries, transport=paired):
+def run(home, binaries, transport=paired, *, replay=None):
     root = home / "repo"
     root.mkdir()
     tools = home / "bin"
@@ -353,7 +367,7 @@ def run(home, binaries, transport=paired):
         with subprocess.Popen([pons, "mcp"], env=env, cwd=root, text=True,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as mcp:
             try:
-                exercise(home, mcp, lambda op: transport(port, token, op))
+                exercise(home, mcp, lambda op: transport(port, token, op), replay)
             finally:
                 (home / "release").touch()
                 mcp.stdin.close()
@@ -373,7 +387,12 @@ def run(home, binaries, transport=paired):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        sys.exit("Usage: python3 scripts/conversation_check.py target/debug (assertions required)")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binaries", type=Path)
+    parser.add_argument("--denial-replay", choices=("before", "after"),
+                        help="run only the matched denial scenario and assert the selected baseline")
+    args = parser.parse_args()
+    if not __debug__:
+        sys.exit("Assertions required")
     with tempfile.TemporaryDirectory(prefix="pons-chat-", dir="/private/tmp") as directory:
-        run(Path(directory), Path(sys.argv[1]).resolve())
+        run(Path(directory), args.binaries.resolve(), replay=args.denial_replay)

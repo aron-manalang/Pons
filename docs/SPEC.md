@@ -2636,6 +2636,16 @@ marks, terminal mentions and duplicate assistant messages separately.
 Exact scripted replies verify delivery. These counts cannot predict how
 often a live model would ask a question.
 
+For a matched comparison across the same-turn denial fix (#302), run
+this same script twice with different CLI and daemon directories. Append
+`--denial-replay before` for the historical integration commit
+`ff4a8e4565c812e5900ca20e31a058cb4a4e6ba2` and `--denial-replay after`
+for the current build. Both runs check the linked checkout twice, request
+one worker, decline it and retry the identical request. Only the expected
+approval count changes from two to one. Neither run may start a worker.
+The replay excludes revision checks and decision proposals because the
+older build lacks those operations.
+
 Two independent workers wait in the first chat while the second requests
 checkout status during a burst of 256 progress events. A third chat with
 no repository must remain idle until asked a casual question. Its preview

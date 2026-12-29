@@ -60,23 +60,32 @@ def permissions(server, provider):
     expected, mode = (HOME / "expected-policy").read_text().split("-")
     assert expected == provider
     with enforced(server) as (call, thread):
-        for _ in range(2):
-            check = thread(op="project_check")
-            assert check["revision"] and not check["changes_allowed"]
-            assert check["worker_mode"] == mode.title(), check
-            assert check["worker_start"] == "owner_approval"
-        assert thread(op="snapshot")["pending_decisions"] == 0
-        for _ in range(2):
-            assert thread(op="propose_decision", question="How long should we keep logs?",
-                          options=[dict(label="30 days", description="Limits storage."),
-                                   dict(label="90 days", description="Extends investigations.")],
-                          recommended="30 days", reason="Covers the review window.") == {"status": "pending"}
-        assert thread(op="snapshot")["pending_decisions"] == 1
+        replay = (HOME / "denial-replay").exists()
+        if replay:
+            # Only use operations available on both sides of the policy change.
+            for _ in range(2):
+                status = thread(op="snapshot")
+                assert status["checkout"] == "git_marker_present"
+                assert status["pending_approvals"] == status["pending_decisions"] == 0
+        else:
+            for _ in range(2):
+                check = thread(op="project_check")
+                assert check["revision"] and not check["changes_allowed"]
+                assert check["worker_mode"] == mode.title(), check
+                assert check["worker_start"] == "owner_approval"
+            assert thread(op="snapshot")["pending_decisions"] == 0
+            for _ in range(2):
+                assert thread(op="propose_decision", question="How long should we keep logs?",
+                              options=[dict(label="30 days", description="Limits storage."),
+                                       dict(label="90 days", description="Extends investigations.")],
+                              recommended="30 days", reason="Covers the review window.") == {"status": "pending"}
+            assert thread(op="snapshot")["pending_decisions"] == 1
         for _ in range(2):
             denied = call("tools/call", name="pons_chat_threads",
                           arguments=dict(op="delegate", task="Check tests", scope=["tests.rs"]))
             assert denied["isError"] and "denied" in str(denied), denied
-        return "Checked the revision. No worker started."
+        subject = "checkout" if replay else "revision"
+        return f"Checked the {subject}. No worker started."
 
 
 def turn(row, session, server):
