@@ -9,7 +9,7 @@ import { StyleSheet, Text, View } from "react-native";
 import { SecretRequestCard, secretActions } from "../../components/Secrets";
 import { CatalogConflict } from "../../components/CatalogConflict";
 import { ThreadRequest } from "../../components/ThreadRequest";
-import { earlierTarget, conversationInbox, inboxRequests, requestExpiry, requestKey } from "../../lib/inboxRequests";
+import { blockedChats, earlierTarget, conversationInbox, inboxRequests, requestExpiry, requestKey } from "../../lib/inboxRequests";
 import { Decisions } from "../../components/Decisions";
 import { sessionKey } from "../../lib/threadMemory";
 import { ApprovalCard } from "../../components/Chat";
@@ -63,7 +63,7 @@ function HostInbox() {
     async (): Promise<Waiting> => {
       const active = generation.current;
       const [repos, chats] = await Promise.all([
-        client.repos(), admin ? conversationInbox(client, GENERAL_CHAT) : { rows: [], catalog: [], earlier: false, incomplete: false, conflict: false },
+        client.repos(), admin ? conversationInbox(client, GENERAL_CHAT) : { rows: [], blocked: [], catalog: [], earlier: false, incomplete: false, conflict: false },
       ]);
       // The old host chat can still have pending cards. It has no lanes.
       const routes = repos.filter(repo => repo.path !== GENERAL_CHAT);
@@ -115,6 +115,7 @@ function HostInbox() {
   const visible = (row: { offset: number }, expires?: number | null) =>
     !requestExpiry(expires, now + row.offset).expired;
   const requests = data?.chats.rows.filter(row => visible(row, row.card.expires_at)) ?? [];
+  const conversations = blockedChats(data?.chats.blocked ?? [], requests);
   const approvals = data?.approvals.filter(row => visible(row, row.approval.expires_at)) ?? [];
   const secrets = data?.secrets.filter(row => visible(row, row.request.expires_at)) ?? [];
   const openChat = (repo: string) => {
@@ -148,7 +149,7 @@ function HostInbox() {
     await reload();
   };
 
-  const count = (data?.decisions.reduce((n, row) => n + row.cards.length, 0) ?? 0) + requests.length + approvals.length + secrets.length + (data?.protectedLanes.length ?? 0);
+  const count = (data?.decisions.reduce((n, row) => n + row.cards.length, 0) ?? 0) + conversations.length + requests.length + approvals.length + secrets.length + (data?.protectedLanes.length ?? 0);
   return (
     <Screen onRefresh={reload}>
       <ConnectionNote />
@@ -193,6 +194,14 @@ function HostInbox() {
             <SecretRequestCard entry={request} request={request}
               chat={{ lane: request.lane ?? null, general: repo.path === GENERAL_CHAT }}
               actions={admin ? secretActions(client, repo.path, reload) : undefined} />
+          </View>
+        ))}
+        {fresh && host && client.threads && conversations.map(thread => (
+          <View key={thread.thread_id} style={s.row}>
+            <Text style={{ flex: 1, color: t.text }}>{[host.label, thread.title,
+              thread.archived ? "Archived" : null].filter(Boolean).join(" · ")}</Text>
+            <Button title="Open chat" onPress={() => router.push({ pathname: "/thread",
+              params: { hostId: host.id, id: thread.thread_id } })} />
           </View>
         ))}
         {fresh && host && client.threads && requests.map(({ thread, card, offset }) => (

@@ -62,12 +62,19 @@ export function sameHost(expected: string | undefined, current: string | undefin
   return expected === undefined || (!!expected && expected === current);
 }
 
+// Waiting only returns approvals. Decisions and other holds still need a
+// way back to the conversation, without downloading every transcript.
+export function blockedChats(catalog: ChatThread[], visible: Pick<ThreadRow, "thread">[]) {
+  const represented = new Set(visible.map(row => row.thread.thread_id));
+  return catalog.filter(thread => thread.blocked && !thread.legacy_route && !represented.has(thread.thread_id));
+}
+
 // Reuse the catalog read for earlier history. Limit simultaneous requests
 // even if a host has many blocked conversations.
 export async function conversationInbox(client: Pick<PonsClient, "threads">, legacy: string) {
   const api = client.threads;
   const rows: ThreadRow[] = [];
-  if (!api) return { rows, catalog: [], earlier: true, incomplete: false, conflict: false };
+  if (!api) return { rows, blocked: [], catalog: [], earlier: true, incomplete: false, conflict: false };
   // A failed diagnostic must not hide actionable requests on older hosts.
   let incomplete = false;
   const report = await api.inboxCatalog?.().catch(error => {
@@ -78,9 +85,15 @@ export async function conversationInbox(client: Pick<PonsClient, "threads">, leg
   if (api.inboxCatalog && report !== null && !valid) incomplete = true;
   const conflict = valid ? report.ownership_conflict : false;
   const catalog = valid ? report.threads : await api.list().catch(() => null);
-  if (!catalog) return { rows, catalog: [], earlier: true, incomplete: true, conflict };
+  if (!catalog) return { rows, blocked: [], catalog: [], earlier: true, incomplete: true, conflict };
   const earlier = catalog.some(t => t.legacy_route === legacy);
-  const blocked = catalog.filter(t => !t.legacy_route && t.blocked);
+  const seen = new Set<string>();
+  const ambiguous = new Set<string>();
+  for (const { thread_id } of catalog) {
+    if (!thread_id || seen.has(thread_id)) ambiguous.add(thread_id);
+    seen.add(thread_id);
+  }
+  const blocked = blockedChats(catalog, []).filter(thread => !ambiguous.has(thread.thread_id));
   for (let i = 0; i < blocked.length; i += 4) {
     const batch = await Promise.all(blocked.slice(i, i + 4).map(async thread => {
       try {
@@ -95,5 +108,5 @@ export async function conversationInbox(client: Pick<PonsClient, "threads">, leg
     }));
     rows.push(...batch.flat());
   }
-  return { rows, catalog, earlier, incomplete, conflict };
+  return { rows, catalog, earlier, incomplete, conflict: conflict || ambiguous.size > 0, blocked };
 }

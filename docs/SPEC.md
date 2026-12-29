@@ -8753,3 +8753,9 @@ counts reach the component. The client keeps the cursor in session
 memory and consumes it before dispatch, including on a lost response.
 Leaving the Inbox or changing host, principal or access level discards
 the confirmation. A new attempt requires a fresh preview.
+
+A blocked independent chat without a visible approval gets one phone
+Inbox shortcut, including when archived. This keeps decisions discoverable
+without reading transcripts during Inbox polling. Opening the shortcut
+uses the paired host and conversation ID and does not restore or answer.
+Ambiguous IDs are withheld before reading requests.

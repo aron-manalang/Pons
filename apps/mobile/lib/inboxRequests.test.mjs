@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { projectShortcut, earlierTarget, sameHost, conversationInbox, inboxRequests, requestKey, requestExpiry } from "./inboxRequests.ts";
+import { blockedChats, projectShortcut, earlierTarget, sameHost, conversationInbox, inboxRequests, requestKey, requestExpiry } from "./inboxRequests.ts";
 
 const common = { id: 1, created_at: 1 };
 const open = { ...common, repo: "/host/local", lane: "agent", status: "open" };
@@ -147,4 +147,22 @@ test("a missing diagnostic preserves the list and distinguishes a failed read fr
     assert.equal(result.earlier, true);
     assert.equal(result.incomplete, incomplete);
   }
+});
+
+test("blocked chats without visible approvals keep a single direct Inbox route", async () => {
+  const calls = [];
+  const threads = ["decision", "approval", "archive", "duplicate", "duplicate", "history"].map(thread_id =>
+    ({ thread_id, blocked: true, repo: "/same", title: "Same", archived: thread_id === "archive",
+      legacy_route: thread_id === "history" ? "/same" : null }));
+  const result = await conversationInbox({ threads: {
+    inboxCatalog: async () => ({ threads, ownership_conflict: false }),
+    waiting: async id => {
+      calls.push(id);
+      return { host_now: 1, approvals: id === "approval" ? [{ receipt: "one" }] : [] };
+    },
+  } }, "@general");
+  assert.equal(result.conflict, true);
+  assert.deepEqual(calls, ["decision", "approval", "archive"]);
+  assert.deepEqual(blockedChats(result.blocked, result.rows).map(t => t.thread_id), ["decision", "archive"]);
+  assert.deepEqual(blockedChats(result.blocked, []).map(t => t.thread_id), calls);
 });
