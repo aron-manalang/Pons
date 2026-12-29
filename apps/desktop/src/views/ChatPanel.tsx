@@ -24,7 +24,7 @@ import { UserMessage, type ReadAttachment } from "./ChatAttachments";
 import { Composer, type ComposerHandle } from "./ChatComposer";
 import { useAgentOptions } from "./ModelPicker";
 import { decisionNotice } from "../decisionFollowUp";
-import { ChatDecisions } from "./Decisions";
+import { ChatDecisions, ThreadDecisions } from "./Decisions";
 import { ApprovalCard, QuestionCard, requestEntry, type AnswerEntry } from "./ApprovalCards";
 import { callKey, suggestions, turnActivity, type Activity } from "../chatTurns";
 import { useWaiting } from "../waiting";
@@ -363,6 +363,9 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
         <div className="chat-bottom">
           <div className="chat-column">
             {isGeneral(repo) && status && !status.history_only && <WaitingList go={go} chat={repo} />}
+            {kind === "thread" && source.thread && (
+              <ThreadDecisions key={source.thread.id} decisions={status?.decisions ?? []} />
+            )}
             {kind === "main" && (
               <ChatDecisions focus={focusedDecision} key={`decisions:${repo}`} repo={repo} decisions={status?.decisions ?? []}
                 onDone={(done, next) => {

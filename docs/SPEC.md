@@ -8709,6 +8709,10 @@ ownership warning suppresses the empty state. Each blocked independent
 chat contributes one Inbox row keyed by its ID, including archived chats.
 Earlier routes keep their existing project or history controls. Opening
 a row conveys no approval and does not restore an archived chat.
+Independent chats show open decisions from their own status by the composer.
+Expanding the list shows the card IDs, choices, consequences and recommendation
+as plain text. This view is read-only. It never sends a decision to a linked
+project, where the same numeric ID could belong to a different question.
 
 Desktop Inbox can preview identical copies and explicitly confirm their
 consolidation. Preview sends only aggregate counts and a review cursor.

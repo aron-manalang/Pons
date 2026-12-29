@@ -119,6 +119,42 @@ function DecisionItem({ repo, decision: d, onDone, onAsked, focus }: {
   );
 }
 
+// A project can have the same numeric decision ID. Keep this view separate
+// from DecisionItem until the host supports thread-bound decision actions.
+export function ThreadDecisions({ decisions }: { decisions: Decision[] }) {
+  const pending = decisions.filter(d => d.state === "open");
+  const latest = newestDecision(pending);
+  if (!latest) return null;
+  return (
+    <details className="decisions thread-decisions">
+      <summary className="decisions-toggle small-text">
+        <span className="decisions-count">Decisions · {pending.length}</span>
+        <span className="decisions-preview">— {latest.question}</span>
+      </summary>
+      <div className="decisions-panel selectable">
+        <p className="small-text muted">Read only. Answers and dismissals are unavailable in this chat.</p>
+        {pending.map(d => (
+          <section className="decision" key={decisionKey(d)} aria-label={`Decision ${d.id}`}>
+            <strong className="decision-question">Decision {d.id} · {d.question}</strong>
+            {d.context && <div className="decision-context small-text muted">{d.context}</div>}
+            <ol>
+              {d.options.map(o => (
+                <li key={o.label}>
+                  <span className="decision-label">{o.label}</span>
+                  {o.description && <div className="muted small-text">{o.description}</div>}
+                  {o.label === d.recommended && (
+                    <div className="decision-mark small-text">Recommended{d.reason && ` — ${d.reason}`}</div>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </section>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 /** By the composer: "Decisions · N" and, while closed, the newest question.
  * It opens the chat's open ones. */
 export function ChatDecisions({ repo, decisions, onDone, focus }: {

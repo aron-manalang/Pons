@@ -850,6 +850,13 @@ details.stderr[open] > summary::before { content: "▾ "; }
 /* Decisions (L116): a line by the composer that opens them above it, and their page. */
 .decisions { margin-bottom: 6px; }
 .decisions-toggle { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px; border: 1px solid var(--acc-border); border-radius: 8px; background: var(--acc-soft); color: var(--acc-text); font-weight: 600; }
+.thread-decisions summary { cursor: pointer; }
+.thread-decisions summary::before { content: "▸"; }
+.thread-decisions[open] summary::before { content: "▾"; }
+.thread-decisions[open] .decisions-preview { display: none; }
+.thread-decisions .decisions-panel { margin-top: 4px; }
+.thread-decisions ol { margin: 0; padding-inline-start: 22px; }
+.thread-decisions li + li { margin-top: 6px; }
 .decisions-toggle:hover { border-color: var(--acc); }
 .decisions-count { flex: none; }
 .decisions-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--text); }

@@ -8,6 +8,7 @@ import { useModules } from './testModules.mjs';
 
 // Run the real surface callbacks and status setters. Rendering children and
 // native UI/transport are stubbed; responses are explicitly released in order.
+let instance = 0;
 function surface(module, overrides = {}) {
   const slots = [], effects = [], cleanups = [];
   let cursor = 0;
@@ -36,7 +37,7 @@ function surface(module, overrides = {}) {
   react.useLayoutEffect = react.useEffect;
   const jsx = (type, props) => ({ type, props });
   const mocks = { react, 'react/jsx-runtime': { jsx, jsxs: jsx }, ...overrides };
-  const url = new URL(module, import.meta.url).href;
+  const url = new URL(module, import.meta.url).href + `?fixture=${++instance}`;
   const source = ts.transpileModule(readFileSync(new URL(url), 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
@@ -199,4 +200,34 @@ test('phone: dismiss acknowledges its reply even while an older poll is in fligh
     h.close();
     delete globalThis.decisionSurfacePhone;
   }
+});
+
+test('desktop independent chat reviews its own cards without project actions or stale reopen', async () => {
+  const h = surface('./views/ChatPanel.tsx', {
+    '../threadRules': { conversationReads: readPositions() },
+    './Decisions': { ChatDecisions: 'project', ThreadDecisions: 'review' },
+  });
+  const card = { ...decision(7), rev: 4 };
+  const before = { repo: 'private-storage', last_seq: 10, decisions: [card], decisions_rev: 4 };
+  let release;
+  const source = {
+    thread: { id: 'one' },
+    open: async () => ({ entries: [], status: before }),
+    log: () => new Promise(done => { release = done; }),
+  };
+  try {
+    const { ChatPanel } = await import(h.url);
+    const render = () => h.render(() => ChatPanel({ repo: '@thread:one', source, reloadKey: 'one', kind: 'thread' }));
+    render();
+    await tick();
+    const tree = render();
+    assert.equal(find(tree, 'project'), undefined);
+    assert.deepEqual(find(tree, 'review').decisions, [card]);
+    release({ entries: [], status: { ...before, decisions: [], decisions_rev: 5 } });
+    await tick();
+    assert.deepEqual(find(render(), 'review').decisions, []);
+    release({ entries: [], status: before });
+    await tick();
+    assert.deepEqual(find(render(), 'review').decisions, []);
+  } finally { h.close(); }
 });
