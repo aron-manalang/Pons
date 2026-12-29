@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { taskProgress, activity, eventSummary, chatReport, stepSummary } from './chatActivity.ts';
+import { transcriptActivity, taskProgress, activity, eventSummary, chatReport, stepSummary } from './chatActivity.ts';
 
 test('project notices separate repeated instructions from the update', () => {
   const result = eventSummary("From the projects you're watching:\n- api: its main chat answered your message 123: Checks passed\n\nThe owner's instructions:\n- notify me", 'watch');
@@ -53,4 +53,36 @@ test('only standalone progress belongs outside the conversation', () => {
     { ...progress, text: 'Task t7 failed' },
     { ...progress, text: 'Task t7 tester running\nNeeds approval' },
   ]) assert.equal(taskProgress(e), false);
+});
+
+const event = { kind: 'event', source: 'agent_finished', text: 'Agent finished in build', seq: 1 };
+const start = { kind: 'turn_start', turn: 4, seq: 2, messages: [1] };
+const end = { kind: 'turn_end', turn: 4, seq: 10, exit_code: 0 };
+const call = { kind: 'tool_call', turn: 4, id: 'same' };
+const result = { kind: 'tool_result', turn: 4, id: 'same', is_error: false };
+
+test('quiet replay includes injected routine events and scopes reused tool IDs by turn', () => {
+  const extra = { ...event, seq: 3, source: 'landed', text: 'Landed docs' };
+  const entries = [event, start, extra, { kind: 'turn_input', turn: 4, messages: [3] },
+    call, result, end, { ...call, turn: 5 }, { ...result, turn: 5, is_error: true }];
+  const replay = transcriptActivity(structuredClone(entries));
+  assert.deepEqual([...replay.folded], [1, 3]);
+  assert.deepEqual(replay.quiet.get(4), [event, extra]);
+  assert.equal(replay.results.get('4:same').is_error, false);
+  assert.equal(replay.results.get('5:same').is_error, true);
+});
+
+test('partial histories, owner input, replies and failures stay visible', () => {
+  for (const entries of [
+    [event, start], [start, end], [event, { ...start, kind: 'turn_input' }, end],
+    [event, start, { kind: 'turn_input', turn: 4, messages: [8] }, end],
+    [event, start, call, end], [event, start, call, { ...result, is_error: true }, end],
+    ...['assistant', 'approval_request', 'notice', 'unknown'].map(kind => [event, start, { kind, turn: 4, text: 'Review' }, end]),
+    ...[{ stopped: true }, { exit_code: 1 }, { error: 'error' }, { result: 'hello' }].map(fields => [event, start, { ...end, ...fields }]),
+    [{ ...event, text: 'Agent failed in build' }, start, end],
+  ]) {
+    const replay = transcriptActivity(entries);
+    assert.equal(replay.quiet.size, 0);
+    assert.equal(replay.folded.size, 0);
+  }
 });

@@ -52,7 +52,8 @@ import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Modal, Platfo
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { draftText, type ThreadMemory } from "../lib/threadMemory";
 import { choose, confirm } from "../lib/confirm";
-import { activity, brief, eventSummary, stepSummary, taskProgress, type Activity } from "../lib/chatActivity";
+import { callKey } from "../../../packages/pons-client/src/turnActivity.ts";
+import { transcriptActivity, activity, brief, eventSummary, stepSummary, taskProgress, type Activity } from "../lib/chatActivity";
 import { mono, space, useTheme } from "../lib/theme";
 import { Markdown, type CodeActions } from "./Markdown";
 import { SecretRequestCard, type SecretActions, type SecretRequestEntry } from "./Secrets";
@@ -64,6 +65,7 @@ type Item =
   | Step
   | { key: string; kind: "progress"; steps: Step[]; title: string }
   | { key: string; kind: "line"; text: string; strong?: boolean; decision?: number }
+  | { key: string; kind: "quiet"; events: Extract<ChatEntry, { kind: "event" }>[]; calls: Activity[]; summary: string }
   | { key: string; kind: "event"; text: string; source: string }
   | { key: string; kind: "approval"; approval: ChatApproval }
   | { key: string; kind: "shell"; shell: ShellItem }
@@ -110,15 +112,13 @@ function foldAgentSteps(items: Item[]) {
 /** Turn entries into display items. Approvals take their latest status. */
 export function chatItems(entries: ChatEntry[], pending: ChatApproval[], agent = false): Item[] {
   const answers = new Map<number, { status: ApprovalStatus; by?: string | null; always?: boolean; answers?: Record<string, string> | null; message?: string | null }>();
-  const results = new Map<string, Extract<ChatEntry, { kind: "tool_result" }>>();
-  const calls = new Set<string>();
+  const { results, calls, quiet, folded } = transcriptActivity(entries);
+  const quietCalls = new Map<number, Activity[]>();
   const spoken = new Set<number>();
   // Messages taken back before the chat saw them (#183).
   const unsent = new Set<number>();
   for (const e of entries) {
     if (e.kind === "approval_answer") answers.set(e.id, { status: e.status, by: e.by, always: e.always, answers: e.answers, message: e.message });
-    if (e.kind === "tool_result") results.set(e.id, e);
-    if (e.kind === "tool_call") calls.add(e.id);
     if (e.kind === "assistant" && e.turn !== undefined && e.text.trim()) spoken.add(e.turn);
     if (e.kind === "message_unsent") unsent.add(e.id);
   }
@@ -165,15 +165,21 @@ export function chatItems(entries: ChatEntry[], pending: ChatApproval[], agent =
         break;
       case "tool_result":
       case "tool_call": {
-        if (e.kind === "tool_result" && calls.has(e.id)) break;
+        if (e.kind === "tool_result" && calls.has(callKey(e))) break;
         const last = out[out.length - 1];
-        const call = activity(toolLabel(e.name ?? "Tool"), e.kind === "tool_call" ? e.input : undefined, results.get(e.id));
+        const call = activity(toolLabel(e.name ?? "Tool"), e.kind === "tool_call" ? e.input : undefined, results.get(callKey(e)));
+        if (e.turn !== undefined && quiet.has(e.turn)) {
+          const steps = quietCalls.get(e.turn) ?? [];
+          steps.push(call);
+          quietCalls.set(e.turn, steps);
+          break;
+        }
         if (!call.agent && last?.kind === "tools" && !last.calls[0].agent) last.calls.push(call);
         else out.push({ key, kind: "tools", calls: [call] });
         break;
       }
       case "event":
-        if (!taskProgress(e)) out.push({ key, kind: "event", text: e.text, source: e.source });
+        if (!folded.has(e.seq) && !taskProgress(e)) out.push({ key, kind: "event", text: e.text, source: e.source });
         break;
       case "notice": {
         const followUp = /^Decision (\d+) · (?:You asked|Explanation): /.exec(e.text);
@@ -190,7 +196,12 @@ export function chatItems(entries: ChatEntry[], pending: ChatApproval[], agent =
         if (e.duration_ms) parts.push(secs(e.duration_ms));
         const cost = money(e.usage?.cost_usd);
         if (cost) parts.push(cost);
-        out.push({ key, kind: "line", text: parts.join(" · "), strong: parts[0] !== "Done" });
+        const events = e.turn !== undefined && quiet.get(e.turn);
+        if (events) {
+          out.push({ key, kind: "quiet", events, calls: quietCalls.get(e.turn!) ?? [], summary: parts.join(" · ") });
+        } else {
+          out.push({ key, kind: "line", text: parts.join(" · "), strong: parts[0] !== "Done" });
+        }
         break;
       }
       case "approval_request": {
@@ -1044,6 +1055,12 @@ export function ChatView(p: ChatViewProps) {
         </Disclosure>;
       case "tools":
         return <ToolLine calls={item.calls} />;
+      case "quiet":
+        return <Disclosure title={`${item.events.length} event${item.events.length === 1 ? "" : "s"} handled quietly`}>
+          {item.events.map(event => <EventRow key={event.seq} text={event.text} source={event.source} />)}
+          {item.calls.length > 0 && <ToolLine calls={item.calls} />}
+          <Text style={[s.line, { color: t.text3 }]}>{item.summary}</Text>
+        </Disclosure>;
       case "event":
         return <EventRow text={item.text} source={item.source} />;
       case "line": {

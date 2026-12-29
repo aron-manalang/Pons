@@ -2524,7 +2524,11 @@ correlates the answer to a single submitted message and suppresses mixed
 turns. Later requests can use conversation history. Archive stops sends.
 
 Desktop groups routine tools and successful events into one expandable
-row per turn. Failures and actionable cards stay visible. Local follow-ups
+row per turn. Phones collapse a completed event-only turn with no reply
+into one expandable row including its events, tool details, time and cost.
+Missing inputs, owner messages, errors and actionable cards keep their
+normal rows. Both clients match tool responses by turn and call ID.
+Failures and actionable cards stay visible. Local follow-ups
 can fill an empty draft without sending it. Approval waiters check the
 original caller, action and target before accepting an answer. One-use
 sandbox grants bind the run, actor, working directory, tool and input digest.
