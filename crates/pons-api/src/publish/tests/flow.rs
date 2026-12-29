@@ -36,7 +36,13 @@ case "$1 $2" in
     for field in baseRefName headRefOid mergeable mergeStateStatus reviewDecision statusCheckRollup state; do
       case ",$5," in *",$field,"*) ;; *) exit 2 ;; esac
     done
-    if [ -f "$D/pr-$3.merged" ]; then echo '{"state":"MERGED","statusCheckRollup":[]}'; else
+    if [ -f "$D/pr-$3.queued" ] && [ ! -f "$D/pause" ]; then
+      git -C "$ORIGIN" update-ref refs/heads/main "$(cat "$D/pr-$3.queued")"
+      mv "$D/pr-$3.queued" "$D/pr-$3.merged"
+    fi
+    if [ -f "$D/pr-$3.merged" ]; then
+      printf '{"state":"MERGED","baseRefName":"main","headRefOid":"%s"}\n' "$(cat "$D/pr-$3.oid")"
+    else
       head=$(git -C "$ORIGIN" rev-parse "$(cat "$D/pr-$3.branch")")
       sed "s/HEAD_OID/$head/" "$D/view"
     fi ;;
@@ -59,6 +65,11 @@ case "$1 $2" in
     tree=$(git -C "$ORIGIN" rev-parse "$branch^{tree}")
     squash=$(git -C "$ORIGIN" -c user.name=GitHub -c user.email=noreply@github.com \
       commit-tree "$tree" -p main -m "$subject" -m "$body")
+    echo "$head" > "$D/pr-$n.oid"
+    if [ -f "$D/pause" ]; then
+      echo "$squash" > "$D/pr-$n.queued"
+      exit 0
+    fi
     git -C "$ORIGIN" update-ref refs/heads/main "$squash"
     touch "$D/pr-$n.merged" ;;
   'api repos/{owner}/{repo}')
@@ -337,8 +348,51 @@ async fn exercise() {
 
     // Mergeable: one squash commit on the remote, adopted by all three.
     std::fs::remove_file(env_path("FAKE_GH_DIR").join("refuse")).unwrap();
+    // A successful request can still be waiting for GitHub to merge.
+    let state = env_path("FAKE_GH_DIR");
+    let branch = std::fs::read_to_string(state.join("pr-1.branch")).unwrap();
+    let branch = branch.trim();
+    let head = git(&origin, &["rev-parse", branch]);
+    let attempts = calls().matches("pr merge").count();
+    std::fs::write(state.join("pause"), "").unwrap();
+    for _ in 0..2 {
+        let out = publish(&root, &options).await.unwrap();
+        assert!(out.waiting && out.merged == 0, "{out:?}");
+        assert_eq!(calls().matches("pr merge").count(), attempts + 1);
+        assert_eq!(git(&origin, &["rev-parse", branch]), head);
+        assert_eq!(git(&origin, &["rev-parse", "main"]), base);
+    }
+    let smaller = PublishOptions {
+        batch: 1,
+        ..PublishOptions::default()
+    };
+    for (field, value) in [
+        ("baseRefName", "other"),
+        ("headRefOid", "different"),
+        ("state", "CLOSED"),
+    ] {
+        let mut view =
+            serde_json::json!({"state":"MERGED","headRefOid":"HEAD_OID","baseRefName":"main"});
+        view[field] = Value::from(value);
+        std::fs::write(state.join("view"), view.to_string()).unwrap();
+        let out = publish(&root, &smaller).await.unwrap();
+        assert!(out.failed.unwrap().contains("cannot confirm merge"));
+        assert_eq!(out.merged, 0);
+        assert_eq!(calls().matches("pr merge").count(), attempts + 1);
+        assert!(!calls().contains("pr close"));
+        assert_eq!(git(&origin, &["rev-parse", branch]), head);
+    }
+    set_view("CLEAN", passed.clone());
+    // Another actor reused the branch while confirmation was pending.
+    git(
+        &origin,
+        &["update-ref", &format!("refs/heads/{branch}"), &base],
+    );
+    std::fs::remove_file(state.join("pause")).unwrap();
     let out = publish(&root, &options).await.unwrap();
     assert!(out.done && out.merged == 1, "{out:?}");
+    assert_eq!(calls().matches("pr merge").count(), attempts + 1);
+    assert_eq!(git(&origin, &["rev-parse", branch]), base);
     let squash = git(&origin, &["rev-parse", "main"]);
     assert_eq!(
         git(&origin, &["rev-parse", "main^"]),

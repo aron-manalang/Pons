@@ -161,6 +161,7 @@ async fn publish_inner(repo: &Path, options: &PublishOptions) -> Result<PublishO
             ));
         }
         if let Some(pr) = &landing.pr
+            && !pr.awaiting_merge
             && unit.len() > options.batch.max(1)
             && matches!(pr.state, PublishState::ChecksFailed | PublishState::Blocked)
         {
@@ -318,6 +319,7 @@ async fn step(
             head_commit: pushed.commit_id,
             state: PublishState::ChecksPending,
             detail: None,
+            awaiting_merge: false,
             merged_commit: None,
             updated_at: 0,
         };
@@ -330,6 +332,9 @@ async fn step(
         |kind: &str, pr: &PrRecord, detail: Option<String>| act(unit, kind, Some(pr), detail);
 
     let view = gh_view(&status.root, pr.number).await?;
+    if pr.awaiting_merge {
+        return confirm_merge(repo, status, unit, pr, view).await;
+    }
     if pr.state == PublishState::Merged && view.state == "MERGED" {
         return Ok(Step::Failed(action(
             "blocked",
@@ -476,14 +481,14 @@ async fn step(
             let subject = squash_subject(&title, pr.number);
             match gh_merge(&status.root, pr.number, &subject, &body, &pr.head_commit).await {
                 Ok(()) => {
-                    pr.state = PublishState::Merged;
-                    pr.detail = None;
+                    // Success may mean queued. Save before the independent
+                    // read so a timeout cannot cause a second submission.
+                    pr.awaiting_merge = true;
+                    pr.state = PublishState::ChecksPending;
+                    pr.detail = Some(AWAITING_MERGE.into());
                     record(repo, unit, &pr).await?;
-                    if let Some(remote) = &status.remote {
-                        // Best effort; GitHub may already delete merged branches.
-                        delete_remote_branch(&status.root, remote, &pr.branch).await;
-                    }
-                    Ok(Step::Merged(action("merged", &pr, None)))
+                    let view = gh_view(&status.root, pr.number).await?;
+                    confirm_merge(repo, status, unit, pr, view).await
                 }
                 // GitHub's view of the checks lagged ours (#196): wait, don't block.
                 Err(e) if refused_until_checks(&e) => {
@@ -503,6 +508,46 @@ async fn step(
             }
         }
     }
+}
+
+const AWAITING_MERGE: &str = "merge submitted, waiting for GitHub to confirm it";
+
+async fn confirm_merge(
+    repo: &Path,
+    status: &PublishStatus,
+    unit: &[UnpublishedLanding],
+    mut pr: PrRecord,
+    view: PrView,
+) -> Result<Step, String> {
+    let reason = if view.head != pr.head_commit || view.base != status.trunk {
+        "the submitted head or base no longer matches"
+    } else {
+        match view.state.as_str() {
+            "OPEN" => return pending(repo, unit, &mut pr, AWAITING_MERGE.into()).await,
+            "MERGED" => {
+                pr.awaiting_merge = false;
+                pr.state = PublishState::Merged;
+                pr.detail = None;
+                record(repo, unit, &pr).await?;
+                if let Some(remote) = &status.remote {
+                    delete_remote_branch(&status.root, remote, &pr).await;
+                }
+                return Ok(Step::Merged(act(unit, "merged", Some(&pr), None)));
+            }
+            "CLOSED" => "the pull request was closed without merging",
+            _ => "GitHub did not report a recognized pull request state",
+        }
+    };
+    // Preserve the submission even when verification fails. A smaller batch
+    // must not close and replace a PR that may already have been merged.
+    let detail = format!(
+        "cannot confirm merge of pull request #{}: {reason}",
+        pr.number
+    );
+    pr.state = PublishState::Blocked;
+    pr.detail = Some(detail.clone());
+    record(repo, unit, &pr).await?;
+    Ok(Step::Failed(act(unit, "blocked", Some(&pr), Some(detail))))
 }
 
 /// Close a failed or blocked batch's pull request and forget it, so its
@@ -549,7 +594,7 @@ async fn close_pr(status: &PublishStatus, pr: &PrRecord, comment: &str) {
     )
     .await;
     if let Some(remote) = &status.remote {
-        delete_remote_branch(&status.root, remote, &pr.branch).await;
+        delete_remote_branch(&status.root, remote, pr).await;
     }
 }
 
@@ -1302,9 +1347,12 @@ async fn gh_merge(
     .map(|_| ())
 }
 
-async fn delete_remote_branch(root: &Path, remote: &str, branch: &str) {
+async fn delete_remote_branch(root: &Path, remote: &str, pr: &PrRecord) {
+    // Do not delete another push that raced the merge or close.
+    let branch = format!("refs/heads/{}", pr.branch);
+    let lease = format!("--force-with-lease={branch}:{}", pr.head_commit);
     let hold = DispatchHold::current();
-    let (root, remote, branch) = (root.to_owned(), remote.to_owned(), branch.to_owned());
+    let (root, remote) = (root.to_owned(), remote.to_owned());
     let _ = tokio::task::spawn_blocking(move || {
         let creds = pons_core::accounts::Credentials::for_root(&root)
             .ok()
@@ -1315,7 +1363,7 @@ async fn delete_remote_branch(root: &Path, remote: &str, branch: &str) {
             return;
         }
         let _ = pons_core::accounts::git_command(creds.as_ref())
-            .args(["push", "--quiet", &remote, "--delete", &branch])
+            .args(["push", "--quiet", &lease, &remote, "--delete", &branch])
             .current_dir(root)
             .stdin(Stdio::null())
             .stderr(Stdio::null())
@@ -1630,6 +1678,7 @@ mod tests {
             head_commit: "h".into(),
             state: PublishState::ChecksPending,
             detail: None,
+            awaiting_merge: false,
             merged_commit: None,
             updated_at: 0,
         });

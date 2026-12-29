@@ -71,6 +71,10 @@ pub struct PrRecord {
     /// Failed check names, the merge error, and so on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// GitHub accepted a merge request. Poll for confirmation without
+    /// submitting it again, even across separate publish invocations.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub awaiting_merge: bool,
     /// The squash commit on the remote, once merged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merged_commit: Option<String>,
@@ -194,6 +198,7 @@ impl PonsRepo {
         let mut file = self.load_publish_file()?;
         if let Some(pr) = file.prs.get_mut(change_id) {
             pr.state = PublishState::Merged;
+            pr.awaiting_merge = false;
             pr.merged_commit = Some(squash.to_owned());
             pr.detail = None;
             pr.updated_at = now();

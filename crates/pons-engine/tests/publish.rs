@@ -139,6 +139,7 @@ async fn publish_next(f: &Fixture, repo: &PonsRepo, number: u64) -> String {
             head_commit: pushed.commit_id.clone(),
             state: PublishState::ChecksPending,
             detail: None,
+            awaiting_merge: false,
             merged_commit: None,
             updated_at: 0,
         }),

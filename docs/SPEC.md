@@ -439,9 +439,15 @@ and require a fresh request for further work (#303, #319).
      and unreadable access data. This preflight grants no authority. GitHub
      enforces branch rules and token scopes at submission;
    - everything passed: `gh pr merge --squash --subject "<title> (#n)"
-     --body "<body with trailers>" --match-head-commit <sha>`, then delete
-     the branch (Pons deletes it with `git push --delete` rather than `gh
-     --delete-branch`, which also touches local branches and the checkout).
+     --body "<body with trailers>" --match-head-commit <sha>`. After a
+     successful submission, persist `awaiting_merge` and read the PR again.
+     An open PR stays pending. Subsequent publish calls check the same PR
+     without submitting again or splitting its batch. A changed head or
+     base, closed PR or unknown state blocks confirmation. Count a merge
+     and attempt remote cleanup only after observing `MERGED` at the
+     submitted head and configured base. Remote branch cleanup after a
+     merge or close uses an explicit Git lease on the published commit
+     so a newer push survives. Fetch can also adopt the squash directly.
      A merge refused because required checks are still pending or expected
      goes back to waiting (`checks_pending`), not `blocked`;
    - merged outside Pons (on github.com): fine, the next fetch adopts it;
