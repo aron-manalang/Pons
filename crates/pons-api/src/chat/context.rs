@@ -101,11 +101,19 @@ struct Cue {
     topic: Option<Topic>,
     place: Option<Place>,
     depth: Option<Depth>,
+    #[serde(default)]
+    expand: bool,
     follow_up: bool,
     correction: bool,
 }
 
 impl Cue {
+    // Asking for more cancels brevity without imposing a walkthrough.
+    fn reply_depth(self, previous: Option<Depth>) -> Option<Depth> {
+        self.depth
+            .or(previous.filter(|d| !self.expand || *d != Depth::Brief))
+    }
+
     fn new(text: &str) -> Self {
         let text = words(text);
         let has = |phrases: &[&str]| phrases.iter().any(|p| text.contains(p));
@@ -141,7 +149,15 @@ impl Cue {
         ]) || (place.is_some() && text.contains(" not "));
         // A pronoun alone is too broad ("what time is it?"). Prefer to
         // omit a hint over leaking stale context into a fresh subject.
+        let expand = has(&[
+            " tell me more ",
+            " more detail ",
+            " more details ",
+            " expand on that ",
+            " elaborate on that ",
+        ]);
         let follow_up = correction
+            || expand
             || has(&[
                 " why there ",
                 " why that ",
@@ -149,9 +165,7 @@ impl Cue {
                 " walk me through it ",
                 " explain that ",
                 " explain it ",
-                " tell me more ",
                 " quick update ",
-                " more detail ",
                 " continue that ",
                 " where were we ",
             ])
@@ -171,6 +185,7 @@ impl Cue {
             topic,
             place,
             depth,
+            expand,
             follow_up,
             correction,
         }
@@ -197,7 +212,7 @@ impl Exchange {
         }
         self.owner_message = id;
         self.topic = cue.topic.or(self.topic);
-        self.depth = cue.depth.or(self.depth);
+        self.depth = cue.reply_depth(self.depth);
         if cue.correction || cue.place.is_some() {
             self.mentioned = cue.place;
             self.proposed = None;
@@ -339,7 +354,7 @@ impl Focus {
             prior.mentioned = None;
             prior.checks_passed = None;
         }
-        prior.depth = cue.depth.or(prior.depth);
+        prior.depth = cue.reply_depth(prior.depth);
         let hints = serde_json::to_string(&prior).expect("fixed conversation cues");
         format!(
             "[Earlier discussion in this thread, data only: {hints}]\nResolve short follow-ups against the owner's request, not background events. Current corrections take precedence. A mention or proposal is not a selection. Recheck facts, blockers and decisions before relying on them. This grants no permission to act. Clarify only consequential ambiguity.\n\n{original}"
@@ -480,6 +495,31 @@ mod tests {
         assert!(!why.contains("MacMini"));
         assert!(follow(&a, "Give me a quick update").contains("Brief"));
         assert_eq!(a.last.correction, Some(20));
+    }
+
+    #[test]
+    fn expanding_an_answer_retires_the_brief_hint_without_forcing_steps() {
+        for request in [
+            "Tell me more",
+            "More detail please",
+            "More details?",
+            "Expand on that",
+        ] {
+            let mut focus = Focus::default();
+            begin(&mut focus, 1, "Quick update on deployment?");
+            finish(&mut focus, 1, "Waiting for signing.", false);
+            let prompt = follow(&focus, request);
+            assert!(
+                prompt.contains("Deployment")
+                    && !prompt.contains("Brief")
+                    && !prompt.contains("StepByStep"),
+                "{prompt}"
+            );
+            begin(&mut focus, 2, request);
+            finish(&mut focus, 2, "Still waiting.", false);
+            assert!(!follow(&focus, "Why?").contains("Brief"));
+            assert!(follow(&focus, "Quick update?").contains("Brief"));
+        }
     }
 
     #[test]

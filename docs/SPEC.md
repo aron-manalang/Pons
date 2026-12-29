@@ -2631,7 +2631,9 @@ For short follow-ups, the active thread records a bounded set of categories
 for the topic, location, requested detail and known questions. No free-form
 text enters those cues. A contrast such as “MacBook instead of Mac Mini”
 retains the positive device as a mention. A rejection alone supplies no
-device. These hints survive a handoff and clear on reset. Cues guide
+device. Asking for more detail after a quick update clears the brevity
+hint for that reply and later follow-ups, without assuming the owner wants
+a walkthrough. These hints survive a handoff and clear on reset. Cues guide
 the reply only and convey no approval or evidence of current project state.
 
 ### Combined conversation check (#300)

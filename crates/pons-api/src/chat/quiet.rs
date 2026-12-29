@@ -266,6 +266,22 @@ fn check_focus(root: &Path) {
         assert!(why.contains(hint), "{why}");
     }
     assert!(!why.contains("MacMini") && !why.contains("PRIVATE_MARKER"));
+    let quick = submit("Quick update?", None);
+    assert!(
+        quick.contains("Brief") && !quick.contains("StepByStep"),
+        "{quick}"
+    );
+    update(root, |chat| archive_session(chat, "handoff", None)).unwrap();
+    for question in ["Tell me more.", "Why there?"] {
+        let prompt = submit(question, None);
+        assert!(
+            prompt.contains("Deployment")
+                && prompt.contains("MacBook")
+                && !prompt.contains("Brief")
+                && !prompt.contains("PRIVATE_MARKER"),
+            "{prompt}"
+        );
+    }
     reset(root).unwrap();
     assert_eq!(submit("Why there?", None), "Why there?");
 }
