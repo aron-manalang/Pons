@@ -35,6 +35,16 @@ def turn(row, session, server):
     def send(kind, **fields):
         emit(kind, session_id=session, parent_tool_use_id=None, **fields)
 
+    if "FIRST_USE" in row:
+        with (HOME / "first-turns").open("a") as out:
+            print(session, file=out)
+        send("system", subtype="init", model="fixture")
+        send("user", uuid=json.loads(row)["uuid"], isReplay=True,
+             message={"role": "user", "content": "ack"})
+        send("assistant", message={"role": "assistant", "content": [{"type": "text", "text": "Ready."}]})
+        send("result", subtype="success", is_error=False, result="Ready.",
+             usage={"input_tokens": 1, "output_tokens": 1})
+        return
     owner = "CHECK_A" in row
     assert owner != ("CHECK_B" in row)
     with (HOME / "turns").open("a") as out:

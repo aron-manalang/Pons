@@ -2575,6 +2575,24 @@ timings are elapsed milliseconds from submission through acknowledgement,
 first observed daemon preview and completion. The fixture adds a 650 ms
 delay before the final answer. These timings exclude native rendering.
 
+After timing, the same check replays first use through the paired owner
+API and verifies the resulting logs over MCP. A standalone chat accepts
+a later connection without changing its title. A unique name resolves
+directly. An ambiguous name creates no chat until the owner picks a path.
+Replaying that selection with the same request ID returns the same chat.
+The three briefs produce exactly three provider sessions, reported
+separately as `first_use_turns`. The source retains its own checkout and
+receives no message or reply from either new conversation.
+
+For the native check, use an isolated WebKit profile and a disposable
+daemon with synthetic providers. Leave the setup offer untouched, click
+New Chat and press Enter to send “Plan a garden”. Check focus and the
+title, then send “New chat: Work on Atlas. Test isolation” with two
+registered Atlas paths. Verify Cancel has initial focus. Choose one
+checkout, check its distinguishing parent label, then return to the
+garden chat. Compare both transcripts with the daemon logs. Record which
+machine renders the window separately from the machine running the daemon.
+
 ### Thread snapshots
 
 The owner can request a thread snapshot by ID. It reads committed chat state and up to 16 recent worker launches. An enforced project MCP launch records

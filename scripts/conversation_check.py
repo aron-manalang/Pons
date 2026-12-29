@@ -113,10 +113,50 @@ def exercise(home, mcp, client):
             assert "CHECK_A" not in str(view) and "WORKER_RESULT_" not in str(view)
     assert (home / "ended-burst").exists()
     assert sorted((home / "turns").read_text().splitlines()) == ["a", "b"]
+    first_use(home, client, thread, until)
     timings = [round((t - start) * 1000, 1) for t in (ack, preview, complete)]
     print(json.dumps(dict(ack_ms=timings[0], preview_ms=timings[1], complete_ms=timings[2],
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
-                          turns=2, workers=2, progress_updates=256)), flush=True)
+                          turns=2, first_use_turns=3, workers=2, progress_updates=256)), flush=True)
+
+
+def first_use(home, client, thread, until):
+    """Replay the UI contract after timing the independent worker scenario."""
+    def delivered(row, brief, repo):
+        assert row.get("repo") == repo, row
+        tid = row["thread_id"]
+        def complete():
+            entries = thread("open", thread_id=tid)["log"]["entries"]
+            return entries if any(e["kind"] == "turn_end" for e in entries) else None
+        entries = until(complete)
+        assert [e["text"] for e in entries if e["kind"] == "user"] == [brief]
+        assert [e["text"] for e in entries if e["kind"] == "assistant"] == ["Ready."]
+        return tid
+
+    source = "FIRST_USE Plan a garden"
+    standalone = client(dict(op="create", request_id="garden", message=source))["result"]
+    original = delivered(standalone, source, None)
+    north = str(home / "north/Atlas")
+    linked = client(dict(op="connect", thread_id=original, repo=north))["result"]
+    assert linked["title"] == standalone["title"] and linked["thread_id"] == original
+
+    unique = "Work on Maps. FIRST_USE Verify routing"
+    maps = client(dict(op="create", request_id="maps", message=unique))["result"]
+    mapped = delivered(maps, unique, str(home / "maps/Maps"))
+    before = {r["thread_id"] for r in thread("list")}
+    action = dict(op="create", request_id="atlas", message="Work on Atlas. FIRST_USE Test isolation")
+    assert client(action)["error"].startswith("Multiple repositories match.")
+    assert {r["thread_id"] for r in thread("list")} == before
+    action["repo"] = str(home / "south/Atlas")
+    child = client(action)["result"]
+    assert client(action)["result"]["thread_id"] == child["thread_id"]
+    chosen = delivered(child, action["message"], action["repo"])
+    assert len({original, mapped, chosen}) == 3
+    rows = {r["thread_id"]: r for r in thread("list")}
+    assert set(rows) == before | {chosen} and chosen not in before
+    delivered(rows[original], source, north)
+    sessions = (home / "first-turns").read_text().splitlines()
+    assert len(sessions) == len(set(sessions)) == 3
 
 
 def run(home, binaries, transport=paired):
@@ -147,6 +187,11 @@ def run(home, binaries, transport=paired):
             "commit", "-q", "-m", "fixture")
     command(pons, "init", "--lanes-dir", "../lanes")
     before = command("git", "rev-parse", "main")
+    with (home / "data/repos.toml").open("a") as registry:
+        for index, suffix in enumerate(("north/Atlas", "south/Atlas", "maps/Maps"), 1):
+            path = home / suffix
+            (path / ".git").mkdir(parents=True)
+            registry.write(f'\n[[repo]]\nname="{path.name}"\npath={json.dumps(str(path))}\nadded_at={index}\n')
     token = "pons_" + secrets.token_hex(32)
     file = home / "data/remote-tokens.toml"
     file.touch(mode=0o600)
