@@ -3492,6 +3492,43 @@ fn runs_start_with_their_own_variables() {
 }
 
 #[test]
+fn settled_general_cannot_start_protected_work() {
+    let env = Env::new();
+    let status = env.json(&["chat", "--general", "status"]);
+    let root = status["repo"].as_str().unwrap();
+    let (mut child, mut mcp) = start_mcp(&env, &[("PONS_CHAT", root)]);
+    let direct = env
+        .command()
+        .env("PONS_CHAT", root)
+        .args(["land", "work", "--test"])
+        .output()
+        .unwrap();
+    assert!(!direct.status.success());
+    assert!(
+        String::from_utf8_lossy(&direct.stderr).contains("settled history"),
+        "{direct:?}"
+    );
+    for mode in ["ask", "auto", "full"] {
+        env.ok(&["chat", "--general", "mode", mode]);
+        let args = json!({"repo": env.root, "lane": "work"});
+        for tool in ["pons_land", "pons_push", "pons_publish", "pons_queue_run"] {
+            let (err, text) = mcp.call_tool(tool, args.clone());
+            assert!(err && text.contains("settled history"), "{tool}: {text}");
+        }
+        let reply = prompt(&mut mcp, "mcp__pons__pons_land", args);
+        assert_eq!(reply["behavior"], "deny", "{reply}");
+        assert!(
+            reply["message"]
+                .as_str()
+                .unwrap()
+                .contains("settled history")
+        );
+        assert_eq!(env.json(&["chat", "--general", "approvals"]), json!([]));
+    }
+    child.kill().unwrap();
+}
+
+#[test]
 fn general_lands_a_projects_review_after_the_owner_answers() {
     let env = Env::new();
     std::fs::write(
@@ -3505,6 +3542,14 @@ fn general_lands_a_projects_review_after_the_owner_answers() {
     let lane = env.root.parent().unwrap().join("lanes/work");
     std::fs::create_dir_all(lane.join("safe")).unwrap();
     std::fs::write(lane.join("safe/file"), "review me\n").unwrap();
+    // Existing watches retain their original approval and landing workflow.
+    env.ok(&[
+        "general",
+        "watch",
+        env.root.to_str().unwrap(),
+        "-m",
+        "Review work",
+    ]);
     let general = env.json(&["chat", "--general", "open"]);
     let root = general["status"]["repo"].as_str().unwrap();
     let (mut child, mut mcp) = start_mcp(

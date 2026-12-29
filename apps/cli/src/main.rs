@@ -7042,6 +7042,10 @@ fn waiving_run(
     cwd: &Path,
     allow_secret: &[String],
 ) -> Result<Option<pons_api::chat::approvals::RunContext>> {
+    // Ordinary CLI landings do not request waivers. They still need the
+    // same admission check as a protected MCP call before dispatch.
+    pons_api::chat::approvals::DispatchHold::check(cwd, "pons_land", &serde_json::Value::Null)
+        .map_err(|e| anyhow!(e))?;
     if allow_secret.is_empty() {
         return Ok(None);
     }

@@ -8678,10 +8678,11 @@ Photos and their reference tokens stay in the mounted composer only.
 Desktop and phone load legacy General history through chat_log. The daemon
 returns history_only for a settled legacy session. A running or queued turn,
 session handoff, watch, relay awaiting a reply, task, shell, decision, approval,
-secret request or connector request keeps its original controls. This flag
-only affects presentation. It conveys no authority, stops no work and moves
-no credentials. Explicit compatibility operations remain available to old
-clients. New Chat creates a separate conversation without importing history.
+secret request or connector request keeps its original controls. A client
+cannot grant access by changing this flag. The host checks its own state
+when a runner starts protected work. Credentials and work stay in place.
+Older clients retain explicit compatibility operations. New Chat creates
+a separate conversation without importing history.
 
 Each earlier ID must match its original project path or General workspace.
 If two records claim the same resolved workspace, both stay out of the list
@@ -8696,6 +8697,16 @@ Opening via MCP, the CLI or a paired client reads the old transcript and
 returns created=false. A fresh profile gets an empty history. Settled history
 cannot invoke or enumerate MCP connections. Existing watches and outstanding
 work use the original identity. Explicit legacy writes remain compatible.
+
+A runner left attached to settled General history cannot initiate a
+protected MCP operation such as landing, pushing or publishing, even
+when it names a different project. The permission callback and the
+landing guard apply the same check before creating an approval. Only the
+original launch workspace can supply evidence of ongoing work. Existing
+watches keep the usual policy and owner approval checks. Settling the
+last pending card does not cancel an admitted landing. CLI landings by
+runs check the same admission rules, including holds, even without a
+secret waiver. Direct owner commands remain available.
 
 ### Explicit conversation targets (#312)
 

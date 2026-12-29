@@ -1671,6 +1671,27 @@ tokio::task_local! {
     static CALL_HOLD: DispatchHold;
 }
 
+/// A leftover General runner is not authority to start protected work.
+/// Check the launch workspace, never the caller-selected project. Only
+/// apply this veto at admission: a final owner answer can itself settle
+/// the conversation while an already admitted operation is finishing.
+fn protected_generation(root: &Path) -> Result<Option<String>, String> {
+    let Some(workspace) = super::general::lookup(root) else {
+        return super::checkpoint::dispatch_generation(root);
+    };
+    // Rechecks and approval receipts use the original root. An alias or
+    // subdirectory must never read the hold from a different chat key.
+    if root != workspace {
+        return Err("Protected work requires the original chat workspace.".into());
+    }
+    let generation = super::checkpoint::dispatch_generation(root)?;
+    let state = super::read_state(&super::chat_dir(root), root);
+    if state.repo != super::root_string(root) || super::status_of(&state).history_only {
+        return Err("General is settled history. Start protected work in a new chat.".into());
+    }
+    Ok(generation)
+}
+
 impl DispatchHold {
     pub async fn during<F: std::future::Future>(self, operation: F) -> F::Output {
         CALL_HOLD.scope(self, operation).await
@@ -1699,7 +1720,7 @@ impl DispatchHold {
     }
 
     fn capture(root: &Path) -> Result<Self, String> {
-        let generation = super::checkpoint::dispatch_generation(root)?;
+        let generation = protected_generation(root)?;
         Ok(Self(Some((root.to_owned(), generation))))
     }
 
@@ -2207,7 +2228,7 @@ impl LandingGuard {
         Ok(Self {
             root: root.to_owned(),
             receipt: None,
-            generation: super::checkpoint::dispatch_generation(root)?,
+            generation: protected_generation(root)?,
             deadline: None,
         })
     }
