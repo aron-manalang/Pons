@@ -112,3 +112,26 @@ test('partial inputs, pending tools and action cards cannot be labelled quiet', 
     assert.ok(!view.groups.get(2)?.quiet);
   }
 });
+
+test('follow-ups skip the question just answered and ignore stale or mixed inputs', () => {
+  const request = { ...user, text: '  Show   the FAILED check? ' };
+  const entries = [request, start, answer, end];
+  assert.deepEqual(suggestions(entries, status)?.items, ['Explain the blocker']);
+  const more = { ...user, seq: 5, text: 'Explain the blocker.' };
+  const joined = { kind: 'turn_input', turn: 4, messages: [5], seq: 6 };
+  for (const extra of [[more], [{ ...more, from: 'agent:worker' }], []]) {
+    assert.equal(suggestions([request, start, ...extra, joined, answer, end], status), null);
+  }
+  for (const key of ['secret_requests', 'connector_requests']) {
+    assert.equal(suggestions(entries, { ...status, [key]: [{ status: 'open' }] }), null);
+    assert.deepEqual(suggestions(entries, { ...status, [key]: [{ status: 'declined' }] }), suggestions(entries, status));
+  }
+});
+
+test('follow-ups ignore quotes, examples and resolved failures', () => {
+  for (const result of ['> Checks failed.\n\nThanks.', 'Example: `build failed`.', 'No failed tests.',
+    'The build failed earlier but passed on retry.', 'Tests failed previously. Everything is green now.',
+    '~~~text\nBlocked by a dependency.\n~~~']) {
+    assert.equal(suggestions([user, start, { ...end, result }], status), null, result);
+  }
+});

@@ -77,6 +77,7 @@ export interface Suggestions { seq: number; items: string[] }
 export function suggestions(entries: ChatEntry[], status: ChatStatus | null): Suggestions | null {
   const end = entries.at(-1);
   if (!status || status.running || status.queued || status.decisions?.length || status.approvals?.length
+    || status.secret_requests?.some(r => r.status === "open") || status.connector_requests?.some(r => r.status === "open")
     || end?.kind !== "turn_end" || end.seq !== status.last_seq || !completed(end) || end.turn === undefined) return null;
   const messages = new Set<number>();
   let answer = "";
@@ -87,12 +88,27 @@ export function suggestions(entries: ChatEntry[], status: ChatStatus | null): Su
     }
     if (e.kind === "assistant" && e.text.trim()) answer = e.text;
   }
-  if (!entries.some((e) => e.kind === "user" && messages.has(e.seq) && e.from.startsWith("human:"))) return null;
-  const text = (end.result?.trim() || answer).replace(/```[\s\S]*?(?:```|$)/g, "").trim();
-  if (!text || /\b(resolved|fixed|now pass(?:es|ing)?|all (?:checks|tests) pass(?:ed)?|no (?:failures|blockers|checks? failed|tests? failed)|(?:0|zero) (?:checks?|tests?) failed|no longer blocked)\b/i.test(text)) return null;
+  // A reconnect can return the end of a turn without all its inputs.
+  // Do not guess who asked or repeat a follow-up already in that turn.
+  const normalize = (s: string) => s.trim().toLowerCase().replace(/[.!?]+$/, "").replace(/\s+/g, " ");
+  const asked = new Set<string>();
+  for (const e of entries) {
+    if (!messages.has(e.seq)) continue;
+    if (e.kind !== "user" || !e.from.startsWith("human:")) return null;
+    asked.add(normalize(e.text));
+    messages.delete(e.seq);
+  }
+  if (!asked.size || messages.size) return null;
+  const text = (end.result?.trim() || answer)
+    .replace(/^[ \t]*>.*$/gm, "")
+    .replace(/(```|~~~)[\s\S]*?(?:\1|$)/g, "")
+    .replace(/`[^`\n]*`/g, "")
+    .trim();
+  if (!text || /\b(resolved|fixed|passed on retry|green now|no failed (?:checks?|tests?|builds?)|now pass(?:es|ing)?|all (?:checks|tests) pass(?:ed)?|no (?:failures|blockers|checks? failed|tests? failed)|(?:0|zero) (?:checks?|tests?) failed|no longer blocked)\b/i.test(text)) return null;
   const items: string[] = [];
   if (/\b(?:(?:checks?|tests?|build) (?:is |are )?fail(?:ed|ing)|failed (?:checks?|tests?|build))\b/i.test(text)) items.push("Show the failed check");
   if (/\b(?:blocked (?:by|on)|waiting for permission|requires approval)\b/i.test(text)) items.push("Explain the blocker");
   if (/\b(?:two options|trade-offs|alternatives are)\b/i.test(text)) items.push("Compare the options");
-  return items.length ? { seq: end.seq, items } : null;
+  const fresh = items.filter(item => !asked.has(normalize(item)));
+  return fresh.length ? { seq: end.seq, items: fresh } : null;
 }

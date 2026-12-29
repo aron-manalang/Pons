@@ -2549,7 +2549,11 @@ into one expandable row including its events, tool details, time and cost.
 Missing inputs, unmatched tools, owner messages, errors and actionable
 cards prevent quiet handling. Both clients match tool responses by turn and call ID.
 Failures and actionable cards stay visible. Local follow-ups
-can fill an empty draft without sending it. Approval waiters check the
+can fill an empty draft without sending it. Desktop suggestions require
+all inputs to the latest turn to be present and from people. They skip
+questions already asked in that turn and stay hidden during open secret
+or connector requests. They use no extra model call (#309).
+Approval waiters check the
 original caller, action and target before accepting an answer. One-use
 sandbox grants bind the run, actor, working directory, tool and input digest.
 
