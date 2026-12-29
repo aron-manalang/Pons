@@ -1144,3 +1144,8 @@ dialog.activity-panel::backdrop { background: rgb(0 0 0 / 30%); }
 .decision-follow-up .chat-question-other { min-width: 0; }
 .decision-explanation { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 1rem; line-height: 1.55; }
 .decision-explanation .row { margin-bottom: 4px; }
+
+.handoff-picker[open] { margin: auto; display: flex; flex-direction: column; gap: 10px; max-height: 80vh; overflow-y: auto; color: var(--text); }
+.handoff-picker::backdrop { background: rgba(0, 0, 0, 0.4); }
+.handoff-picker .btn { flex: none; height: auto; min-height: 32px; white-space: normal; overflow-wrap: anywhere; }
+.handoff-picker bdi { font-family: var(--mono); text-align: left; }

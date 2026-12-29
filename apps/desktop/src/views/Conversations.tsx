@@ -5,7 +5,7 @@ import { api, errorText, GENERAL_CHAT, type RepoEntry } from "../api";
 import { PlusIcon } from "../icons";
 import { matchesSearch } from "../sidebarAdd";
 import { acknowledge, conversationReads, requestKey, type Conversation } from "../threadRules";
-import { confirmDialog, ErrorBox } from "../ui";
+import { confirmDialog, ErrorBox, repoLabels } from "../ui";
 import { ChatPanel, type ChatSource } from "./ChatPanel";
 import { threadPolling, threadTimings } from "../threadPolling";
 import { TopBar } from "./LaneView";
@@ -152,6 +152,7 @@ export function ConversationView({ thread, repos, reload, go }: {
   thread: Conversation; repos: RepoEntry[]; reload: () => Promise<void>; go: Go;
 }) {
   const id = thread.thread_id;
+  const labels = useMemo(() => repoLabels(repos), [repos]);
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(thread.title);
   const [error, setError] = useState<string | null>(null);
@@ -252,7 +253,7 @@ export function ConversationView({ thread, repos, reload, go }: {
         )}
         {thread.repo && (
           <div className="row muted small-text">
-            <span className="ellipsis" title={thread.repo}>{repos.find((r) => r.path === thread.repo)?.name ?? thread.repo}</span>
+            <span className="ellipsis" title={thread.repo}>{labels.get(thread.repo) ?? thread.repo}</span>
             <span>Review worker requests here. Manage workers in Activity.</span>
           </div>
         )}

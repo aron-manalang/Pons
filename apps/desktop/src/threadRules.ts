@@ -96,3 +96,55 @@ export function acknowledge(scope: string, id: string) {
     if (JSON.parse(sessionStorage.getItem(storage) ?? "null")?.id === id) sessionStorage.removeItem(storage);
   } catch { /* storage unavailable */ }
 }
+
+// Only the host determines ambiguity. Never treat paths in an error message
+// as selectable projects. Limit choices to registered exact display names.
+export async function createHandoff(
+  scope: string, request_id: string, message: string, active: () => boolean,
+  create: (operation: Extract<ThreadAction, { op: "create" }>) => Promise<Conversation>,
+  registry: () => Promise<{ name: string; path: string }[]>,
+  choose: (paths: string[]) => Promise<string | undefined>,
+): Promise<Conversation | undefined> {
+  const storage = `pons.request:${scope}`;
+  const operation = { op: "create" as const, request_id, message };
+  const digest = async (path: string) => Array.from(new Uint8Array(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(path)),
+  )).join(".");
+  let saved: string | undefined;
+  try {
+    const prior = JSON.parse(sessionStorage.getItem(storage) ?? "null");
+    if (prior?.id === request_id) saved = prior.checkout;
+  } catch { /* session storage is optional */ }
+  const paths = async () => {
+    const rest = message.replace(/^(?:i want to work on |work on |connect (?:the )?(?:repository |repo )?)/i, "");
+    const name = rest.split(/\. |[:,\n]/, 1)[0].trim().replace(/[.!]+$/, "");
+    if (rest === message || name.includes("/")) return [];
+    const entries = await registry();
+    return [...new Set(entries.filter(r => r.name.toLowerCase() === name.toLowerCase()).map(r => r.path))];
+  };
+  if (!active()) return;
+  if (saved) {
+    for (const path of await paths()) {
+      if (await digest(path) === saved && active()) return create({ ...operation, repo: path });
+    }
+    throw new Error("The selected checkout is no longer available. Check Recents before starting another chat.");
+  }
+  try {
+    return await create(operation);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    if (!detail.startsWith("Multiple repositories match. Connect the intended checkout first (")) throw err;
+    const choices = await paths();
+    if (!active()) return;
+    if (choices.length < 2) throw err;
+    const repo = await choose(choices);
+    if (!repo || !choices.includes(repo) || !active()) return;
+    const checkout = await digest(repo);
+    if (!active()) return;
+    try {
+      const prior = JSON.parse(sessionStorage.getItem(storage) ?? "null");
+      if (prior?.id === request_id) sessionStorage.setItem(storage, JSON.stringify({ ...prior, checkout }));
+    } catch { /* same storage policy as requestKey */ }
+    return create({ ...operation, repo });
+  }
+}

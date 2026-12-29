@@ -70,3 +70,56 @@ test("only an explicit older host response falls back to list", async () => {
   await assert.rejects(readInboxCatalog(async () => { throw Error("offline"); }, assert.fail), /offline/);
   await assert.rejects(readInboxCatalog(async () => ({ threads: [] }), assert.fail), /Incomplete/);
 });
+
+test("handoff asks only on repository ambiguity and retries the exact selected checkout", async () => {
+  const { createHandoff } = await import("./threadRules.ts");
+  const values = new Map();
+  globalThis.sessionStorage = { getItem: k => values.get(k), setItem: (k,v) => values.set(k,v), removeItem: k => values.delete(k) };
+  try {
+    const message = "Work on Atlas. Check status";
+    const id = await requestKey("source", "New chat: " + message);
+    let picked = 0;
+    const registry = async () => [{name: "Atlas", path: "/a"}, {name: "Atlas", path: "/b"}, {name: "Unrelated", path: "/c"}];
+    const attempts = [];
+    const create = async op => {
+      attempts.push(op);
+      if (!op.repo) throw Error("Multiple repositories match. Connect the intended checkout first (/a, /c).");
+      if (attempts.length === 2) throw Error("Lost reply");
+      return {thread_id:"child"};
+    };
+    const submit = () => createHandoff("source", id, message, () => true, create, registry, async options => {
+      picked++;
+      assert.deepEqual(options, ["/a","/b"]);
+      return "/b";
+    });
+    await assert.rejects(submit, /Lost reply/);
+    assert.ok(!JSON.stringify([...values]).includes("/b"));
+    assert.equal((await submit()).thread_id, "child");
+    assert.equal(picked, 1);
+    assert.deepEqual(attempts[2], {op:"create",message,request_id:id,repo:"/b"});
+    assert.deepEqual(attempts[1],attempts[2]);
+    await assert.rejects(createHandoff("source", id, message, () => true, create, async () => [], assert.fail), /no longer available/);
+    assert.equal(attempts.length, 3);
+    acknowledge("source", id);
+  } finally { delete globalThis.sessionStorage; }
+});
+
+test("standalone and unique handoffs skip setup, cancellation and navigation never dispatch a second request", async () => {
+  const { createHandoff } = await import("./threadRules.ts");
+  for (const text of ["Plan dinner","Work on Atlas. Check status"]) {
+    const result = await createHandoff("s", "id", text, () => true, async () => ({thread_id:"new"}), assert.fail, assert.fail);
+    assert.equal(result.thread_id,"new");
+  }
+  for (const cancel of [true,false]) {
+    let active = true, calls = 0;
+    const create = async () => {
+      calls++;
+      throw Error("Multiple repositories match. Connect the intended checkout first (/a, /b).");
+    };
+    const result = await createHandoff("s", "id", "Work on Atlas", () => active, create,
+      async () => [{name:"Atlas",path:"/a"},{name:"Atlas",path:"/b"}],
+      async () => { if (cancel) return; active = false; return "/a"; });
+    assert.equal(result, undefined);
+    assert.equal(calls, 1);
+  }
+});

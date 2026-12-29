@@ -11,7 +11,7 @@ import {
   api, duration, errorText, inTauri, MACHINE_BACK, terminalApp, type ApprovalMode, type ChatEntry, type ChatQueued,
   type AttachmentInput, type ChatAttachmentData, type ChatStatus, type SendExtras, type ShellOutput,
 } from "../api";
-import { acknowledge, conversationReads, newBrief, requestKey } from "../threadRules";
+import { acknowledge, conversationReads, newBrief, createHandoff, requestKey } from "../threadRules";
 import type { Go } from "../App";
 import { closeDecisionStatus, readDecisionStatus, type DecisionStatus } from "../decisionRules";
 import { isGeneral, isRemote } from "../machineRoute";
@@ -249,7 +249,21 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
 
   // A late creation response must not steal focus after navigation.
   const selection = useRef(0);
-  useLayoutEffect(() => () => { selection.current++; }, [draftKey, reloadKey]);
+  const [picker, setPicker] = useState<{ paths: string[]; finish: (path?: string) => void } | null>(null);
+  const cancelPick = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => {
+    selection.current++;
+    cancelPick.current?.();
+  }, [draftKey, reloadKey]);
+  const choose = (paths: string[]) => new Promise<string | undefined>(resolve => {
+    const finish = (path?: string) => {
+      cancelPick.current = null;
+      setPicker(null);
+      resolve(path);
+    };
+    cancelPick.current = finish;
+    setPicker({ paths, finish });
+  });
   const send = async (text: string, extras: SendExtras) => {
     setError(null);
     try {
@@ -260,7 +274,9 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
         const generation = selection.current;
         const scope = source.thread?.id ?? draftKey;
         const request_id = await requestKey(scope, text);
-        const child = await api.thread({ op: "create", request_id, message: brief });
+        const child = await createHandoff(scope, request_id, brief, () => generation === selection.current,
+          api.thread, api.repos, choose);
+        if (!child) return false;
         if (!child.thread_id) throw new Error("Missing conversation ID. Retry to recover this chat.");
         acknowledge(scope, request_id);
         if (generation === selection.current) go({ kind: "thread", id: child.thread_id });
@@ -344,6 +360,21 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
                   if (next) setStatus(next as S);
                   else setShown((s) => closeDecisionStatus(s, done));
                 }} />
+            )}
+            {picker && (
+              <dialog className="modal handoff-picker" aria-label="Choose a repository for the new chat"
+                ref={node => {
+                  if (!node || node.open) return;
+                  node.showModal();
+                  node.querySelector<HTMLButtonElement>("[data-cancel]")?.focus();
+                }}
+                onCancel={e => { e.preventDefault(); picker.finish(); }}>
+                <strong>Which checkout should the new chat use?</strong>
+                <p>This conversation stays as it is.</p>
+                {picker.paths.map(path => <button type="button" className="btn" key={path}
+                  onClick={() => picker.finish(path)}><bdi dir="ltr">{path}</bdi></button>)}
+                <button type="button" className="btn ghost" data-cancel onClick={() => picker.finish()}>Cancel</button>
+              </dialog>
             )}
             <ErrorBox error={error ?? (connError && !away ? `Can't reach the chat: ${connError}` : null)} />
             <AwayLine machine={machine} tail="Your draft stays here." />
