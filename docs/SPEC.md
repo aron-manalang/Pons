@@ -8606,6 +8606,12 @@ contacts the CI provider.
 
 ### Earlier conversations (#312)
 
+The CLI routes earlier chat and watch commands through the same
+`@general` alias as MCP. Checking approval mode, event settings or command
+output does not create a workspace. Neither does a request refused by
+local argument checks or owner checks before dispatch. An explicit owner
+write still reaches the original workspace, including on first use.
+
 Desktop uses the existing status poll for remote history and the local
 fallback when the catalog is unavailable. A settled, empty history without
 a session or draft has no shortcut. Older hosts and active work retain

@@ -2107,6 +2107,42 @@ fn bang_commands_run_for_people_only() {
     assert_eq!(shells, 2, "nothing else ran");
 }
 
+#[test]
+fn earlier_settings_and_local_refusals_do_not_create_a_workspace() {
+    let env = Env::new();
+    let before = env.json(&["chat", "--general", "mode"]);
+    assert_eq!(before["approval_mode"], "auto");
+    env.json(&["chat", "--general", "events"]);
+    assert!(
+        !env.run(&["chat", "--general", "run-output", "42"])
+            .status
+            .success()
+    );
+    assert!(
+        !env.run(&["chat", "--general", "reply", "1"])
+            .status
+            .success()
+    );
+    let denied = env
+        .command()
+        .args(["chat", "--general", "mode", "ask"])
+        .env("PONS_ACTOR", "agent:fixture")
+        .output()
+        .unwrap();
+    assert!(!denied.status.success());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("owner"));
+    assert!(!env.home.join("general").exists());
+
+    let chosen = env.json(&["chat", "--general", "mode", "ask"]);
+    assert!(env.home.join("general").is_dir());
+    assert_eq!(chosen["repo"], before["repo"]);
+    assert_eq!(
+        env.json(&["chat", "--general", "mode"])["approval_mode"],
+        "ask"
+    );
+    assert_eq!(env.json(&["chat", "mode"])["approval_mode"], "auto");
+}
+
 /// The general chat (L112): a main chat not tied to a repo, in its own
 /// workspace, reached with `--general` (CLI) or `repo: "@general"` (MCP).
 #[test]

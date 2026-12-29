@@ -3613,23 +3613,12 @@ async fn run(cli: Cli) -> Result<()> {
                     "Do not combine --general with threads. Use chat --general open for history or chat threads without --general."
                 );
             }
-            let dir = if !general {
-                cwd.clone()
-            } else if matches!(
-                command,
-                ChatCommand::Log { .. }
-                    | ChatCommand::Open { .. }
-                    | ChatCommand::Status
-                    | ChatCommand::Sessions
-                    | ChatCommand::Show { .. }
-                    | ChatCommand::Approvals { .. }
-                    | ChatCommand::Decisions { .. }
-                    | ChatCommand::Briefing
-                    | ChatCommand::Attachment { .. }
-            ) {
+            // Let dispatch classify reads and authorize writes before creating
+            // a legacy workspace. Local validation may refuse the command too.
+            let dir = if general {
                 PathBuf::from(pons_api::chat::general::GENERAL_ID)
             } else {
-                pons_api::chat::general::ensure().map_err(|e| anyhow!(e))?
+                cwd.clone()
             };
             chat_command(&dir, &out, command).await
         }
@@ -8909,12 +8898,7 @@ fn refuse_elsewhere<'a>(repos: impl IntoIterator<Item = &'a str>) -> Result<()> 
 
 async fn general_command(out: &Output, command: GeneralCommand) -> Result<()> {
     use pons_api::chat::general::{GeneralSent, Overview, Watch};
-    let dir = match command {
-        GeneralCommand::Status | GeneralCommand::Watches => {
-            PathBuf::from(pons_api::chat::general::GENERAL_ID)
-        }
-        _ => pons_api::chat::general::ensure().map_err(|e| anyhow!(e))?,
-    };
+    let dir = PathBuf::from(pons_api::chat::general::GENERAL_ID);
     let watch_lines = |watches: &[Watch]| {
         if watches.is_empty() {
             return "No watches: the general chat gets nothing from the projects.".to_owned();
