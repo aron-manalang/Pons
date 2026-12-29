@@ -1,4 +1,4 @@
-import { previewTurn } from "../threadPolling";
+import { previewTurn, replyKeys } from "../threadPolling";
 import { groupWorkerReturns, workerNotice } from "../../../../packages/pons-client/src/workerNotice.ts";
 // The chat panel shared by the repo's main chat (ChatTab, #66) and lane
 // agent chats (the lane view, #67): a transcript of `ChatEntry`s that loads
@@ -7,7 +7,7 @@ import { groupWorkerReturns, workerNotice } from "../../../../packages/pons-clie
 // composer, and Run here on a shell code block, run a command as the person
 // in the chat's directory (#147); it shows as a terminal-style entry.
 
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   api, duration, errorText, inTauri, MACHINE_BACK, terminalApp, type ApprovalMode, type ChatEntry, type ChatQueued,
   type AttachmentInput, type ChatAttachmentData, type ChatStatus, type SendExtras, type ShellOutput,
@@ -349,7 +349,7 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
       project={kind === "main" && !isGeneral(repo) && !isRemote(repo) ? repo : undefined} entries={entries} unsent={unsentHere}>
       <div className="chat">
         {header?.({ status, setError, clear: () => setEntries([]) })}
-        <Transcript preview={preview?.text} focusDecision={kind === "main" ? focusDecision : undefined} repo={repo} go={go} entries={entries} status={status} loaded={loaded} empty={machine && !status ? null : empty} historyHint={historyHint}
+        <Transcript preview={preview} focusDecision={kind === "main" ? focusDecision : undefined} repo={repo} go={go} entries={entries} status={status} loaded={loaded} empty={machine && !status ? null : empty} historyHint={historyHint}
           away={!!away} actions={codeActions} source={source} setError={setError} unsentHere={unsentHere}
           takeBack={locked || away ? undefined : takeBack} onStop={() => void stop(false)} />
         <div className="chat-bottom">
@@ -425,7 +425,7 @@ function atEnd(el: HTMLElement) {
 }
 
 function Transcript(props: {
-  preview?: string;
+  preview?: ChatStatus["prose_preview"];
   focusDecision?: (focus: { id: number }) => void;
   repo: string; go: Go; entries: ChatEntry[]; status: ChatStatus | null; loaded: boolean; empty: ReactNode; historyHint: string;
   /** The chat's computer is offline (L117). */
@@ -521,6 +521,8 @@ function Transcript(props: {
   const follow = () => {
     const el = scroller.current;
     if (!el || !stick.current) return;
+    const selection = el.ownerDocument.getSelection();
+    if (selection && !selection.isCollapsed && el.contains(selection.anchorNode)) return;
     el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
   };
@@ -559,6 +561,15 @@ function Transcript(props: {
 
   // Consecutive stderr lines fold into one row.
   const rows: ReactNode[] = [];
+  const replyKey = replyKeys(repo);
+  const reply = (text: string, turn: number | undefined, seq?: number) => {
+    const streaming = seq === undefined;
+    rows.push(
+      <div key={replyKey(turn, seq)} aria-label={streaming ? "Reply in progress" : undefined}>
+        <Markdown text={text} className="chat-assistant selectable" streaming={streaming} actions={actions} />
+      </div>,
+    );
+  };
   // Messages waiting for the next turn sit below the running one; a message
   // sent while an earlier turn ran shows just before the turn answering it.
   const waiting: ReactNode[] = [];
@@ -598,7 +609,7 @@ function Transcript(props: {
         }
       }
       const row = <EntryRow key={e.seq} repo={repo} go={go} entry={e} live={false} queued={queued.has(e.seq)}
-        nextStep={nextStep.has(e.seq)} starting={starting.has(e.seq)} spoke={false} userActions={userActions}
+        nextStep={nextStep.has(e.seq)} starting={starting.has(e.seq)} userActions={userActions}
         read={source.attachment && ((index) => source.attachment!(e.seq, index))} />;
       if (queued.has(e.seq)) { waiting.push(row); continue; }
       const at = answeredBy.get(e.seq);
@@ -660,12 +671,18 @@ function Transcript(props: {
       rows.push(<ShellRow key={e.seq} shell={shells.get(e.id)!} running={running} source={source} actions={actions} setError={setError} />);
       continue;
     }
+    if (e.kind === "assistant") {
+      if (e.text.trim()) reply(e.text, e.turn, e.seq);
+      continue;
+    }
+    if (e.kind === "turn_end") {
+      if (e.result && (e.turn === undefined || !spoke.has(e.turn))) reply(e.result, e.turn, e.seq);
+      rows.push(<TurnEnd key={e.seq} entry={e} />);
+      continue;
+    }
     rows.push(
-      <Fragment key={e.seq}>
-        <EntryRow repo={repo} go={go} entry={e} result={e.kind === "tool_call" ? results.get(callKey(e)) : undefined}
-          live={liveTurn !== null && e.turn === liveTurn} queued={queued.has(e.seq)} starting={false}
-          spoke={e.turn !== undefined && spoke.has(e.turn)} actions={actions} />
-      </Fragment>,
+      <EntryRow key={e.seq} repo={repo} go={go} entry={e} result={e.kind === "tool_call" ? results.get(callKey(e)) : undefined}
+        live={liveTurn !== null && e.turn === liveTurn} queued={queued.has(e.seq)} starting={false} />,
     );
   }
 
@@ -681,6 +698,7 @@ function Transcript(props: {
     }
   }
 
+  if (props.preview) reply(props.preview.text, props.preview.turn);
   return (
     <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
       <div className="chat-column chat-log" ref={log}>
@@ -690,10 +708,6 @@ function Transcript(props: {
           <div className="chat-notice">Showing the latest {HISTORY} entries. {historyHint}</div>
         )}
         {rows}
-        {props.preview &&
-          <div aria-label="Reply in progress">
-            <Markdown text={props.preview} className="chat-assistant selectable" streaming />
-          </div>}
         {running && !away && <Working status={status!} />}
         {waiting}
       </div>
@@ -783,16 +797,15 @@ function SentTime({ ts }: { ts: number }) {
 }
 
 function EntryRow(props: {
-  repo: string; go: Go; entry: ChatEntry; result?: ResultEntry; live: boolean; queued: boolean; starting: boolean; spoke: boolean;
+  repo: string; go: Go; entry: ChatEntry; result?: ResultEntry; live: boolean; queued: boolean; starting: boolean;
   /** Queued for the running turn's next step (L103) rather than the next turn. */
   nextStep?: boolean;
-  actions?: CodeActions;
   /** Edit / Unsend on a person's message (#183). */
   userActions?: ReactNode;
   /** Reads a person's message's files. */
   read?: ReadAttachment;
 }) {
-  const { repo, go, entry: e, result, live, queued, starting, spoke, actions, userActions, nextStep, read } = props;
+  const { repo, go, entry: e, result, live, queued, starting, userActions, nextStep, read } = props;
   const queuedChip = queued && (nextStep
     ? <span className="chip" title="The chat reads it when its current step ends (a tool finishes or it finishes a message). Until then you can edit or unsend it.">sends at the next step</span>
     : <span className="chip">queued</span>);
@@ -839,20 +852,11 @@ function EntryRow(props: {
       );
     case "turn_start":
       return e.resumed ? null : <div className="chat-notice">New session{e.model ? ` · ${e.model}` : ""}</div>;
-    case "assistant":
-      return e.text.trim() ? <Markdown text={e.text} className="chat-assistant selectable" actions={actions} /> : null;
     case "tool_call":
       return <ToolRow repo={repo} go={go} name={e.name} input={e.input} result={result} live={live} />;
     case "tool_result":
       // A result whose call isn't in view (cut off by the history limit).
       return <ToolRow repo={repo} go={go} name={e.name ?? "tool"} input={undefined} result={e} live={false} />;
-    case "turn_end":
-      return (
-        <>
-          {!spoke && e.result && <Markdown text={e.result} className="chat-assistant selectable" actions={actions} />}
-          <TurnEnd entry={e} />
-        </>
-      );
     case "notice": {
       const result = workerNotice(e.text);
       if (result) return <div className="chat-worker-result">

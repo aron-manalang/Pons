@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { previewTurn, threadPolling, threadTimings } from './threadPolling.ts';
+import { replyKeys, previewTurn, threadPolling, threadTimings } from './threadPolling.ts';
 
 test('a send during a stale initial read skips the idle wait exactly once', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -122,4 +122,16 @@ test('blank, stale and stopped previews never count as rendered text', () => {
   assert.equal(previewTurn({ ...status, running: false }), undefined);
   assert.equal(previewTurn({ ...status, turn: 8 }), undefined);
   assert.equal(previewTurn({ ...status, prose_preview: { turn: 7, text: '   ' } }), undefined);
+});
+
+test('a preview keeps its slot when saved, including later prose in the same turn', () => {
+  const live = replyKeys('a');
+  const saved = replyKeys('a');
+  assert.equal(live(7), saved(7, 42));
+  live(7, 42);
+  assert.notEqual(live(7), live(8));
+  assert.equal(live(7), saved(7, 48));
+  assert.notEqual(saved(7), live(7));
+  assert.notEqual(live(8), replyKeys('b')(8));
+  assert.equal(live(undefined, 53), 53);
 });

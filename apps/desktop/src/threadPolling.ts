@@ -122,3 +122,15 @@ export function threadTimings(record: Measure = measure) {
     },
   };
 }
+
+// Build fresh for each transcript render. A live reply occupies the next
+// prose slot until its saved entry arrives, even with intervening tool rows.
+export function replyKeys(repo: string) {
+  const previous = new Map<number, number>();
+  return (turn: number | undefined, seq?: number) => {
+    if (turn === undefined) return seq;
+    const key = `reply-${repo}-${turn}-${previous.get(turn) ?? "first"}`;
+    if (seq !== undefined) previous.set(turn, seq);
+    return key;
+  };
+}

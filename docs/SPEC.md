@@ -2415,7 +2415,9 @@ exclude physical display latency. They do not judge answer quality.
 
 Desktop thread previews use the saved Markdown layout, including nested
 lists, quotes and tables. Copy remains available. Links and shell actions
-stay inactive until the transcript arrives, even for closed fences.
+stay inactive until the transcript arrives, even for closed fences. The preview and its
+saved reply share a row within the turn so unchanged text stays selected.
+Following new output pauses while the reader selects transcript text.
 
 A committed queue addition wakes its own in-process Claude live runner.
 Hints coalesce, and the normal 150 ms poll still covers external writes
