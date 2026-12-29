@@ -364,7 +364,11 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
           <div className="chat-column">
             {isGeneral(repo) && status && !status.history_only && <WaitingList go={go} chat={repo} />}
             {kind === "thread" && source.thread && (
-              <ThreadDecisions key={source.thread.id} decisions={status?.decisions ?? []} />
+              <ThreadDecisions key={source.thread.id} thread={source.thread} decisions={status?.decisions ?? []}
+                onDone={done => {
+                  setShown(s => closeDecisionStatus(s, done));
+                  source.thread?.answered();
+                }} />
             )}
             {kind === "main" && (
               <ChatDecisions focus={focusedDecision} key={`decisions:${repo}`} repo={repo} decisions={status?.decisions ?? []}

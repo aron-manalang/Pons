@@ -4,6 +4,7 @@ use super::*;
 mod dispatch;
 pub(super) use dispatch::{delegate, project_check};
 mod inbox;
+pub use inbox::DecisionReply;
 mod repair;
 mod returns;
 mod schedule;
@@ -40,6 +41,14 @@ pub enum Operation {
         receipt: String,
         allow: bool,
         answers: Option<std::collections::BTreeMap<String, String>>,
+    },
+    ResolveDecision {
+        thread_id: String,
+        id: u64,
+        receipt: String,
+        reply: DecisionReply,
+        by: Option<String>,
+        via: Option<crate::via::Via>,
     },
     Checkpoint {
         thread_id: String,
@@ -840,6 +849,7 @@ pub fn dispatch(
     let id = match &op {
         Operation::Waiting { thread_id }
         | Operation::Answer { thread_id, .. }
+        | Operation::ResolveDecision { thread_id, .. }
         | Operation::Checkpoint { thread_id }
         | Operation::Observe { thread_id }
         | Operation::ObserveReviewed { thread_id, .. }
@@ -868,6 +878,44 @@ pub fn dispatch(
     }
     let record = &mut records[index];
     match op {
+        Operation::ResolveDecision {
+            id,
+            receipt,
+            reply,
+            by,
+            via,
+            ..
+        } => {
+            let start = run.ok_or("decisions require the local daemon")?;
+            inbox::require_owner(actor)?;
+            if actor.is_some() && actor != by.as_deref() {
+                return Err("decision owner mismatch".into());
+            }
+            let root = record.root(&base);
+            if record.legacy_root.is_some()
+                || record.thread.archived
+                || !workspace(&root)
+                || !root.is_dir()
+                || checkpoint::held(&root)?
+            {
+                return Err("decision unavailable on this route".into());
+            }
+            if let Some(path) = &record.thread.repo
+                && registered(path)? != *path
+            {
+                return Err("repository is no longer registered".into());
+            }
+            let wake = matches!(
+                reply,
+                DecisionReply::Option { .. } | DecisionReply::Text { .. }
+            );
+            let decision = inbox::resolve(&root, &record.thread, id, &receipt, reply, by, via)?;
+            drop(lock);
+            if wake {
+                start(&root);
+            }
+            return Ok(json!({"thread_id":record.thread.thread_id,"decision":decision}));
+        }
         Operation::Waiting { .. } | Operation::Answer { .. } => {
             if record.legacy_root.is_some() && matches!(op, Operation::Answer { .. }) {
                 return Err("answer on the original conversation route".into());
@@ -1107,6 +1155,16 @@ pub fn dispatch(
                 })
             {
                 result["log"]["status"]["prose_preview"] = json!({"turn":turn,"text":text});
+            }
+            if record.legacy_root.is_none()
+                && log.status.repo == root_string(&root)
+                && !thread.archived
+                && !log.status.decisions.is_empty()
+                && checkpoint::held(&root) == Ok(false)
+            {
+                for (i, card) in log.status.decisions.iter().enumerate() {
+                    result["log"]["status"]["decisions"][i]["thread_decision"] = json!({"thread_id":thread.thread_id,"receipt":inbox::decision_receipt(&thread,card)});
+                }
             }
             if record.legacy_root.is_none()
                 && !log.status.approvals.is_empty()

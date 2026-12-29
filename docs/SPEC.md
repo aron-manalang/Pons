@@ -8711,8 +8711,19 @@ Earlier routes keep their existing project or history controls. Opening
 a row conveys no approval and does not restore an archived chat.
 Independent chats show open decisions from their own status by the composer.
 Expanding the list shows the card IDs, choices, consequences and recommendation
-as plain text. This view is read-only. It never sends a decision to a linked
-project, where the same numeric ID could belong to a different question.
+as plain text. Desktop sends resolve_decision with the displayed receipt
+and one explicit choice, free-text answer, clarification or dismissal.
+Older hosts and cards without a matching binding remain read-only. The
+daemon checks the unique thread, current project access, archive and hold
+state, then compares the entire card under the chat lock. The receipt
+includes thread, repository, creation time, card ID, revision and contents.
+Only an answer queues a message and wakes the owning chat. Clarification
+uses the existing retry key and leaves the card open. Dismissal closes it
+without a message. None of these actions grants permission or uses the
+project’s decision route. The desktop supplies the local actor and client.
+Remote replies require a paired phone with catalog and unscoped agent
+access, including on the linked project. The daemon records token-derived
+identity and preserves agent claims for rejection.
 
 Desktop Inbox can preview identical copies and explicitly confirm their
 consolidation. Preview sends only aggregate counts and a review cursor.

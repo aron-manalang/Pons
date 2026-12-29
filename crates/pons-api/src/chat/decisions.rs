@@ -594,9 +594,37 @@ fn clarify(
 /// Answer a decision as a person, or ask for clarification without closing it.
 /// Only an explicit answer needs the chat runner.
 pub fn answer(root: &Path, answer: &DecisionAnswer) -> Result<DecisionSent, String> {
+    answer_exact(root, answer, None)
+}
+
+fn verify_card(
+    root: &Path,
+    state: &ChatState,
+    id: u64,
+    expected: Option<&Decision>,
+) -> Result<(), String> {
+    if let Some(card) = expected {
+        let mut matching = state.decisions.iter().filter(|d| d.id == card.id);
+        if card.id != id
+            || state.repo != super::root_string(root)
+            || matching.next() != Some(card)
+            || matching.next().is_some()
+        {
+            return Err("decision changed, refresh the card before responding".into());
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn answer_exact(
+    root: &Path,
+    answer: &DecisionAnswer,
+    expected: Option<&Decision>,
+) -> Result<DecisionSent, String> {
     let (by, via) = person(answer.by.as_deref(), answer.via.as_ref(), "answer")?;
     let text = answer.text.as_deref().map(str::trim).unwrap_or_default();
     let ((decision, id, queued), _) = update(root, |chat| {
+        verify_card(root, &chat.state, answer.id, expected)?;
         let d = open_mut(&mut chat.state, answer.id)?;
         if answer.expected_rev.is_some_and(|rev| rev != d.rev) {
             return Err("decision changed, refresh the card before responding".into());
@@ -671,8 +699,19 @@ pub fn dismiss(
     by: Option<&str>,
     via: Option<&Via>,
 ) -> Result<Decision, String> {
+    dismiss_exact(root, id, by, via, None)
+}
+
+pub(super) fn dismiss_exact(
+    root: &Path,
+    id: u64,
+    by: Option<&str>,
+    via: Option<&Via>,
+    expected: Option<&Decision>,
+) -> Result<Decision, String> {
     let (by, via) = person(by, via, "dismiss")?;
     let (decision, _) = update(root, |chat| {
+        verify_card(root, &chat.state, id, expected)?;
         let d = open_mut(&mut chat.state, id)?;
         d.close(
             DecisionState::Dismissed,

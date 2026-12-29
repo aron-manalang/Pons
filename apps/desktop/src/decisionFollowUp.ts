@@ -44,3 +44,35 @@ export function decisionNotice(text: string) {
   const m = /^Decision (\d+) · (You asked|Explanation): /.exec(text);
   return m && { id: Number(m[1]), heading: m[2], text: text.slice(m[0].length) };
 }
+
+export function decisionBinding(threadId: string, card: Decision) {
+  const binding = card.thread_decision;
+  if (threadId && binding?.thread_id === threadId && card.state === "open" &&
+      Number.isSafeInteger(card.id) && card.id > 0 && /^[a-f0-9]{64}$/.test(binding.receipt)) return binding;
+}
+
+type Reply = { kind: "dismiss" } | { kind: "text"; text: string } |
+  { kind: "option"; label: string } | { kind: "clarify"; question: string; request_id: string };
+type Resolve = { op: "resolve_decision"; thread_id: string; id: number; receipt: string; reply: Reply };
+
+export async function resolveThreadDecision(
+  send: (op: Resolve) => Promise<{ thread_id: string; decision: Decision }>,
+  threadId: string, card: Decision, choice: DecisionResponse | "dismiss",
+) {
+  const binding = decisionBinding(threadId, card);
+  if (!binding || (choice !== "dismiss" && choice.expected_rev !== (card.rev ?? 0))) {
+    throw new Error("Refresh this decision in its conversation.");
+  }
+  const reply: Reply = choice === "dismiss" ? { kind: "dismiss" }
+    : choice.clarify !== undefined ? { kind: "clarify", question: choice.clarify, request_id: choice.request_id }
+    : choice.option !== undefined ? { kind: "option", label: choice.option }
+    : { kind: "text", text: choice.text };
+  const { thread_id, decision } = await send({ op: "resolve_decision", thread_id: threadId,
+    id: card.id, receipt: binding.receipt, reply });
+  const state = reply.kind === "clarify" ? "open" : reply.kind === "dismiss" ? "dismissed" : "answered";
+  if (thread_id !== threadId || decision.id !== card.id || decision.created_at !== card.created_at ||
+      decision.state !== state || (state !== "open" && (decision.rev ?? 0) <= (card.rev ?? 0))) {
+    throw new Error("Unexpected decision response. Refresh this conversation.");
+  }
+  return { decision, status: null };
+}

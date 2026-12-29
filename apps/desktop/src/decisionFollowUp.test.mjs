@@ -57,3 +57,29 @@ test('notice recognition is anchored, multiline and plain text', () => {
   assert.equal(decisionNotice('Decision 7 · You asked: ELI5').id, 7);
   assert.equal(decisionNotice('Other Decision 7 · Explanation: no'), null);
 });
+
+test('independent replies stay on the displayed card and never fall through to a project', async () => {
+  const { resolveThreadDecision } = await import('./decisionFollowUp.ts');
+  const receipt = '1'.repeat(64);
+  const card = { ...decision, thread_decision: { thread_id: 'a', receipt } };
+  const sent = [];
+  const reply = async op => {
+    sent.push(op);
+    const state = { dismiss: 'dismissed', clarify: 'open' }[op.reply.kind] ?? 'answered';
+    return { thread_id: 'a', decision: { ...decision, state, rev: state === 'open' ? 5 : 6 } };
+  };
+  const choice = { expected_rev: 5, option: '30 days' };
+  await assert.rejects(resolveThreadDecision(reply, 'b', card, choice));
+  await assert.rejects(resolveThreadDecision(reply, 'a', decision, 'dismiss'));
+  await assert.rejects(resolveThreadDecision(reply, 'a', card, { ...choice, expected_rev: 4 }));
+  assert.equal(sent.length, 0);
+  for (const action of [choice, { expected_rev: 5, clarify: 'Why?', request_id: 'q' },
+    { expected_rev: 5, text: '15 days' }, 'dismiss']) {
+    await resolveThreadDecision(reply, 'a', card, action);
+  }
+  assert.deepEqual(sent, [
+    { kind: 'option', label: '30 days' }, { kind: 'clarify', question: 'Why?', request_id: 'q' },
+    { kind: 'text', text: '15 days' }, { kind: 'dismiss' },
+  ].map(reply => ({ op: 'resolve_decision', thread_id: 'a', id: 7, receipt, reply })));
+  await assert.rejects(resolveThreadDecision(async op => ({ ...await reply(op), thread_id: 'b' }), 'a', card, choice));
+});

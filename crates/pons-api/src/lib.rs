@@ -1664,6 +1664,9 @@ impl Request {
             Request::ChatDecisionAnswer {
                 answer: chat::decisions::DecisionAnswer { via, .. },
             }
+            | Request::ChatThreads {
+                operation: chat::threads::Operation::ResolveDecision { via, .. },
+            }
             | Request::ChatDecisionDismiss { via, .. }
             | Request::ChatDecisionMark { via, .. }
             | Request::ChatDecisionWithdraw { via, .. } => Some(via),

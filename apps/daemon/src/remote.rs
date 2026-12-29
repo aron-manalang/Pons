@@ -1089,6 +1089,23 @@ impl Remote {
                 "catalog repair requires an owner device",
             );
         }
+        let thread_decision = matches!(
+            &envelope.request,
+            Request::ChatThreads {
+                operation: pons_api::chat::threads::Operation::ResolveDecision { .. }
+            }
+        );
+        if thread_decision {
+            if caller.token.is_peer() {
+                return error(
+                    StatusCode::FORBIDDEN,
+                    "answer decisions from an owner device",
+                );
+            }
+            if let Err(response) = authorize(caller, None, Action::AgentStart) {
+                return response;
+            }
+        }
         let thread_answer = matches!(
             &envelope.request,
             Request::ChatThreads {
@@ -1159,7 +1176,8 @@ impl Remote {
                 | Request::ChatDecisionMark { .. }
                 | Request::ChatDecisionAnswer { .. }
                 | Request::ChatDecisionDismiss { .. }
-        ) || chat_events_change)
+        ) || chat_events_change
+            || thread_decision)
             && let Err(why) =
                 pons_core::permissions::agent_start_allowed(decision.effective, "claude", &[])
         {
@@ -1230,6 +1248,7 @@ impl Remote {
             | Request::ChatRun { by, .. }
             | Request::ChatMode { by, .. }
             | Request::GeneralWatch { by, .. }
+            | Request::ChatThreads { operation: pons_api::chat::threads::Operation::ResolveDecision { by, .. } }
             | Request::ChatDecisionDismiss { by, .. }
             | Request::ChatDecisionAdd { by, .. }
             | Request::ChatDecisionWithdraw { by, .. }
@@ -1280,6 +1299,16 @@ impl Remote {
                     Some(&device.human()),
                     &|repo| {
                         authorize(&device, Some(Path::new(repo)), Action::Settings).is_ok()
+                            && (!thread_decision
+                                || authorize(&device, Some(Path::new(repo)), Action::AgentStart)
+                                    .is_ok_and(|access| {
+                                        pons_core::permissions::agent_start_allowed(
+                                            access.effective,
+                                            "claude",
+                                            &[],
+                                        )
+                                        .is_ok()
+                                    }))
                             && (!thread_answer
                                 || authorize(&device, Some(Path::new(repo)), Action::Land).is_ok())
                             && (!thread_stop_worker

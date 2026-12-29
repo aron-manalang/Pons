@@ -11,7 +11,7 @@ import { api, errorText, type ChatStatus, type Decision } from "../api";
 import type { Conversation } from "../threadRules";
 import type { Go } from "../App";
 import { chatRead, decisionClosed, decisionKey, newestDecision, NO_DECISIONS, type ChatDecisionsState, type DecisionsByChat } from "../decisionRules";
-import { askDecision, draftKey, readQuestion, saveQuestion } from "../decisionFollowUp";
+import { askDecision, decisionBinding, draftKey, readQuestion, saveQuestion } from "../decisionFollowUp";
 import { DecisionIcon, FoldIcon } from "../icons";
 import { isGeneral } from "../machineRoute";
 import { confirmDialog, Empty, ErrorBox } from "../ui";
@@ -28,7 +28,8 @@ type OnDone = (decision: Decision, status: ChatStatus | null) => void;
 // a double click's second half must not answer it too.
 let lastDone = 0;
 
-function DecisionItem({ repo, decision: d, onDone, onAsked, focus }: {
+function DecisionItem({ repo, decision: d, onDone, onAsked, focus, threadId }: {
+  threadId?: string;
   repo: string; decision: Decision; onDone: OnDone; onAsked?: () => void; focus?: { id: number };
 }) {
   const [busy, setBusy] = useState(false);
@@ -53,7 +54,8 @@ function DecisionItem({ repo, decision: d, onDone, onAsked, focus }: {
     setBusy(true);
     setError(null);
     try {
-      await askDecision(repo, d, shortcut ? "ELI5" : other, api.decisionAnswer);
+      await askDecision(repo, d, shortcut ? "ELI5" : other, threadId === undefined
+        ? api.decisionAnswer : (_, __, choice) => api.threadDecision(threadId, d, choice));
       if (!active.current) return;
       if (!shortcut) edit("");
       onAsked?.();
@@ -79,13 +81,17 @@ function DecisionItem({ repo, decision: d, onDone, onAsked, focus }: {
     }
   };
   const answer = (choice: { option: string } | { text: string }) =>
-    void act(() => api.decisionAnswer(repo, d.id, { ...choice, expected_rev: d.rev ?? 0 }));
-  const dismiss = () => void act(async () => ({ decision: await api.decisionDismiss(repo, d.id), status: null }));
+    void act(() => threadId === undefined
+      ? api.decisionAnswer(repo, d.id, { ...choice, expected_rev: d.rev ?? 0 })
+      : api.threadDecision(threadId, d, { ...choice, expected_rev: d.rev ?? 0 }));
+  const dismiss = () => void act(async () => threadId === undefined
+    ? { decision: await api.decisionDismiss(repo, d.id), status: null }
+    : api.threadDecision(threadId, d, "dismiss"));
   // Keep the same numbering as the explanation in the owning chat.
   return (
     <div className="decision" role="group" aria-label={d.question}>
       <div className="row decision-head">
-        <span className="grow decision-question selectable">{d.question}</span>
+        <span className="grow decision-question selectable">{threadId && `Decision ${d.id} · `}{d.question}</span>
         <button type="button" className="btn ghost small" disabled={busy} title="Close it without answering; nothing is sent"
           onClick={dismiss}>Dismiss</button>
       </div>
@@ -120,8 +126,10 @@ function DecisionItem({ repo, decision: d, onDone, onAsked, focus }: {
 }
 
 // A project can have the same numeric decision ID. Keep this view separate
-// from DecisionItem until the host supports thread-bound decision actions.
-export function ThreadDecisions({ decisions }: { decisions: Decision[] }) {
+// from project actions even when an older host omits the binding.
+export function ThreadDecisions({ decisions, thread, onDone }: {
+  decisions: Decision[]; thread: { id: string; answered(): void }; onDone: OnDone;
+}) {
   const pending = decisions.filter(d => d.state === "open");
   const latest = newestDecision(pending);
   if (!latest) return null;
@@ -132,9 +140,12 @@ export function ThreadDecisions({ decisions }: { decisions: Decision[] }) {
         <span className="decisions-preview">— {latest.question}</span>
       </summary>
       <div className="decisions-panel selectable">
-        <p className="small-text muted">Read only. Answers and dismissals are unavailable in this chat.</p>
-        {pending.map(d => (
+        {pending.map(d => decisionBinding(thread.id, d) ? (
+          <DecisionItem key={d.thread_decision!.receipt} repo={`@thread:${thread.id}`} threadId={thread.id}
+            decision={d} onDone={onDone} onAsked={thread.answered} />
+        ) : (
           <section className="decision" key={decisionKey(d)} aria-label={`Decision ${d.id}`}>
+            <span className="small-text muted">Read only. Answers and dismissals are unavailable in this chat.</span>
             <strong className="decision-question">Decision {d.id} · {d.question}</strong>
             {d.context && <div className="decision-context small-text muted">{d.context}</div>}
             <ol>

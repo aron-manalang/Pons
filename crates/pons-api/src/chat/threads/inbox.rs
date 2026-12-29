@@ -2,6 +2,80 @@
 //! project, title, or numeric ID alone.
 use super::*;
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DecisionReply {
+    Option {
+        label: String,
+    },
+    Text {
+        text: String,
+    },
+    Clarify {
+        question: String,
+        request_id: String,
+    },
+    Dismiss {},
+}
+
+pub(super) fn decision_receipt(thread: &Thread, card: &decisions::Decision) -> String {
+    fingerprint(&json!([thread.thread_id, thread.repo, "decision", card]).to_string())
+}
+
+pub(super) fn resolve(
+    root: &Path,
+    thread: &Thread,
+    id: u64,
+    receipt: &str,
+    reply: DecisionReply,
+    by: Option<String>,
+    via: Option<crate::via::Via>,
+) -> Result<decisions::Decision, String> {
+    let state = checked_state(root)?;
+    let card = state
+        .decisions
+        .iter()
+        .find(|d| {
+            d.id == id
+                && d.state == decisions::DecisionState::Open
+                && decision_receipt(thread, d) == receipt
+        })
+        .ok_or("decision changed or closed")?;
+    let mut answer = decisions::DecisionAnswer {
+        id,
+        expected_rev: Some(card.rev),
+        by,
+        via,
+        ..Default::default()
+    };
+    match reply {
+        DecisionReply::Dismiss {} => {
+            return decisions::dismiss_exact(
+                root,
+                id,
+                answer.by.as_deref(),
+                answer.via.as_ref(),
+                Some(card),
+            );
+        }
+        DecisionReply::Clarify {
+            question,
+            request_id,
+        } => {
+            answer.clarify = Some(question);
+            answer.request_id = Some(request_id);
+        }
+        DecisionReply::Option { label } => {
+            if !card.ask.options.iter().any(|o| o.label == label) {
+                return Err("unknown decision option".into());
+            }
+            answer.option = Some(label);
+        }
+        DecisionReply::Text { text } => answer.text = Some(text),
+    }
+    Ok(decisions::answer_exact(root, &answer, Some(card))?.decision)
+}
+
 const MAX_QUESTION_BYTES: usize = 32 * 1024;
 
 fn receipt(thread: &Thread, card: &approvals::Approval) -> String {
@@ -115,6 +189,169 @@ pub(super) fn handle(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn decision_receipts_bind_the_displayed_thread_and_exact_card() {
+        use crate::via::{ClientKind, Via};
+        let _guard = crate::chat::tests::general_lock();
+        crate::chat::tests::temp_home();
+        let repo = tempfile::tempdir().unwrap();
+        let path = registry::add(repo.path(), None).unwrap().path;
+        let create = || {
+            let v = serve(Operation::Create {
+                request_id: new_session_id(),
+                repo: Some(path.clone()),
+                message: None,
+            })
+            .unwrap();
+            let id = v["thread_id"].as_str().unwrap().to_owned();
+            let root = registry::pons_home().join("threads").join(&id);
+            (id, root)
+        };
+        let (a, root) = create();
+        let (b, other) = create();
+        let card = decisions::add(
+            &root,
+            &[decisions::NewDecision {
+                question: "Retention?".into(),
+                options: ["30 days", "90 days"]
+                    .map(|label| decisions::DecisionOption {
+                        label: label.into(),
+                        description: None,
+                    })
+                    .to_vec(),
+                ..Default::default()
+            }],
+            Some("agent:test"),
+        )
+        .unwrap()
+        .remove(0);
+        update(&other, |chat| {
+            chat.state.last_decision = card.id;
+            chat.state.decisions.push(card.clone());
+            Ok(())
+        })
+        .unwrap();
+        let shown = |id: &str| {
+            serve(Operation::Open {
+                thread_id: id.into(),
+                since: None,
+            })
+            .unwrap()["log"]["status"]["decisions"][0]["thread_decision"]["receipt"]
+                .clone()
+        };
+        let receipt = shown(&a);
+        assert_ne!(receipt, shown(&b));
+        let op = |id: &str, shown: &Value, reply| Operation::ResolveDecision {
+            thread_id: id.into(),
+            id: card.id,
+            receipt: shown.as_str().unwrap().into(),
+            reply,
+            by: Some("human:owner".into()),
+            via: Some(Via::said(ClientKind::Desktop)),
+        };
+        let starts = std::cell::Cell::new(0);
+        let wake = |r: &Path| {
+            assert_eq!(r, root);
+            starts.set(starts.get() + 1)
+        };
+        let submit = |op| dispatch(op, Some(&wake), None, &|_| true);
+        let dismiss = || op(&a, &receipt, DecisionReply::Dismiss {});
+        assert!(serve(dismiss()).is_err());
+        assert!(dispatch(dismiss(), Some(&wake), None, &|_| false).is_err());
+        assert!(dispatch(dismiss(), Some(&wake), Some("agent:test"), &|_| true).is_err());
+        assert!(submit(op(&b, &receipt, DecisionReply::Dismiss {})).is_err());
+        for (who, client) in [
+            (None, Some(Via::said(ClientKind::Desktop))),
+            (Some("human:owner".into()), None),
+            (
+                Some("agent:test".into()),
+                Some(Via::said(ClientKind::Desktop)),
+            ),
+        ] {
+            let mut request = dismiss();
+            if let Operation::ResolveDecision { by, via, .. } = &mut request {
+                *by = who;
+                *via = client;
+            }
+            assert!(submit(request).is_err());
+        }
+        serve(Operation::Archive {
+            thread_id: a.clone(),
+        })
+        .unwrap();
+        assert!(submit(dismiss()).is_err());
+        assert!(shown(&a).is_null());
+        serve(Operation::Restore {
+            thread_id: a.clone(),
+        })
+        .unwrap();
+        let explain = || {
+            op(
+                &a,
+                &receipt,
+                DecisionReply::Clarify {
+                    question: "Why?".into(),
+                    request_id: "question".into(),
+                },
+            )
+        };
+        submit(explain()).unwrap();
+        let seq = status(&root).last_seq;
+        submit(explain()).unwrap();
+        assert_eq!(status(&root).last_seq, seq);
+        assert_eq!(starts.get(), 0);
+        let choose = || {
+            op(
+                &a,
+                &receipt,
+                DecisionReply::Option {
+                    label: "30 days".into(),
+                },
+            )
+        };
+        assert_eq!(submit(choose()).unwrap()["decision"]["answer"], "30 days");
+        assert!(submit(choose()).is_err());
+        assert!(submit(dismiss()).is_err());
+        assert_eq!(starts.get(), 1);
+        assert_eq!(status(&root).queue.len(), 1);
+        let stale = decisions::list(&other, false).remove(0);
+        let previous = shown(&b);
+        update(&other, |chat| {
+            chat.state.decisions[0].ask.question = "Changed?".into();
+            Ok(())
+        })
+        .unwrap();
+        assert!(submit(op(&b, &previous, DecisionReply::Dismiss {})).is_err());
+        assert!(
+            decisions::dismiss_exact(
+                &other,
+                card.id,
+                Some("human:owner"),
+                Some(&Via::said(ClientKind::Desktop)),
+                Some(&stale)
+            )
+            .is_err()
+        );
+        let (held, held_root) = create();
+        update(&held_root, |chat| {
+            chat.state.last_decision = card.id;
+            chat.state.decisions.push(card.clone());
+            Ok(())
+        })
+        .unwrap();
+        let prior = shown(&held);
+        serve(Operation::Hold {
+            thread_id: held.clone(),
+        })
+        .unwrap();
+        assert!(shown(&held).is_null());
+        assert!(submit(op(&held, &prior, DecisionReply::Dismiss {})).is_err());
+        assert_eq!(status(&held_root).decisions.len(), 1);
+        submit(op(&b, &shown(&b), DecisionReply::Dismiss {})).unwrap();
+        assert!(status(&other).queue.is_empty());
+        assert_eq!(starts.get(), 1);
+    }
 
     #[test]
     fn answers_require_the_displayed_card_and_current_access() {

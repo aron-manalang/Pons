@@ -1,6 +1,6 @@
 import { describeEvidence, type ThreadEvidence } from "../../../packages/pons-client/src/threadEvidence.ts";
 import { answerThread } from "./threadAnswers";
-import type { DecisionResponse } from "./decisionFollowUp";
+import { resolveThreadDecision, type DecisionResponse } from "./decisionFollowUp";
 import type { Conversation, ThreadAction, InboxCatalog } from "./threadRules";
 import type { Progress } from "./progressRules";
 // Typed access to the Pons backend. Every call goes through pons-api, the
@@ -1329,6 +1329,7 @@ export const watchedName = (r: { name: string; machine?: string }) => (r.machine
 /** A question a chat left for the owner (L116); nothing waits for it. All
  * but `answer` is the agent's text: show it as plain text. */
 export interface Decision {
+  thread_decision?: { thread_id: string; receipt: string };
   id: number;
   question: string;
   context?: string;
@@ -1977,6 +1978,8 @@ export const api = {
     request<{ thread: Conversation; log: ChatLog }>("", "chat_threads", { operation: { op: "open", thread_id, since } }),
   threadSend: (operation: Extract<ThreadAction, { op: "send" }>) =>
     request<{ message_id: number }>("", "chat_threads", { operation }),
+  threadDecision: (threadId: string, card: Decision, choice: DecisionResponse | "dismiss") =>
+    resolveThreadDecision(operation => request("", "chat_threads", { operation }), threadId, card, choice),
   threadAnswer: (threadId: string, card: ChatApproval, allow: boolean, answers?: Record<string, string>) =>
     answerThread(operation => request("", "chat_threads", { operation }), threadId, card, allow, answers),
   threadStop: (thread_id: string) => request<ChatStatus>("", "chat_threads", { operation: { op: "stop", thread_id } }),

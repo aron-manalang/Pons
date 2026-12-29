@@ -47,6 +47,9 @@ fn from_this_app(request: Request) -> Request {
         Request::ChatDecisionAnswer {
             answer: pons_api::chat::decisions::DecisionAnswer { by, .. },
         }
+        | Request::ChatThreads {
+            operation: pons_api::chat::threads::Operation::ResolveDecision { by, .. },
+        }
         | Request::ChatDecisionDismiss { by, .. }
         | Request::ChatConnectorDecline { by, .. } => {
             by.get_or_insert_with(whoami);
@@ -1364,10 +1367,21 @@ mod tests {
     #[test]
     fn decision_clicks_name_the_app_and_person_without_relabeling_agents() {
         use pons_api::chat::decisions::DecisionAnswer;
+        use pons_api::chat::threads::{DecisionReply, Operation};
         use pons_api::via::{ClientKind, Via};
         for given in [None, Some("agent:main-chat".to_owned())] {
             let expected = given.clone().unwrap_or_else(whoami);
             for request in [
+                Request::ChatThreads {
+                    operation: Operation::ResolveDecision {
+                        thread_id: "fixture".into(),
+                        id: 1,
+                        receipt: "receipt".into(),
+                        reply: DecisionReply::Dismiss {},
+                        by: given.clone(),
+                        via: None,
+                    },
+                },
                 Request::ChatDecisionAnswer {
                     answer: DecisionAnswer {
                         id: 1,
@@ -1383,7 +1397,10 @@ mod tests {
             ] {
                 let (by, via) = match from_this_app(request) {
                     Request::ChatDecisionAnswer { answer } => (answer.by, answer.via),
-                    Request::ChatDecisionDismiss { by, via, .. } => (by, via),
+                    Request::ChatThreads {
+                        operation: Operation::ResolveDecision { by, via, .. },
+                    }
+                    | Request::ChatDecisionDismiss { by, via, .. } => (by, via),
                     _ => unreachable!(),
                 };
                 assert_eq!(by.as_deref(), Some(expected.as_str()));
