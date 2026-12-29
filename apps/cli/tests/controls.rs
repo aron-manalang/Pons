@@ -54,9 +54,10 @@ impl Repo {
             .args(args)
             .current_dir(&self.root)
             .env("PONS_DAEMON", "off")
-            .env("PONS_HOME", std::env::temp_dir().join("pons-test-home"))
+            .env("PONS_HOME", self._tmp.path().join("home"))
             .env("PONS_SOCKET", &self.socket)
-            .env("PONS_ACTOR", "agent:claude@claude-opus-5-5");
+            .env("PONS_ACTOR", "agent:claude@claude-opus-5-5")
+            .env("PONS_CHAT", &self.root);
         command
     }
 
@@ -210,11 +211,17 @@ fn notes_undo_and_secrets_from_the_cli() {
     assert!(err.contains("--allow-secret ci.txt:2"), "{err}");
     assert!(!err.contains(&token), "{err}");
     let args = ["land", "work", "--allow-secret", "ci.txt:2"];
-    let refused = repo.run(&args);
+    // An unbound agent has no route for the required owner approval.
+    let refused = repo
+        .command(&args)
+        .env_remove("PONS_CHAT")
+        .output()
+        .unwrap();
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("owner's approval"));
     let owner = repo
         .command(&args)
+        .env_remove("PONS_CHAT")
         .env("PONS_ACTOR", "human:owner")
         .output()
         .unwrap();

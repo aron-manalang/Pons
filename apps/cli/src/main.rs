@@ -2681,7 +2681,41 @@ async fn run(cli: Cli) -> Result<()> {
         None => std::env::current_dir().context("reading current directory")?,
     };
     let out = Output { json: cli.json };
-    match cli.command {
+    if let Some(hold) = command_hold(&cwd, &cli.command)? {
+        return hold.during(run_command(cwd, out, cli.command)).await;
+    }
+    run_command(cwd, out, cli.command).await
+}
+
+/// Use the same launch identity and hold generation as MCP, including
+/// when a grouped landing later publishes from another checkout.
+fn command_hold(
+    cwd: &Path,
+    command: &Command,
+) -> Result<Option<pons_api::chat::approvals::DispatchHold>> {
+    use pons_api::chat::approvals::DispatchHold;
+    use serde_json::{Value, json};
+    let (tool, input) = match command {
+        Command::Land { .. } => ("pons_land", Value::Null),
+        Command::Unland { .. } => ("pons_unland", Value::Null),
+        Command::Set(SetCommand::Land { .. }) => ("pons_set_land", Value::Null),
+        Command::Task(TaskCommand::Land { .. }) => ("pons_task_land", Value::Null),
+        Command::Queue(QueueCommand::Add { .. }) => ("pons_queue_add", Value::Null),
+        Command::Queue(QueueCommand::Run) => ("pons_queue_run", Value::Null),
+        Command::Exit(ExitCommand::Queue) => ("pons_exit_queue", Value::Null),
+        Command::Push { .. } => ("pons_push", Value::Null),
+        Command::Trunk(TrunkCommand::Revert { .. }) => ("pons_trunk_revert", Value::Null),
+        Command::Deploy { set, clear } => ("pons_deploy", json!({"set":set,"clear":clear})),
+        Command::Publish { status, .. } => ("pons_publish", json!({"status":status})),
+        _ => return Ok(None),
+    };
+    DispatchHold::check(cwd, tool, &input)
+        .map(Some)
+        .map_err(|e| anyhow!(e))
+}
+
+async fn run_command(cwd: PathBuf, out: Output, command: Command) -> Result<()> {
+    match command {
         #[cfg(windows)]
         Command::Supervise { .. } => unreachable!("run_main runs it"),
         Command::Door {
@@ -7042,10 +7076,6 @@ fn waiving_run(
     cwd: &Path,
     allow_secret: &[String],
 ) -> Result<Option<pons_api::chat::approvals::RunContext>> {
-    // Ordinary CLI landings do not request waivers. They still need the
-    // same admission check as a protected MCP call before dispatch.
-    pons_api::chat::approvals::DispatchHold::check(cwd, "pons_land", &serde_json::Value::Null)
-        .map_err(|e| anyhow!(e))?;
     if allow_secret.is_empty() {
         return Ok(None);
     }

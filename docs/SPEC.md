@@ -8704,9 +8704,18 @@ when it names a different project. The permission callback and the
 landing guard apply the same check before creating an approval. Only the
 original launch workspace can supply evidence of ongoing work. Existing
 watches keep the usual policy and owner approval checks. Settling the
-last pending card does not cancel an admitted landing. CLI landings by
-runs check the same admission rules, including holds, even without a
-secret waiver. Direct owner commands remain available.
+last pending card does not cancel an admitted landing.
+
+The CLI checks the same rules as MCP before a run can land a lane, set
+or task, undo a landing, add or run a queue, queue an exit, push trunk or
+a lane, change deployment settings, revert trunk or publish. The launch
+chat supplies the hold generation even if publication later targets
+another checkout. An operation refused at entry leaves queued lanes
+untouched. An agent name alone cannot identify a launch chat or lane,
+so these protected commands stop before dispatch for unbound agents.
+Queue and deploy settings remain readable. A run can inspect
+publication status during a hold only from its launching project. Direct
+owner commands remain available.
 
 ### Explicit conversation targets (#312)
 

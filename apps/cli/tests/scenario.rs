@@ -914,7 +914,11 @@ printf 'api_key = "Zq8xR2mN7vB4kL9pT3wY6hJ1cF5dG0sA"\n' > src/auth/config.toml
         review["secrets"][0]["path"], "src/auth/config.toml",
         "{review}"
     );
-    let (_, err) = world.fails(&root, &["land", "fix-auth"], &agent);
+    let (_, err) = world.fails(
+        &root,
+        &["land", "fix-auth"],
+        &[agent[0], ("PONS_CHAT", root.to_str().unwrap())],
+    );
     assert!(
         err.contains("approve") || err.contains("secret"),
         "land is gated: {err}"

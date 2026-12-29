@@ -132,6 +132,7 @@ impl Env {
             .env("PONS_HOME", self.path("home"))
             .env("PONS_SOCKET", self.path("no-daemon.sock"))
             .env("PONS_ACTOR", "agent:claude@claude-opus-5-5")
+            .env("PONS_CHAT", dir)
             .env("PONS_GH", self.path("gh-bin"))
             .env("FAKE_GH_DIR", self.path("gh"))
             .env_remove("PONS_THREAD")

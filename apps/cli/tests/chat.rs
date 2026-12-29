@@ -1018,6 +1018,80 @@ fn independent_chat_can_only_read_its_own_active_snapshot() {
 }
 
 #[test]
+fn protected_cli_commands_check_the_launching_chat_before_dispatch() {
+    let env = Env::new();
+    env.ok(&["lane", "new", "queued", "--intent", "fixture"]);
+    env.ok(&["queue", "add", "queued"]);
+    let before = env.json(&["queue", "list"]);
+    let unbound = env
+        .command()
+        .env("PONS_ACTOR", "agent:fixture")
+        .args(["queue", "run"])
+        .output()
+        .unwrap();
+    assert!(!unbound.status.success());
+    assert!(
+        String::from_utf8_lossy(&unbound.stderr).contains("can't tell which repo"),
+        "{unbound:?}"
+    );
+    assert_eq!(env.json(&["queue", "list"]), before);
+    let general = env.json(&["chat", "--general", "status"]);
+    let legacy = general["repo"].as_str().unwrap();
+    let root = env.root.canonicalize().unwrap();
+    let project = root.to_str().unwrap();
+    env.ok(&["chat", "open"]);
+    let catalog = env.json(&["chat", "threads", "list"]);
+    let id = catalog[0]["thread_id"].as_str().unwrap();
+    env.ok(&["chat", "threads", "hold", "--thread-id", id]);
+    for (chat, reason) in [(legacy, "settled history"), (project, "on hold")] {
+        let run = |args: &[&str]| {
+            env.command()
+                .env("PONS_CHAT", chat)
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        for args in [
+            &["queue", "run"][..],
+            &["queue", "add", "queued"],
+            &["land", "queued"],
+            &["push"],
+            &["push", "--lane", "queued"],
+            &["unland", "queued"],
+            &["set", "land", "work"],
+            &["task", "land", "work"],
+            &["exit", "queue"],
+            &["deploy", "--clear"],
+            &["deploy", "--set", "echo fixture"],
+            &["trunk", "revert"],
+            &["publish"],
+        ] {
+            let out = run(args);
+            assert!(
+                !out.status.success() && String::from_utf8_lossy(&out.stderr).contains(reason),
+                "{args:?}: {out:?}"
+            );
+        }
+        for args in [&["queue", "list"][..], &["deploy"]] {
+            let out = run(args);
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        }
+        let status = run(&["publish", "--status"]);
+        if chat == legacy {
+            assert!(
+                String::from_utf8_lossy(&status.stderr).contains("launching project"),
+                "{status:?}"
+            );
+        } else {
+            assert!(status.status.success(), "{status:?}");
+        }
+        assert_eq!(env.json(&["queue", "list"]), before);
+    }
+    env.ok(&["queue", "rm", "queued"]);
+    assert_eq!(env.json(&["queue", "list"]), json!([]));
+}
+
+#[test]
 fn held_chat_refuses_protected_mcp_operations_but_can_still_read() {
     let env = Env::new();
     env.ok(&["chat", "open"]);
