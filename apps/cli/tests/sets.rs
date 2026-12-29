@@ -124,10 +124,9 @@ impl Env {
         origin
     }
 
-    fn run(&self, dir: &Path, args: &[&str]) -> Output {
-        pons_testkit::command(env!("CARGO_BIN_EXE_pons"))
-            .args(args)
-            .current_dir(dir)
+    fn command(&self, dir: &Path) -> Command {
+        let mut cmd = pons_testkit::command(env!("CARGO_BIN_EXE_pons"));
+        cmd.current_dir(dir)
             .env("PONS_DAEMON", "off")
             .env("PONS_HOME", self.path("home"))
             .env("PONS_SOCKET", self.path("no-daemon.sock"))
@@ -136,9 +135,12 @@ impl Env {
             .env("PONS_GH", self.path("gh-bin"))
             .env("FAKE_GH_DIR", self.path("gh"))
             .env_remove("PONS_THREAD")
-            .env_remove("T3CODE_THREAD_ID")
-            .output()
-            .expect("run pons")
+            .env_remove("T3CODE_THREAD_ID");
+        cmd
+    }
+
+    fn run(&self, dir: &Path, args: &[&str]) -> Output {
+        self.command(dir).args(args).output().expect("run pons")
     }
 
     fn ok(&self, dir: &Path, args: &[&str]) -> String {
@@ -330,6 +332,91 @@ fn a_failing_check_in_one_repo_lands_nothing() {
     assert_eq!(landed["landed"], true, "{landed}");
     assert_ne!(git(&api, &["rev-parse", "main"]), api_main);
     assert_ne!(git(&web, &["rev-parse", "main"]), web_main);
+}
+
+#[test]
+fn hold_during_set_checks_stops_the_next_repo_and_leaves_the_set_open() {
+    let env = Env::new();
+    let checked = r#"[[check]]
+name = "barrier"
+run = 'echo checked >> "$TMPDIR/started"; for i in $(seq 1 300); do test -f "$TMPDIR/release" && exit 0; sleep 0.05; done; exit 1'
+"#;
+    let api = env.repo("api", Some(checked));
+    let web = env.repo("web", Some(checked));
+    let created = env.json(
+        &web,
+        &[
+            "set",
+            "new",
+            "bundle",
+            "-i",
+            "Update both",
+            "--repo",
+            "api",
+            "--repo",
+            "web",
+        ],
+    );
+    for (_, lane) in lane_paths(&created) {
+        std::fs::write(lane.join("change"), "pending").unwrap();
+    }
+    let heads = || [&api, &web].map(|repo| git(repo, &["rev-parse", "main"]));
+    let before = heads();
+    let owner = |args: &[&str]| {
+        let out = env
+            .command(&web)
+            .env_remove("PONS_CHAT")
+            .env_remove("PONS_ACTOR")
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()
+    };
+    owner(&["chat", "open"]);
+    let chats = owner(&["chat", "threads", "list"]);
+    let id = chats[0]["thread_id"].as_str().unwrap();
+    let land = || {
+        env.command(&web)
+            .env("TMPDIR", env.tmp.path())
+            .args(["--json", "set", "land", "bundle"])
+            .output()
+            .unwrap()
+    };
+    let started = env.path("started");
+    let out = std::thread::scope(|scope| {
+        let run = scope.spawn(land);
+        for _ in 0..200 {
+            if started.exists() || run.is_finished() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert!(started.exists());
+        owner(&["chat", "threads", "hold", "--thread-id", id]);
+        owner(&["chat", "threads", "release_hold", "--thread-id", id]);
+        std::fs::write(env.path("release"), "").unwrap();
+        run.join().unwrap()
+    });
+    assert!(!out.status.success(), "{out:?}");
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(
+        result["failed"]
+            .as_str()
+            .unwrap()
+            .contains("changed the hold"),
+        "{result}"
+    );
+    assert_eq!(result["landed"], false);
+    assert_eq!(heads(), before);
+    assert_eq!(std::fs::read_to_string(started).unwrap().lines().count(), 1);
+    assert_eq!(env.json(&web, &["set", "list"])[0]["status"], "open");
+    let retry = land();
+    assert!(retry.status.success(), "{retry:?}");
+    for repo in [&api, &web] {
+        assert_eq!(git(repo, &["show", "main:change"]), "pending");
+    }
 }
 
 #[test]

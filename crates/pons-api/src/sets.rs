@@ -31,6 +31,7 @@ use pons_core::sets::{self, ChangeSet, SetMember, SetStatus};
 use pons_engine::{LandOutcome, LaneView, RemoteStatus, UnlandOutcome};
 use serde::{Deserialize, Serialize};
 
+use crate::chat::approvals::DispatchHold;
 use crate::{Request, ReviewRuns, decode, dispatch, publish, test};
 
 /// How a member's landings reach its remote, from its authority settings.
@@ -562,6 +563,11 @@ pub async fn set_land(set_ref: &str, options: &SetLandOptions) -> Result<SetLand
         partial: false,
         members: Vec::new(),
     };
+    if let Err(why) = DispatchHold::recheck_current() {
+        outcome.failed = Some(format!("{why} Nothing was landed."));
+        outcome.members = results;
+        return Ok(outcome);
+    }
     let not_ready: Vec<&str> = results
         .iter()
         .filter(|r| !r.ready)
@@ -584,6 +590,12 @@ pub async fn set_land(set_ref: &str, options: &SetLandOptions) -> Result<SetLand
     let mut failure: Option<String> = None;
     for &i in &order {
         let r = &mut results[i];
+        // Use the same rollback path as any other interrupted landing.
+        if let Err(why) = DispatchHold::recheck_current() {
+            r.blockers.push(why.clone());
+            failure = Some(why);
+            break;
+        }
         let attempt = dispatch(
             Path::new(&r.repo),
             Request::Land {
@@ -677,6 +689,9 @@ pub async fn set_land(set_ref: &str, options: &SetLandOptions) -> Result<SetLand
         }
     })?;
     for r in &results {
+        if DispatchHold::recheck_current().is_err() {
+            break;
+        }
         if let Some(land) = &r.land {
             // Comment on (and close) a linked issue on GitHub now if
             // possible; otherwise the next `pons issue sync` does.
@@ -708,6 +723,10 @@ async fn prepare(member: &SetMember) -> SetMemberLanding {
         pr_url: None,
         publish_error: None,
     };
+    if let Err(why) = DispatchHold::recheck_current() {
+        r.blockers.push(why);
+        return r;
+    }
     let repo = Path::new(&member.repo);
     if !repo.exists() {
         r.blockers.push(format!(
@@ -732,6 +751,10 @@ async fn prepare(member: &SetMember) -> SetMemberLanding {
             r.blockers.push(e);
             return r;
         }
+    }
+    if let Err(why) = DispatchHold::recheck_current() {
+        r.blockers.push(why);
+        return r;
     }
     let synced = dispatch(
         repo,
@@ -771,6 +794,10 @@ async fn prepare(member: &SetMember) -> SetMemberLanding {
         first
     } else {
         // The same checks `land --test` runs, on the synced change.
+        if let Err(why) = DispatchHold::recheck_current() {
+            r.blockers.push(why);
+            return r;
+        }
         match test(repo, &member.lane).await {
             Ok(tested) => {
                 let passed = tested.passed;
@@ -818,6 +845,10 @@ async fn publish_members(set_id: &str, results: &mut [SetMemberLanding]) {
             continue;
         }
         let Some(land) = &r.land else { continue };
+        if let Err(why) = DispatchHold::recheck_current() {
+            r.publish_error = Some(why);
+            continue;
+        }
         let repo = PathBuf::from(&r.repo);
         // Only open this landing's pull request: a full `publish` would also
         // merge earlier landings nobody asked to publish, and merge this

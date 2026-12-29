@@ -1784,6 +1784,13 @@ more characters), or name.
 `failed`, `partial` and per member `ready`, `blockers`, `test`, `land`,
 `rolled_back`, `rollback`, `rollback_error`, `pr_url` and `publish_error`.
 
+When a conversation requests a set landing, changing its hold (even
+if released again) stops the next sync, check run or member landing.
+Work already dispatched can finish. An interruption between landings
+triggers the same rollback and partial-result reporting as a failed
+member. Once every member has landed, the set records that result and
+a hold defers outstanding issue syncs and pull requests.
+
 **Limits.** Landing a set is all-or-nothing across repos only as far as
 git allows: push-mode repos land last, but if two push-mode repos are in a
 set and the second push fails, the first is already on its remote and is
