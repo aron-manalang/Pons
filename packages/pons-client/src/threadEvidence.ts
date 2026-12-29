@@ -8,6 +8,7 @@ interface Choice {
 
 export interface ThreadEvidence {
   thread_id: string;
+  worker_mode?: "Ask" | "Auto" | null;
   observe_cursor?: string | null;
   release_cursor?: string | null;
   saved_revision?: string | null;
@@ -60,6 +61,16 @@ export function describeEvidence(id: string, evidence: ThreadEvidence) {
   }
   const source = targetIssue ? null : revision(current.source_revision);
   if (source) lines.push("Checkout " + source);
+  if (evidence.worker_mode !== undefined && !targetIssue) {
+    if (evidence.worker_mode === "Ask" || evidence.worker_mode === "Auto") {
+      lines.push(evidence.worker_mode === "Ask"
+        ? "Worker permissions · Ask applies when either this chat or the project requires it."
+        : "Worker permissions · Auto is the maximum, even with Full access.");
+      lines.push("You approve each delegation. Provider approval rules still apply.");
+    } else {
+      lines.push("Worker permissions could not be verified.");
+    }
+  }
   for (const d of current.decisions) {
     if (!option(d.id)) throw new Error("Invalid decision number.");
     const proposal = option(d.recommended_option);

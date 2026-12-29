@@ -8604,6 +8604,13 @@ observation yields null. A mismatched requested revision never inherits
 the reported health. This grants no writes, starts no worker and never
 contacts the CI provider.
 
+Desktop and phone Operation details show the effective worker mode for
+an active independent chat with a connected project. The owner checkpoint
+response uses the same checks as worker launch. Only Ask or Auto is shown.
+A failed check returns null. Legacy and unlinked chats omit the field.
+The mode is a live hint outside the saved evidence and review cursors.
+Reading it grants no access and starts no work.
+
 ### Earlier conversations (#312)
 
 The CLI routes earlier chat and watch commands through the same

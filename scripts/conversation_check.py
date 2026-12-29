@@ -57,11 +57,23 @@ def exercise(home, mcp, client):
     a, b = [thread("create", repo=root, request_id=k)["thread_id"] for k in ("a", "b")]
     c = thread("create", request_id="c")["thread_id"]
     assert len({a, b, c}) == 3
+    # The paired owner can inspect worker limits before a proposal. Reading
+    # these details must not create an approval or start a turn.
+    def details(t):
+        return client(dict(op="checkpoint", thread_id=t))["result"]
+
+    assert details(a)["worker_mode"] == "Auto"
+    assert "worker_mode" not in details(c)
     for file in (home / "data/chat").rglob("chat.json"):
         state = json.loads(file.read_text())
         if state["repo"].endswith((a, b, c)):
             state.update(subscription="claude", backend="claude", approval_mode="ask")
             file.write_text(json.dumps(state))
+
+    assert details(a)["worker_mode"] == "Ask"
+    assert thread("checkpoint", thread_id=b)["worker_mode"] == "Ask"
+    assert not thread("waiting", thread_id=a)["approvals"]
+    assert not list(home.glob("*.started"))
 
     def workers(t):
         return thread("snapshot", thread_id=t)["workers"]

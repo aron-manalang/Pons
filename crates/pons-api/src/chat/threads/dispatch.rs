@@ -215,6 +215,13 @@ pub async fn start_worker(
 }
 
 impl Launch {
+    // Use the launch checks without reserving capacity or requesting consent.
+    // Only report the combined rule, never either individual setting.
+    pub(super) fn preview_mode(repo: &Path, thread_id: &str) -> Option<&'static str> {
+        let launch = Self::capture(repo, thread_id).ok()?;
+        Some(approval_mode_label(launch.worker_mode()))
+    }
+
     pub(crate) fn worker_mode(&self) -> ApprovalMode {
         self.policy.mode()
     }

@@ -956,6 +956,18 @@ pub fn dispatch(
             let mut evidence =
                 checkpoint::project(&root, repo, record.github_target.as_deref(), action)?;
             evidence["thread_id"] = json!(record.thread.thread_id);
+            // A live hint outside the evidence and review cursors. A missing
+            // checkout or hold must not prevent inspection of the checkpoint.
+            if let Some(repo) = repo
+                && record.legacy_root.is_none()
+                && !record.thread.archived
+                && inbox::require_owner(actor).is_ok()
+            {
+                evidence["worker_mode"] = json!(Launch::preview_mode(
+                    Path::new(repo),
+                    &record.thread.thread_id
+                ));
+            }
             return Ok(evidence);
         }
         Operation::Preflight {

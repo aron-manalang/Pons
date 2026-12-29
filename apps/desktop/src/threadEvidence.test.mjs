@@ -71,3 +71,17 @@ test("saving reviewed evidence never reuses a release or a mismatched target", (
     assert.equal(view.release, null);
   }
 });
+
+test("worker permissions show the combined rule without implying launch consent", () => {
+  for (const worker_mode of ["Ask", "Auto"]) {
+    const { lines, release, observe } = read({ worker_mode, current: { ...current, held: false } });
+    assert.match(lines[0], new RegExp("Worker permissions · " + worker_mode));
+    assert.match(lines[1], /approve each delegation.*Provider approval/);
+    assert.equal(release, null);
+    assert.equal(observe, null);
+  }
+  for (const worker_mode of ["Full", null, "private"]) {
+    assert.equal(read({ worker_mode }).lines[0], "Worker permissions could not be verified.");
+  }
+  assert.doesNotMatch(read({ worker_mode: "Auto", blockers: ["origin_mismatch"] }).lines.join(), /Auto/);
+});
