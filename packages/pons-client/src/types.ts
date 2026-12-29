@@ -803,6 +803,8 @@ export interface ChatThreads {
   stopWorker(worker: ThreadWorker): Promise<void>;
   waiting(id: string): Promise<ThreadWaiting>;
   /** Read tool details on demand and recheck the original receipt. */
+  canResolve(threadId: string, card: Decision): boolean;
+  resolveDecision(threadId: string, card: Decision, choice: DecisionChoice | "dismiss"): Promise<Decision>;
   review(card: ThreadApproval): Promise<unknown>;
   answer(card: ThreadApproval, allow: boolean, answers?: Record<string, string>): Promise<void>;
   list(): Promise<ChatThread[]>;

@@ -150,6 +150,7 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
   // A visible card belongs to one paired session. Never reconstruct a
   // destination from a project, thread title, or the currently selected host.
   const repairs = new WeakMap<CatalogReview, string>();
+  const decisions = new WeakMap<Decision, { thread_id: string; receipt: string }>();
   const issued = new WeakSet<ThreadApproval>();
   const reviewed = new WeakSet<ThreadApproval>();
   const waiting = async (thread_id: string): Promise<ThreadWaiting> => {
@@ -273,7 +274,42 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
       open: async (thread_id, since) => {
         const result = await thread<{ thread: ChatThread; log: ChatLog }>({ op: "open", thread_id, since });
         if (result.thread.thread_id !== thread_id) throw new Error("Host returned a different conversation");
+        const cards = result.log?.status?.decisions ?? [];
+        if (thread_id && !result.thread.legacy_route && !result.thread.archived) {
+          const ids = new Set(cards.map(d => d.id));
+          if (ids.size === cards.length) for (const [index, card] of cards.entries()) {
+            const binding = (card as Decision & { thread_decision?: { thread_id: string; receipt: string } }).thread_decision;
+            if (binding?.thread_id !== thread_id || card.state !== "open" ||
+                !Number.isSafeInteger(card.id) || card.id <= 0 || typeof binding.receipt !== "string" ||
+                !/^[a-f0-9]{64}$/.test(binding.receipt)) continue;
+            cards[index] = Object.freeze({ ...card });
+            decisions.set(cards[index]!, { thread_id, receipt: binding.receipt });
+          }
+        }
         return result;
+      },
+      canResolve: (id, card) => decisions.get(card)?.thread_id === id,
+      async resolveDecision(thread_id, card, choice) {
+        const binding = decisions.get(card);
+        const rev = card.rev ?? 0;
+        if (!binding || binding.thread_id !== thread_id || (choice !== "dismiss" && choice.expected_rev !== rev)) {
+          throw new Error("Refresh the decision on its original device and conversation.");
+        }
+        const reply = choice === "dismiss" ? { kind: "dismiss" }
+          : "clarify" in choice ? { kind: "clarify", question: choice.clarify, request_id: choice.request_id }
+          : "option" in choice ? { kind: "option", label: choice.option }
+          : { kind: "text", text: choice.text };
+        const response = await thread<{ thread_id: string; decision: Decision }>({
+          op: "resolve_decision", ...binding, id: card.id, reply,
+        });
+        const done = response.decision;
+        const state = reply.kind === "clarify" ? "open" : reply.kind === "dismiss" ? "dismissed" : "answered";
+        if (response.thread_id !== thread_id || done.id !== card.id || done.created_at !== card.created_at ||
+            done.state !== state || (state === "open" ? (done.rev ?? 0) !== rev : (done.rev ?? 0) <= rev)) {
+          throw new Error("Unexpected decision response. Refresh this conversation.");
+        }
+        if (state !== "open") decisions.delete(card);
+        return done;
       },
       send: (thread_id, request_id, message, repo) => thread<{ message_id: number }>({ op: "send", thread_id, request_id, message, repo }),
       stop: (thread_id) => thread<ChatStatus>({ op: "stop", thread_id }),

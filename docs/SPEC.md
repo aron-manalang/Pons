@@ -8720,7 +8720,11 @@ Earlier routes keep their existing project or history controls. Opening
 a row conveys no approval and does not restore an archived chat.
 Independent chats show open decisions from their own status by the composer.
 Expanding the list shows the card IDs, choices, consequences and recommendation
-as plain text. Desktop sends resolve_decision with the displayed receipt
+as plain text. On paired owner phones the same controls use only cards issued by the
+current client for this independent chat. Undo retains the original receipt
+across polls. A clarification leaves the decision open. Archived, legacy
+and unbound cards have no independent reply controls.
+Desktop sends resolve_decision with the displayed receipt
 and one explicit choice, free-text answer, clarification or dismissal.
 Older hosts and cards without a matching binding remain read-only. The
 daemon checks the unique thread, current project access, archive and hold

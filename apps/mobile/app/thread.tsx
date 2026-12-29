@@ -1,4 +1,5 @@
-import type { ChatStatus, ChatThread, ChatThreads, ThreadApproval, RepoEntry } from "@pons/client";
+import { Decisions } from "../components/Decisions";
+import type { DecisionChoice, ChatStatus, ChatThread, ChatThreads, ThreadApproval, RepoEntry } from "@pons/client";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { ScrollView, Text, TextInput, View } from "react-native";
@@ -28,6 +29,7 @@ export default function ThreadScreen() {
 function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memory: ThreadMemory }) {
   const t = useTheme();
   const { client } = useSession();
+  const [focusRequest, setFocusRequest] = useState<{ id: number }>();
   const [editing, setEditing] = useState(false);
   const [title, setTitle] = useState("");
   const [picker, setPicker] = useState<{ source: string | null; choices: RepoEntry[] } | null>(null);
@@ -45,6 +47,16 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
   useReadPosition(thread ? memory : undefined, chat.entries.at(-1)?.seq);
   if (!thread) return chat.error ? <ErrorBox message={chat.error} /> : <Spinner />;
 
+  const cards = chat.error || thread.archived || thread.legacy_route ? []
+    : chat.status?.decisions?.filter(card => api.canResolve(id, card)) ?? [];
+  // The Undo timer retains this render's card and receipt across polling.
+  const resolve = async (number: number, choice: DecisionChoice | "dismiss") => {
+    const card = cards.find(d => d.id === number);
+    if (!card) throw new Error("Refresh this decision.");
+    const done = await api.resolveDecision(id, card, choice);
+    if (done.state !== "open") chat.closeDecision(done);
+    await chat.refresh();
+  };
   const repos = picker?.source === thread.repo ? picker?.choices : null;
   const update = (perform: () => Promise<ChatThread>) => action.run("update", async () => {
     await perform();
@@ -109,7 +121,10 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
         const card = chat.status?.requests?.find(a => a.id === approval.id && a.created_at === approval.created_at);
         return card && !chat.error && <ThreadRequest key={card.receipt} card={card} api={api} inChat reload={chat.refresh} />;
       }}
+      onDecision={cards.length ? id => setFocusRequest({ id }) : undefined}
       aboveComposer={<>
+        {cards.length > 0 && <Decisions repo={`thread:${id}`} decisions={cards} focusRequest={focusRequest}
+          answer={resolve} dismiss={number => resolve(number, "dismiss")} />}
         {thread.repo && !editing && <Text numberOfLines={1} ellipsizeMode="head"
           style={{ color: t.text2, fontSize: 13, paddingVertical: space.xs }} onPress={toggle}
           accessibilityRole="button" accessibilityLabel={`Repository options for ${thread.repo}`}>{thread.repo}</Text>}

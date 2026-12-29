@@ -473,3 +473,35 @@ test("chat repair rejects malformed previews and unverified results without repl
   await assert.rejects(repair.apply(preview), /Review/);
   assert.equal(calls.length, 6);
 });
+
+test("paired decisions retain the rendered receipt across polls and verify the reply", async () => {
+  const receipt = "a".repeat(64);
+  const card = { id: 7, created_at: 10, rev: 4, state: "open", thread_decision: { thread_id: "a", receipt } };
+  let reply = { thread_id: "a", decision: card };
+  const { f, calls } = fakeFetch((_url, init) => {
+    const { op, thread_id } = JSON.parse(String(init.body)).params.operation;
+    const result = op === "open" ? { thread: { thread_id }, log: { status: { decisions: [card] } } } : reply;
+    return { status: 200, body: { result } };
+  });
+  const session = () => remoteClient("https://paired.example", "test", { fetch: f }).threads!;
+  const api = session();
+  const shown = (await api.open("a")).log.status.decisions![0]!;
+  assert.ok(api.canResolve("a", shown));
+  assert.equal(api.canResolve("b", (await api.open("b")).log.status.decisions![0]!), false);
+  await assert.rejects(session().resolveDecision("a", shown, "dismiss"), /Refresh/);
+  await assert.rejects(api.resolveDecision("a", { ...shown }, "dismiss"), /Refresh/);
+  await assert.rejects(api.resolveDecision("b", shown, "dismiss"), /Refresh/);
+  await assert.rejects(api.resolveDecision("a", shown, { text: "yes", expected_rev: 3 }), /Refresh/);
+  assert.equal(calls.length, 2);
+  card.thread_decision.receipt = "b".repeat(64);
+  await api.open("a");
+  await api.resolveDecision("a", shown, { clarify: "why?", request_id: "q", expected_rev: 4 });
+  assert.deepEqual(JSON.parse(String(calls.at(-1)!.init.body)).params.operation, {
+    op: "resolve_decision", thread_id: "a", id: 7, receipt, reply: { kind: "clarify", question: "why?", request_id: "q" },
+  });
+  reply = { thread_id: "b", decision: { ...card, rev: 5, state: "dismissed" } };
+  await assert.rejects(api.resolveDecision("a", shown, "dismiss"), /Unexpected/);
+  reply.thread_id = "a";
+  await api.resolveDecision("a", shown, "dismiss");
+  assert.equal(api.canResolve("a", shown), false);
+});
