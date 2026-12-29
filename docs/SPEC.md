@@ -2589,6 +2589,12 @@ credentials leave the app disconnected. An explicit disconnect stays in
 effect until another selection. A pending handoff can finish on the original
 host without changing the current screen.
 
+Independent chats give both providers the same guidance for brief updates,
+walkthroughs and consequential choices. Routine reversible details can be
+decided within existing permissions. When the owner needs to decide, reuse
+a visible decision or ask once with consequences and a recommendation.
+A conversational answer cannot approve a worker.
+
 For short follow-ups, the active thread records a bounded set of categories
 for the topic, location, requested detail and known questions. No free-form
 text enters those cues. A contrast such as “MacBook instead of Mac Mini”

@@ -11,7 +11,8 @@ def emit(kind, **args):
     print(json.dumps(dict(type=kind, session_id=session, **args)), flush=True)
 for line in sys.stdin:
     row = json.loads(line)
-    if (home / 'focus').exists():
+    if (home / 'focus').exists() or (home / 'guidance').exists():
+        row['instructions'] = sys.argv[sys.argv.index('--append-system-prompt') + 1]
         prompt = row['message']['content']
         with (home / 'rpc.jsonl').open('a') as log:
             print(json.dumps(row), file=log)
@@ -33,9 +34,7 @@ fn exercise(provider: &str, case: &str) {
     let _reaper = pons_testkit::Reaper::new(home);
     let bin = home.join("bin");
     std::fs::create_dir(&bin).unwrap();
-    if case == "focus" {
-        std::fs::write(home.join("focus"), "").unwrap();
-    }
+
     let fake = bin.join(provider);
     let script = if provider == "claude" {
         CLAUDE
@@ -44,16 +43,24 @@ fn exercise(provider: &str, case: &str) {
     };
     std::fs::write(&fake, script).unwrap();
     std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let root = home.join("repo");
-    assert!(
-        pons_testkit::command("git")
-            .arg("init")
-            .arg(&root)
-            .output()
-            .unwrap()
-            .status
-            .success()
-    );
+    let root = if case == "guidance" {
+        let root = home.join("pons/threads/test-id");
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    } else {
+        let root = home.join("repo");
+        assert!(
+            pons_testkit::command("git")
+                .arg("init")
+                .arg(&root)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        root
+    };
+    std::fs::write(home.join(case), "").unwrap();
     let out = pons_testkit::command(std::env::current_exe().unwrap())
         .args(["--exact", "chat::quiet::driver", "--nocapture"])
         .env("PATH", pons_testkit::path_with(&[&bin]))
@@ -99,54 +106,101 @@ fn claude_focus_after_handoff() {
     exercise("claude", "focus");
 }
 
-fn check_focus(root: &Path) {
-    let submit = |text: &str, event: Option<&str>| {
-        send(
-            root,
-            &ChatSendOptions {
-                text: text.into(),
-                event: event.map(String::from),
-                from: Some(
-                    if event.is_some() {
-                        "pons"
-                    } else {
-                        "human:owner"
-                    }
-                    .into(),
-                ),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        drain(root, &|_| {}).unwrap();
-        let entries = read_entries(&chat_dir(root));
-        assert!(
-            matches!(
-                entries.last().map(|e| &e.entry),
-                Some(ChatEntryKind::TurnEnd {
-                    exit_code: Some(0),
-                    stopped: false,
-                    error: None,
-                    ..
-                })
+#[test]
+fn independent_chat_guidance() {
+    exercise("claude", "guidance");
+    exercise("codex", "guidance");
+}
+
+fn check_guidance(root: &Path) {
+    assert!(threads::workspace(root));
+    for message in [
+        "Quick update on the tests.",
+        "Walk me through it.",
+        "Which retention period should I pick?",
+    ] {
+        assert!(submit_turn(root, message, None).ends_with(message));
+    }
+    let rows = std::fs::read_to_string(std::env::var("PONS_CODEX_RECORD").unwrap()).unwrap();
+    let mut count = 0;
+    for line in rows.lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let Some(prompt) = row["instructions"]
+            .as_str()
+            .or_else(|| row["params"]["developerInstructions"].as_str())
+        else {
+            continue;
+        };
+        count += 1;
+        let prompt = prompt.split_whitespace().collect::<Vec<_>>().join(" ");
+        for phrase in [
+            "reversible defaults",
+            "one focused question",
+            "existing decision",
+            "free text",
+            "who acts next",
+            "ordered steps",
+            "expected result",
+            "Each worker requires owner approval",
+            "op project_check",
+        ] {
+            assert!(prompt.contains(phrase), "missing {phrase}");
+        }
+        assert!(!prompt.contains("pons_question") && !prompt.contains("pons_edit"));
+    }
+    assert_eq!(count, 3);
+}
+
+fn submit_turn(root: &Path, text: &str, event: Option<&str>) -> String {
+    send(
+        root,
+        &ChatSendOptions {
+            text: text.into(),
+            event: event.map(String::from),
+            from: Some(
+                if event.is_some() {
+                    "pons"
+                } else {
+                    "human:owner"
+                }
+                .into(),
             ),
-            "{entries:?}"
-        );
-        let rows = std::fs::read_to_string(std::env::var("PONS_CODEX_RECORD").unwrap()).unwrap();
-        let prompt = rows
-            .lines()
-            .rev()
-            .find_map(|line| {
-                let v: Value = serde_json::from_str(line).unwrap();
-                v["message"]["content"]
-                    .as_str()
-                    .or_else(|| v["params"]["input"][0]["text"].as_str())
-                    .map(String::from)
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    drain(root, &|_| {}).unwrap();
+    let entries = read_entries(&chat_dir(root));
+    assert!(
+        matches!(
+            entries.last().map(|e| &e.entry),
+            Some(ChatEntryKind::TurnEnd {
+                exit_code: Some(0),
+                stopped: false,
+                error: None,
+                ..
             })
-            .unwrap();
-        assert!(prompt.contains(text), "{prompt}");
-        prompt
-    };
+        ),
+        "{entries:?}"
+    );
+    let rows = std::fs::read_to_string(std::env::var("PONS_CODEX_RECORD").unwrap()).unwrap();
+    let prompt = rows
+        .lines()
+        .rev()
+        .find_map(|line| {
+            let v: Value = serde_json::from_str(line).unwrap();
+            v["message"]["content"]
+                .as_str()
+                .or_else(|| v["params"]["input"][0]["text"].as_str())
+                .map(String::from)
+        })
+        .unwrap();
+    assert!(prompt.contains(text), "{prompt}");
+    prompt
+}
+
+fn check_focus(root: &Path) {
+    let submit = |text: &str, event: Option<&str>| submit_turn(root, text, event);
     submit("Briefly, where should we deploy? PRIVATE_MARKER", None);
     submit("Agent finished on MacBook", Some("agent_finished"));
     let initial = submit("Why there?", None);
@@ -194,8 +248,10 @@ fn driver() {
         Ok(())
     })
     .unwrap();
-    if std::env::var("PONS_CODEX_CASE").unwrap() == "focus" {
-        return check_focus(root);
+    match std::env::var("PONS_CODEX_CASE").unwrap().as_str() {
+        "focus" => return check_focus(root),
+        "guidance" => return check_guidance(root),
+        _ => {}
     }
     let sent = send(
         root,

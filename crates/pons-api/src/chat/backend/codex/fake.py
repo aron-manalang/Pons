@@ -303,9 +303,12 @@ for line in sys.stdin:
             else: raise AssertionError('orphan must be gone before resume')
         assert cfg['projects'][os.getcwd()] == {'trust_level': 'untrusted'}
         assert p['sandbox'] == 'read-only' and p['approvalPolicy'] == 'never'
-        assert p['developerInstructions'] and 'pons_edit' in p['developerInstructions']
+        if case == 'guidance':
+            assert 'pons_chat_threads' in p['developerInstructions']
+        else:
+            assert 'pons_edit' in p['developerInstructions']
+            assert 'pons_question' in p['developerInstructions']
         assert all(word not in p['developerInstructions'] for word in ('TaskStop', 'run_in_background', 'Read, Grep, Glob', 'AskUserQuestion'))
-        assert 'pons_question' in p['developerInstructions']
         assert 'experimental_request_user_input' not in cfg.get('tools', {})
         reply(req, {'thread': {'id': thread, 'ephemeral':case != 'persistent', 'status': {'type':'idle'}},
                     'modelProvider':'openai', 'approvalPolicy':'never', 'sandbox': {'type':'readOnly', 'networkAccess':case == 'unsafe'}, 'model':'gpt-test'})
@@ -343,6 +346,9 @@ for line in sys.stdin:
         turn = 'turn-'+str(count('turn/start'))
         reply(req, {'turn': {'id':turn, 'status':'inProgress'}})
         note('turn/started', {'turn': {'id':turn, 'status':'inProgress'}})
+        if case == 'guidance':
+            finish('Fixture answer.')
+            continue
         if case == 'focus':
             finish('I recommend the Mac Mini.' if 'where should' in p['input'][0]['text'] else 'Noted.')
             continue
