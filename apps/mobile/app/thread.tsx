@@ -32,7 +32,7 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
   const [title, setTitle] = useState("");
   const [picker, setPicker] = useState<{ source: string | null; choices: RepoEntry[] } | null>(null);
   const action = useAction();
-  const { transfer, chooser, changeCheckout } = useHandoff(memory);
+  const { transfer, chooser, changeCheckout, directPicker } = useHandoff(memory);
   // Repository events may belong to a different chat on the same project.
   // Follow only this thread's cursor and publish metadata with its log.
   const chat = useFollowChat<ChatStatus & { thread: ChatThread; requests?: ThreadApproval[] }>(id, async since => {
@@ -124,7 +124,8 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
       onSend={async text => {
         const result = await transfer(text);
         if (result) return result === "cancelled" ? false as const : undefined;
-        const messageId = await sendOnce(memory, text, request => api.send(id, request, text));
+        const messageId = await sendOnce(memory, text, (request, repo) => api.send(id, request, text, repo), directPicker());
+        if (messageId === false) return false as const;
         await chat.refresh();
         return messageId;
       }}

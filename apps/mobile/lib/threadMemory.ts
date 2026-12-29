@@ -54,9 +54,40 @@ function acknowledge(memory: ThreadMemory, attempt: NonNullable<ThreadMemory["se
   return true;
 }
 
-export async function sendOnce(memory: ThreadMemory, text: string, send: (id: string) => Promise<{ message_id: number }>) {
+interface CheckoutPicker {
+  registry: () => Promise<{ name: string; path: string }[]>;
+  choose: (paths: string[]) => Promise<string | undefined>;
+}
+
+async function withCheckout<T>(
+  attempt: NonNullable<ThreadMemory["sending"]>, message: string,
+  submit: (path?: string) => Promise<T>, current: () => boolean, picker?: CheckoutPicker,
+) {
+  // A lost acknowledgement must never redirect a retry to another checkout.
+  if (attempt.checkout) return submit(attempt.checkout);
+  try {
+    return await submit();
+  } catch (error) {
+    if (!picker || !needsCheckout(error)) throw error;
+    if (!current()) return;
+    const paths = await matchingCheckouts(message.trim(), picker.registry);
+    if (!current()) return;
+    if (paths.length < 2) throw error;
+    const selected = await picker.choose(paths);
+    if (!selected || !paths.includes(selected) || !current()) return;
+    attempt.checkout = selected;
+    return submit(selected);
+  }
+}
+
+export async function sendOnce(
+  memory: ThreadMemory, text: string, send: (id: string, repo?: string) => Promise<{ message_id: number }>,
+  picker?: CheckoutPicker & { active: () => boolean },
+) {
   const attempt = receipt(memory, text);
-  const sent = await send(attempt.request);
+  const sent = await withCheckout(attempt, text, repo => send(attempt.request, repo),
+    () => memory.sending === attempt && !!picker?.active(), picker);
+  if (!sent) return false as const;
   acknowledge(memory, attempt);
   return sent.message_id;
 }
@@ -68,10 +99,7 @@ export { newBrief };
 export async function handoff(
   memory: ThreadMemory, text: string, attachmentCount: number, api: Pick<ChatThreads, "create"> | undefined,
   active: () => boolean, open: (id: string) => void,
-  picker?: {
-    registry: () => Promise<{ name: string; path: string }[]>;
-    choose: (paths: string[]) => Promise<string | undefined>;
-  },
+  picker?: CheckoutPicker,
 ): Promise<boolean | "cancelled"> {
   const message = newBrief(text);
   if (!message) return false;
@@ -80,25 +108,8 @@ export async function handoff(
   const attempt = receipt(memory, text);
   const current = () => active() && memory.sending === attempt;
   const create = (repo?: string) => api.create(attempt.request, repo ? { message, repo } : { message });
-  let child;
-  if (attempt.checkout) {
-    // A lost acknowledgement must never redirect a retry to another checkout.
-    child = await create(attempt.checkout);
-  } else {
-    try {
-      child = await create();
-    } catch (error) {
-      if (!picker || !needsCheckout(error)) throw error;
-      if (!current()) return "cancelled";
-      const paths = await matchingCheckouts(message, picker.registry);
-      if (!current()) return "cancelled";
-      if (paths.length < 2) throw error;
-      const selected = await picker.choose(paths);
-      if (!selected || !paths.includes(selected) || !current()) return "cancelled";
-      attempt.checkout = selected;
-      child = await create(selected);
-    }
-  }
+  const child = await withCheckout(attempt, message, create, current, picker);
+  if (!child) return "cancelled";
   if (!child.thread_id) throw new Error("The host did not return a conversation ID. Retry to recover this chat.");
   if (acknowledge(memory, attempt) && active()) open(child.thread_id);
   return true;

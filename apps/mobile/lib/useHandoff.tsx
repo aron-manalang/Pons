@@ -16,6 +16,7 @@ export function useHandoff(memory: ThreadMemory) {
   const hostId = host?.id;
   const owner = me?.effective === "owner";
   const t = useTheme();
+  const [direct, setDirect] = useState(false);
   const [paths, setPaths] = useState<string[]>([]);
   const pending = useRef<((path?: string) => void) | null>(null);
   const finish = useCallback((path?: string) => {
@@ -42,20 +43,27 @@ export function useHandoff(memory: ThreadMemory) {
       id => router.push({ pathname: "/thread", params: { id, hostId } }));
   };
 
+  const checkoutPicker = (inPlace: boolean) => {
+    const generation = active.current;
+    return {
+      active: () => active.current === generation,
+      registry: () => client.repos(),
+      choose: (choices: string[]) => new Promise<string | undefined>(resolve => {
+        finish();
+        pending.current = resolve;
+        setDirect(inPlace);
+        setPaths(choices);
+      }),
+    };
+  };
+
   const transfer = (text: string, attachmentCount = 0) => {
     const generation = active.current;
     return handoff(memory, text, attachmentCount, owner && hostId ? client.threads : undefined,
       () => active.current === generation,
       id => {
         if (hostId) router.push({ pathname: "/thread", params: { id, hostId } });
-      }, {
-        registry: () => client.repos(),
-        choose: choices => new Promise(resolve => {
-          finish();
-          pending.current = resolve;
-          setPaths(choices);
-        }),
-      });
+      }, checkoutPicker(false));
   };
 
   const chooser = paths.length > 0 && (
@@ -66,7 +74,7 @@ export function useHandoff(memory: ThreadMemory) {
             <Text accessibilityRole="header" style={{ flex: 1, color: t.text, fontSize: 19, fontWeight: "600" }}>Choose a checkout</Text>
             <Button title="Cancel" onPress={() => finish()} />
           </View>
-          <Text style={{ color: t.text2 }}>Only the new chat will use this checkout.</Text>
+          <Text style={{ color: t.text2 }}>{direct ? "Choosing a checkout connects it to this chat and sends your message." : "Only the new chat will use this checkout."}</Text>
           <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0 }}>
             {paths.map(path => <Button key={path} title={path} onPress={() => finish(path)} />)}
           </ScrollView>
@@ -74,5 +82,5 @@ export function useHandoff(memory: ThreadMemory) {
       </View>
     </Modal>
   );
-  return { transfer, chooser, changeCheckout };
+  return { transfer, chooser, changeCheckout, directPicker: () => checkoutPicker(true) };
 }

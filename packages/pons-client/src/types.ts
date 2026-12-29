@@ -809,7 +809,7 @@ export interface ChatThreads {
   inboxCatalog?(): Promise<{ threads: ChatThread[]; ownership_conflict: boolean }>;
   create(requestId: string, options?: { message?: string; repo?: string }): Promise<ChatThread>;
   open(id: string, since?: number): Promise<{ thread: ChatThread; log: ChatLog }>;
-  send(id: string, requestId: string, message: string): Promise<{ message_id: number }>;
+  send(id: string, requestId: string, message: string, repo?: string): Promise<{ message_id: number }>;
   stop(id: string): Promise<ChatStatus>;
   rename(id: string, title: string): Promise<ChatThread>;
   connect(id: string, repo: string): Promise<ChatThread>;

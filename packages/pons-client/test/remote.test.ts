@@ -184,6 +184,7 @@ test("owner thread RPCs retain conversation identity across repo connection and 
   await api.connect("a", "/repo");
   await api.send("a", "send-1", "hello");
   await api.send("a", "send-1", "hello");
+  await api.send("a", "send-2", "Work on Atlas", "/north/Atlas");
   await api.open("b", 9);
   await api.rename("a", "Chat: exact title ");
   await api.stop("b");
@@ -203,6 +204,7 @@ test("owner thread RPCs retain conversation identity across repo connection and 
     { op: "connect", thread_id: "a", repo: "/repo" },
     { op: "send", thread_id: "a", request_id: "send-1", message: "hello" },
     { op: "send", thread_id: "a", request_id: "send-1", message: "hello" },
+    { op: "send", thread_id: "a", request_id: "send-2", message: "Work on Atlas", repo: "/north/Atlas" },
     { op: "open", thread_id: "b", since: 9 },
     { op: "rename", thread_id: "a", title: "Chat: exact title " },
     { op: "stop", thread_id: "b" },

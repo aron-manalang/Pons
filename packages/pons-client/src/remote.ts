@@ -275,7 +275,7 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
         if (result.thread.thread_id !== thread_id) throw new Error("Host returned a different conversation");
         return result;
       },
-      send: (thread_id, request_id, message) => thread<{ message_id: number }>({ op: "send", thread_id, request_id, message }),
+      send: (thread_id, request_id, message, repo) => thread<{ message_id: number }>({ op: "send", thread_id, request_id, message, repo }),
       stop: (thread_id) => thread<ChatStatus>({ op: "stop", thread_id }),
       rename: (thread_id, title) => thread<ChatThread>({ op: "rename", thread_id, title }),
       connect: (thread_id, repo) => thread<ChatThread>({ op: "connect", thread_id, repo }),

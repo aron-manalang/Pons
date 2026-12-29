@@ -186,3 +186,46 @@ test("a correction rejects unknown paths and stale or misdirected replies", asyn
     await assert.rejects(attempt("/two", async () => row), /verify/);
   }
 });
+
+test("direct checkout retry keeps one request and one choice after a lost reply", async () => {
+  const text = "Work on Atlas. Test it";
+  const memory = { text };
+  const attempts = [];
+  const send = async (id, repo) => {
+    attempts.push([id, repo]);
+    if (!repo) throw Error("Multiple repositories match. Connect the intended checkout first (/untrusted).");
+    if (attempts.length === 2) throw Error("Lost reply");
+    return { message_id: 5 };
+  };
+  let picks = 0;
+  const submit = () => sendOnce(memory, text, send, {
+    active: () => true,
+    registry: async () => [{name:"Atlas",path:"/a"}, {name:"Maps",path:"/c"}, {name:"Atlas",path:"/b"}],
+    choose: async paths => { picks++; assert.deepEqual(paths, ["/a", "/b"]); return "/b"; },
+  });
+  await assert.rejects(submit(), /Lost reply/);
+  assert.equal(memory.text, text);
+  assert.equal(await submit(), 5);
+  assert.equal(picks, 1);
+  assert.deepEqual(attempts, [undefined, "/b", "/b"].map(path => [attempts[0][0], path]));
+  assert.deepEqual(memory, { text: "" });
+});
+
+test("direct sends retain drafts on cancellation, invalid choice or navigation", async () => {
+  for (const chosen of [undefined, "/unknown", "/a"]) {
+    let active = true, calls = 0;
+    const memory = { text: "Work on Atlas" };
+    const result = await sendOnce(memory, memory.text, async () => {
+      calls++;
+      throw Error("Multiple repositories match. Connect the intended checkout first (/a, /b).");
+    }, {
+      active: () => active,
+      registry: async () => ["/a","/b"].map(path => ({name:"Atlas",path})),
+      choose: async () => { if (chosen === "/a") active = false; return chosen; },
+    });
+    assert.equal(result, false);
+    assert.equal(calls, 1);
+    assert.equal(memory.text, "Work on Atlas");
+    assert.equal(memory.sending.checkout, undefined);
+  }
+});
