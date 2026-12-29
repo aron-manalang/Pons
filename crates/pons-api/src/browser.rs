@@ -8,6 +8,8 @@
 mod driver;
 #[cfg(target_os = "macos")]
 pub use driver::{Driver, DriverError};
+mod owner;
+pub use owner::{OwnerAction, OwnerCard};
 mod read;
 pub use read::{Document, PageItem, ReadError, ReadTicket};
 
@@ -31,6 +33,7 @@ pub struct Run {
 #[derive(Clone, Debug)]
 pub struct Review {
     id: Arc<()>,
+    revision: owner::Revision,
     origin: String,
     requester: Run,
 }
@@ -47,6 +50,7 @@ impl Review {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
+    Unavailable,
     InvalidRun,
     OwnerControl,
     WrongRun,
@@ -124,6 +128,7 @@ impl Session {
         agent.approved = None;
         let review = Review {
             id: Arc::new(()),
+            revision: owner::Revision::new()?,
             origin: site(target)?,
             requester: agent.requester.clone(),
         };

@@ -32,6 +32,8 @@ import { SecretRequestCard, type SecretActions } from "./SecretCards";
 import { ConnectorSignInCard } from "./ConnectorCards";
 import { ProgressRows } from "./ProgressRows";
 import { ActivityLayout } from "./ChatActivity";
+import type { BrowserControl } from "../browserReview";
+import { BrowserReviewCard } from "./BrowserReviewCard";
 import { RunningRows } from "./RunningRows";
 
 const HISTORY = 200;
@@ -45,6 +47,8 @@ type ResultEntry = Extract<ChatEntry, { kind: "tool_result" }>;
 /** Where a chat panel's transcript comes from and goes to. */
 export interface ChatSource<S extends ChatStatus = ChatStatus> {
   thread?: { id: string; answered(): void };
+  /** Only an authenticated owner source may supply this control. */
+  browser?: BrowserControl;
   /** `decisionsRev`: the decisions' revision shown (decision-sync), so a wait returns once they change. */
   log: (opts: { since?: number; limit?: number; waitMs?: number; decisionsRev?: number }) => Promise<{ entries: ChatEntry[]; status: S }>;
   /** Content-free timing of client commits for locally submitted turns. */
@@ -344,6 +348,9 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
             <ErrorBox error={error ?? (connError && !away ? `Can't reach the chat: ${connError}` : null)} />
             <AwayLine machine={machine} tail="Your draft stays here." />
             {away && whileAway}
+            {kind === "thread" && !away && !locked && source.thread && source.browser && (
+              <BrowserReviewCard control={source.browser} repo={repo} conversation={source.thread.id} />
+            )}
             {!away && <ProgressRows items={status?.progress} />}
             {!away && (
               <RunningRows status={status} entries={entries} setError={setError}

@@ -1366,6 +1366,17 @@ returning content, without holding the owner lock during browser I/O.
 Only the test harness can inject a synthetic page. The driver exposes no
 navigation, arbitrary CDP commands, profile selection or agent tools.
 
+An authenticated owner source can supply the desktop thread composer with
+a browser review card. It shows the site origin, requester and run, excluding
+page paths, queries and fragments. The card is scoped to its host route
+and conversation. Allow and Deny consume one pending request. Take over
+revokes that run even if its approval is still settling. An older card
+cannot decide or revoke a replacement request. A revision only detects
+stale replies and confers no authority. Failed actions show an unconfirmed
+state and leave takeover available. The source must refresh from the host
+and discard stale responses. Production chat sources do not yet supply
+this card. Takeover stops reads and does not yet provide interactive input.
+
 ## Testing agents
 
 Pons includes testing agents: agents whose job is to check a lane's change,

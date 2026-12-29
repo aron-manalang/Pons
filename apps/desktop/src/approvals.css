@@ -41,3 +41,9 @@ textarea.secret-input { -webkit-text-security: disc; text-security: disc; resize
 .secret-choices label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 .secret-choices input { accent-color: var(--acc); margin: 0; }
 .secret-card .chat-event-head svg { flex: none; }
+
+.browser-review { margin: 6px 0; overflow-wrap: anywhere; }
+.browser-review .browser-origin { font-family: var(--mono); color: var(--acc-text); font-weight: 600; }
+.browser-review .browser-run { color: var(--text-2); font-size: 12px; }
+.browser-review .browser-run bdi { font-family: var(--mono); }
+.browser-review .chat-approval-actions { flex-wrap: wrap; gap: 8px; margin-top: 4px; }

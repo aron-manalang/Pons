@@ -150,3 +150,43 @@ fn malformed_or_local_targets_do_not_keep_a_previous_grant() {
     let international = s.request_site(&l, "https://bücher.test:8443").unwrap();
     assert_eq!(international.origin(), "https://xn--bcher-kva.test:8443");
 }
+
+#[test]
+fn owner_card_is_scoped_and_does_not_serialize_page_details() {
+    use pons_api::browser::OwnerAction::*;
+    let mut s = Session::default();
+    let lease = s.hand_back(run()).unwrap();
+    let review = s.request_site(&lease, PAGE).unwrap();
+    assert!(s.owner_card("chat B").is_none());
+    let card = s.owner_card("chat A").unwrap();
+    assert!(!card.approved);
+    let wire = serde_json::to_string(&card).unwrap();
+    for private in ["secret", "hidden", "private"] {
+        assert!(!wire.contains(private));
+    }
+    let revision = card.revision.to_owned();
+    assert!(!format!("{review:?}").contains(&revision));
+    assert_eq!(s.owner_action("chat B", &revision, Allow), Err(StaleReview));
+    s.owner_action("chat A", &revision, Allow).unwrap();
+    assert!(s.owner_card("chat A").unwrap().approved);
+    assert_eq!(s.owner_action("chat A", &revision, Deny), Err(StaleReview));
+    s.check(&lease, &review, PAGE, ReadRedacted).unwrap();
+    s.owner_action("chat A", &revision, TakeOver).unwrap();
+    assert_eq!(
+        s.check(&lease, &review, PAGE, ReadRedacted),
+        Err(OwnerControl)
+    );
+    assert!(s.owner_card("chat A").is_none());
+    let fresh = s.hand_back(run()).unwrap();
+    s.request_site(&fresh, PAGE).unwrap();
+    let next = s.owner_card("chat A").unwrap().revision.to_owned();
+    assert_ne!(revision, next);
+    assert_eq!(s.owner_action("chat A", &revision, Allow), Err(StaleReview));
+    assert_eq!(
+        s.owner_action("chat A", &revision, TakeOver),
+        Err(StaleReview)
+    );
+    s.owner_action("chat A", &next, Deny).unwrap();
+    assert!(s.owner_card("chat A").is_none());
+    assert_eq!(s.owner_action("chat A", &next, Allow), Err(StaleReview));
+}
