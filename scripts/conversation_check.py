@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""macOS combined check for #300. Supply the directory containing pons and ponsd."""
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import secrets
+import select
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def paired(port, token, operation):
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+    try:
+        body = dict(id=1, repo="", method="chat_threads", params=dict(operation=operation))
+        connection.request("POST", "/v1/rpc", json.dumps(body),
+                           {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+        response = connection.getresponse()
+        assert response.status == 200, response.status
+        return json.loads(response.read())
+    finally:
+        connection.close()
+
+
+def exercise(home, mcp, client):
+    def until(predicate):
+        end = time.monotonic() + 15
+        while time.monotonic() < end:
+            if (home / "errors").exists():
+                raise RuntimeError((home / "errors").read_text())
+            value = predicate()
+            if value:
+                return value
+            time.sleep(.015)
+        raise TimeoutError(predicate)
+
+    def call(method, **params):
+        msg = dict(jsonrpc="2.0", id=1, method=method, params=params)
+        print(json.dumps(msg), file=mcp.stdin, flush=True)
+        assert select.select([mcp.stdout], [], [], 20)[0], method
+        return json.loads(mcp.stdout.readline())["result"]
+
+    def thread(op, **kwargs):
+        result = call("tools/call", name="pons_chat_threads", arguments=dict(op=op, **kwargs))
+        assert not result.get("isError"), result
+        return json.loads(result["content"][0]["text"])
+
+    call("initialize", protocolVersion="2025-06-18", capabilities={},
+         clientInfo={"name": "owner", "version": "1"})
+    print('{"jsonrpc":"2.0","method":"notifications/initialized"}', file=mcp.stdin, flush=True)
+    root = str(home / "repo")
+    a, b = [thread("create", repo=root, request_id=k)["thread_id"] for k in ("a", "b")]
+    assert a != b
+    for file in (home / "data/chat").rglob("chat.json"):
+        state = json.loads(file.read_text())
+        if state["repo"].endswith((a, b)):
+            state.update(subscription="claude", backend="claude", approval_mode="ask")
+            file.write_text(json.dumps(state))
+
+    def workers(t):
+        return thread("snapshot", thread_id=t)["workers"]
+
+    def log(t):
+        return client(dict(op="open", thread_id=t))["result"]["log"]
+
+    thread("send", thread_id=a, request_id="a1", message="CHECK_A Run two independent checks.")
+    for index, name in enumerate(("one", "two")):
+        card = until(lambda: thread("waiting", thread_id=a)["approvals"])[0]
+        assert name + ".rs" in card["summary"]
+        answer = dict(op="answer", id=card["id"], receipt=card["receipt"], allow=True)
+        # A genuine receipt must not work in a different conversation.
+        wrong = client(dict(answer, thread_id=b))
+        assert wrong.get("error"), wrong
+        assert len(list(home.glob("*.started"))) == index
+        assert client(dict(answer, thread_id=a)).get("result")
+        until(lambda: len(list(home.glob("*.started"))) == index + 1)
+    started = list(home.glob("*.started"))
+    assert len(started) == 2 and all(w["running"] for w in workers(a))
+    assert not workers(b)
+    until(lambda: "CHECK_A_PROGRESS" in str(log(a)["status"]))
+    (home / "go").touch()
+    until(lambda: (home / "started-burst").exists())
+    start = time.monotonic()
+    sent = client(dict(op="send", thread_id=b, request_id="b1",
+                       message="CHECK_B Is my checkout present?"))
+    ack = time.monotonic()
+    assert "result" in sent, sent
+    until(lambda: log(b)["status"].get("prose_preview", {}).get("text") == "The checkout is present.")
+    preview = time.monotonic()
+    assert not (home / "ended-burst").exists(), "preview missed the event burst"
+    until(lambda: not log(b)["status"]["running"])
+    complete = time.monotonic()
+    running = workers(a)
+    assert len(running) == 2 and all(w["running"] for w in running)
+    (home / "release").touch()
+    until(lambda: not log(a)["status"]["running"])
+    until(lambda: str(log(a)["entries"]).count("WORKER_RESULT_") >= 2)
+    for t, expected in [(b, "The checkout is present."), (a, "Both workers started.")]:
+        view = log(t)
+        assert [e["text"] for e in view["entries"] if e["kind"] == "assistant"] == [expected]
+        assert "PRIVATE_STDERR" not in str(view)
+        assert "CHECK_A_PROGRESS" not in str(view["status"])
+        if t == a:
+            assert "CHECK_B" not in str(view)
+            for marker in started:
+                assert str(view["entries"]).count("WORKER_RESULT_" + marker.stem) == 1
+        else:
+            assert "CHECK_A" not in str(view) and "WORKER_RESULT_" not in str(view)
+    assert (home / "ended-burst").exists()
+    assert sorted((home / "turns").read_text().splitlines()) == ["a", "b"]
+    timings = [round((t - start) * 1000, 1) for t in (ack, preview, complete)]
+    print(json.dumps(dict(ack_ms=timings[0], preview_ms=timings[1], complete_ms=timings[2],
+                          snapshot_bytes=int((home / "snapshot-size").read_text()),
+                          turns=2, workers=2, progress_updates=256)), flush=True)
+
+
+def run(home, binaries, transport=paired):
+    root = home / "repo"
+    root.mkdir()
+    tools = home / "bin"
+    tools.mkdir()
+    (home / "conversation-fixture").touch()
+    for name in ("claude", "codex"):
+        path = tools / name
+        path.write_bytes(Path(__file__).with_name("conversation_provider.py").read_bytes())
+        path.chmod(0o700)
+    env = dict(HOME=str(home), PATH=str(tools) + ":/usr/bin:/bin",
+               PONS_HOME=str(home / "data"), PONS_SOCKET=str(home / "socket"),
+               PONS_DAEMON="off", PONS_SECRET_BACKEND="file:" + str(home / "fake"),
+               GIT_CONFIG_NOSYSTEM="1", PONS_APPROVAL_TIMEOUT_SECS="30",
+               PONS_CHAT_IDLE_SECS="2", PONS_CHAT_LIVE="1",
+               PONS_CODEX=str(tools / "codex"), PONS_CLAUDE=str(tools / "claude"))
+    pons = binaries / "pons"
+
+    def command(*args):
+        return subprocess.check_output(args, env=env, cwd=root, timeout=20).strip()
+
+    command("git", "init", "-q", "-b", "main")
+    (root / "pons.toml").write_text('[protect]\npaths = ["safe/**"]\n')
+    command("git", "add", "pons.toml")
+    command("git", "-c", "user.name=Fixture", "-c", "user.email=test@example.com",
+            "commit", "-q", "-m", "fixture")
+    command(pons, "init", "--lanes-dir", "../lanes")
+    before = command("git", "rev-parse", "main")
+    token = "pons_" + secrets.token_hex(32)
+    file = home / "data/remote-tokens.toml"
+    file.touch(mode=0o600)
+    file.write_text('[[token]]\nid="fixture"\nname="fixture"\nscope="admin"\npurpose="phone"\n'
+                    'created_at=1\nhash="' + hashlib.sha256(token.encode()).hexdigest() + '"\n')
+    (home / "data/remote.toml").write_text("tailscale = false\n")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    env["PONS_DAEMON"] = "require"
+    daemon = subprocess.Popen([binaries / "ponsd", "--http", f"127.0.0.1:{port}"],
+                              env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(100):
+            if (home / "socket").exists():
+                break
+            time.sleep(.05)
+        with subprocess.Popen([pons, "mcp"], env=env, cwd=root, text=True,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as mcp:
+            try:
+                exercise(home, mcp, lambda op: transport(port, token, op))
+            finally:
+                (home / "release").touch()
+                mcp.stdin.close()
+                try:
+                    mcp.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    mcp.kill()
+        assert command("git", "rev-parse", "main") == before
+    finally:
+        daemon.terminate()
+        try:
+            daemon.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            daemon.kill()
+            daemon.wait()
+            raise
+
+
+if __name__ == "__main__":
+    if not __debug__ or len(sys.argv) != 2:
+        sys.exit("Usage: python3 scripts/conversation_check.py target/debug (assertions required)")
+    with tempfile.TemporaryDirectory(prefix="pons-chat-", dir="/private/tmp") as directory:
+        run(Path(directory), Path(sys.argv[1]).resolve())

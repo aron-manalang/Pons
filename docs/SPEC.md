@@ -2546,6 +2546,26 @@ for the topic, location, requested detail and known questions. No free-form
 text enters those cues. They survive a handoff and clear on reset. Cues guide
 the reply only and convey no approval or evidence of current project state.
 
+### Combined conversation check (#300)
+
+On macOS, build the CLI and daemon together and run
+`python3 scripts/conversation_check.py target/debug` with the directory
+containing both binaries. The check creates a temporary repository, home,
+loopback daemon, simulated paired owner and two chats. Real enforced MCP
+sessions run against synthetic providers. No model credentials are needed.
+
+Two independent workers wait in the first chat while the second requests
+checkout status during a burst of 256 progress events. The check rejects
+approval receipts presented in the wrong conversation and a runner request
+to list other chats. It verifies a bounded status response, a streamed
+preview before the event burst ends, two distinct results delivered once
+to their originating chat and no extra orchestration turns. The emitted
+timings are elapsed milliseconds from submission through acknowledgement,
+first observed daemon preview and completion. The fixture adds a 650 ms
+delay before the final answer. These timings exclude native rendering.
+
+### Thread snapshots
+
 The owner can request a thread snapshot by ID. It reads committed chat state and up to 16 recent worker launches. An enforced project MCP launch records
 the exact repository, lane, change and run as a fingerprint in the owning chat.
 Direct launches check the active session and turn before and after dispatch. Receipts

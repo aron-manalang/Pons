@@ -1,0 +1,122 @@
+#!/usr/bin/python3
+"""Local protocol double for conversation_check.py. No model or network calls."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+import traceback
+
+HOME = Path(os.environ["HOME"])
+
+
+def emit(kind, **fields):
+    print(json.dumps({"type": kind, **fields}), flush=True)
+
+
+def worker(lane):
+    # A unique marker per worker detects a duplicated result masking a lost one.
+    (HOME / (lane + ".started")).touch()
+    for _ in range(600):
+        if (HOME / "release").exists():
+            break
+        time.sleep(.05)
+    else:
+        raise TimeoutError("worker barrier")
+    reply = "WORKER_RESULT_" + lane
+    print("PRIVATE_STDERR", file=sys.stderr)
+    emit("item.completed", item={"type": "agent_message", "text": reply})
+    emit("turn.completed", usage={"input_tokens": 1, "output_tokens": 1})
+    emit("result", subtype="success", result=reply, is_error=False)
+
+
+def turn(row, session, server):
+    def send(kind, **fields):
+        emit(kind, session_id=session, parent_tool_use_id=None, **fields)
+
+    owner = "CHECK_A" in row
+    assert owner != ("CHECK_B" in row)
+    with (HOME / "turns").open("a") as out:
+        print("a" if owner else "b", file=out)
+    send("system", subtype="init", model="fixture")
+    send("user", uuid=json.loads(row)["uuid"], isReplay=True,
+         message={"role": "user", "content": "ack"})
+    assert server["args"] == ["mcp", "--enforce", session]
+    with subprocess.Popen([server["command"], *server["args"]],
+                          env={**os.environ, **server["env"]}, text=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as mcp:
+        def call(method, **params):
+            msg = dict(jsonrpc="2.0", method=method, params=params)
+            if method != "notifications/initialized":
+                msg["id"] = 1
+            print(json.dumps(msg), file=mcp.stdin, flush=True)
+            if "id" in msg:
+                return json.loads(mcp.stdout.readline())["result"]
+
+        def thread(**args):
+            result = call("tools/call", name="pons_chat_threads", arguments=args)
+            assert not result.get("isError"), result
+            return json.loads(result["content"][0]["text"])
+
+        call("initialize", protocolVersion="2025-06-18", capabilities={},
+             clientInfo={"name": "combined", "version": "1"})
+        call("notifications/initialized")
+        if owner:
+            for name in ("one", "two"):
+                result = thread(op="delegate", task="Check " + name, scope=[name + ".rs"])
+                assert result["status"] == "started"
+            send("system", subtype="task_started", task_id="burst", tool_use_id="probe",
+                 description="CHECK_A_PROGRESS", is_backgrounded=True, task_type="local_bash")
+            for _ in range(3000):
+                if (HOME / "go").exists():
+                    break
+                time.sleep(.005)
+            else:
+                raise TimeoutError("missing start signal")
+            for i in range(256):
+                send("system", subtype="task_updated", task_id="burst", patch={"status": "running"})
+                if i == 0:
+                    (HOME / "started-burst").touch()
+                time.sleep(.004)
+            send("system", subtype="task_updated", task_id="burst", patch={"status": "completed"})
+            (HOME / "ended-burst").touch()
+            phrase = "Both workers started."
+        else:
+            # The runner must not inherit the owner's cross-thread view.
+            denied = call("tools/call", name="pons_chat_threads", arguments={"op": "list"})
+            assert denied["isError"]
+            snap = thread(op="snapshot")
+            assert snap["checkout"] == "git_marker_present"
+            assert snap["worker_status"] == "unknown" and "CHECK_A" not in str(snap)
+            size = len(json.dumps(snap).encode())
+            assert size <= 1024
+            (HOME / "snapshot-size").write_text(str(size))
+            phrase = "The checkout is present."
+        send("stream_event", event=dict(type="content_block_start", index=0,
+                                        content_block=dict(type="text", text="")))
+        send("stream_event", event=dict(type="content_block_delta", index=0,
+                                        delta=dict(type="text_delta", text=phrase)))
+        time.sleep(.65)
+        send("assistant", message={"role": "assistant", "content": [{"type": "text", "text": phrase}]})
+        send("result", subtype="success", is_error=False, result=phrase,
+             usage={"input_tokens": 1, "output_tokens": 1})
+
+
+if __name__ == "__main__":
+    assert (HOME / "conversation-fixture").is_file()
+    try:
+        if "--version" in sys.argv:
+            print("2.1.0")
+        elif sys.argv[1:2] == ["login"]:
+            print("Logged in using ChatGPT")
+        elif os.environ.get("PONS_LANE"):
+            worker(os.environ["PONS_LANE"])
+        else:
+            session_id = sys.argv[sys.argv.index("--session-id") + 1]
+            config = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])
+            for line in sys.stdin:
+                turn(line, session_id, config["mcpServers"]["pons"])
+    except Exception:
+        (HOME / "errors").write_text(traceback.format_exc())
+        raise
