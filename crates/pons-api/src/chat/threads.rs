@@ -461,6 +461,26 @@ fn checkout_origin(root: &Path) -> Option<String> {
     pons_engine::github_origin(&config).map(|slug| origin_key(&slug))
 }
 
+// Recheck explicit picker replies before either creating or sending.
+// The registry and the selected checkout can change while the picker is open.
+fn check_named_checkout(
+    path: &str,
+    name: &str,
+    authorized: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
+    if !authorized(path)
+        || registered(path)? != path
+        || !registry::list()
+            .map_err(|_| "cannot read repository registry")?
+            .iter()
+            .any(|r| r.path == path && r.name.eq_ignore_ascii_case(name))
+        || !has_checkout_marker(Path::new(path))
+    {
+        return Err("The selected checkout is unavailable or no longer matches.".into());
+    }
+    Ok(())
+}
+
 // Only a direct instruction can associate an authorized checkout.
 // A qualified display name alone never proves repository ownership.
 fn work_target(
@@ -798,7 +818,15 @@ pub fn dispatch(
             return Err("repository permission required".into());
         }
         let text = message.as_deref().unwrap_or("").trim();
-        let repo = work_target(text, repo.as_deref(), authorized)?.or(repo);
+        let repo = if let (Some(path), Some(name)) = (
+            repo.as_deref(),
+            requested_target(text).filter(|name| !name.contains('/')),
+        ) {
+            check_named_checkout(path, name, authorized)?;
+            repo
+        } else {
+            work_target(text, repo.as_deref(), authorized)?.or(repo)
+        };
         let title = automatic_title(text);
         let record = Record {
             github_target: repo.as_ref().and_then(|_| requested_origin(text)),
@@ -1087,18 +1115,7 @@ pub fn dispatch(
                     let name = requested_target(text)
                         .filter(|name| !name.contains('/'))
                         .ok_or("Expected a named project request.")?;
-                    if !authorized(path)
-                        || registered(path)? != path
-                        || !registry::list()
-                            .map_err(|_| "cannot read repository registry")?
-                            .iter()
-                            .any(|r| r.path == path && r.name.eq_ignore_ascii_case(name))
-                        || !has_checkout_marker(Path::new(path))
-                    {
-                        return Err(
-                            "The selected checkout is unavailable or no longer matches.".into()
-                        );
-                    }
+                    check_named_checkout(path, name, authorized)?;
                     Some(path.to_owned())
                 } else {
                     work_target(text, record.thread.repo.as_deref(), authorized)?
@@ -2334,6 +2351,21 @@ mod tests {
                 .unwrap_err()
                 .contains("Multiple repositories")
         );
+        let handoff = |path: &str, text: &str| {
+            serve(Operation::Create {
+                request_id: new_session_id(),
+                message: Some(text.to_owned()),
+                repo: Some(path.to_owned()),
+            })
+        };
+        let before = serve(Operation::List {}).unwrap();
+        assert!(handoff(&offline, msg).unwrap_err().contains("unavailable"));
+        assert!(
+            handoff(&path, "Work on Another")
+                .unwrap_err()
+                .contains("no longer matches")
+        );
+        assert_eq!(serve(Operation::List {}).unwrap(), before);
         assert!(submit(Some(&offline), msg, true).is_err());
         assert!(submit(Some(&path), msg, false).is_err());
         assert!(submit(Some(&path), "Work on other/UniqueFixture", true).is_err());

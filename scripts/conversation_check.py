@@ -358,6 +358,13 @@ def first_use(home, client, thread, until):
     assert client(action)["error"].startswith("Multiple repositories match.")
     assert {r["thread_id"] for r in thread("list")} == before
     action["repo"] = str(home / "south/Atlas")
+    marker = Path(action["repo"]) / ".git"
+    marker.rename(marker.with_name("offline"))
+    try:
+        assert "unavailable" in client(action).get("error", ""), "accepted offline handoff"
+        assert {r["thread_id"] for r in thread("list")} == before
+    finally:
+        marker.with_name("offline").rename(marker)
     child = client(action)["result"]
     assert client(action)["result"]["thread_id"] == child["thread_id"]
     chosen = delivered(child, action["message"], action["repo"])
