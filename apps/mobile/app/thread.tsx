@@ -1,3 +1,4 @@
+import { workerReadWindow } from "../../../packages/pons-client/src/workerNotice.ts";
 import { Decisions } from "../components/Decisions";
 import type { DecisionChoice, ChatStatus, ChatThread, ChatThreads, ThreadApproval, RepoEntry } from "@pons/client";
 import { Stack, useLocalSearchParams } from "expo-router";
@@ -37,11 +38,12 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
   const { transfer, chooser, changeCheckout, directPicker } = useHandoff(memory);
   // Repository events may belong to a different chat on the same project.
   // Follow only this thread's cursor and publish metadata with its log.
-  const chat = useFollowChat<ChatStatus & { thread: ChatThread; requests?: ThreadApproval[] }>(id, async since => {
+  const [workerRead] = useState(workerReadWindow);
+  const chat = useFollowChat<ChatStatus & { thread: ChatThread; requests?: ThreadApproval[]; pendingResult: boolean }>(id, async since => {
     const { thread, log } = await api.open(id, since);
     const waiting = log.status.approvals?.some(a => a.status === "pending")
       ? await api.waiting(id).catch(() => null) : null;
-    return { entries: log.entries, status: { ...log.status, thread, requests: waiting?.approvals } };
+    return { entries: log.entries, status: { ...log.status, thread, pendingResult: workerRead(log.status), requests: waiting?.approvals } };
   }, null, threadPollMs);
   const thread = chat.status?.thread;
   useReadPosition(thread ? memory : undefined, chat.entries.at(-1)?.seq);

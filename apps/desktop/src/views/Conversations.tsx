@@ -1,3 +1,4 @@
+import { workerReadWindow } from "../../../../packages/pons-client/src/workerNotice.ts";
 import { separateCheckout } from "../../../../packages/pons-client/src/newBrief.ts";
 import { archiveLabel, earlierWork } from "../../../../packages/pons-client/src/earlierWork.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -166,12 +167,15 @@ export function ConversationView({ thread, repos, reload, go }: {
   }, []);
   const source = useMemo<ChatSource>(() => {
     const poll = threadPolling();
+    const workerRead = workerReadWindow();
+    let pendingResult = false;
     const timings = threadTimings();
     let active = !!thread.running;
     const read = async (since?: number) => {
       const next = await api.threadOpen(id, since);
       if (next.thread.thread_id !== id) throw new Error("Unexpected conversation. Reopen the chat.");
       if (alive.current) timings.received(next.log.entries, previewTurn(next.log.status));
+      pendingResult = workerRead(next.log.status);
       active = next.log.status.running || next.log.status.queued > 0;
       return next.log;
     };
@@ -184,7 +188,7 @@ export function ConversationView({ thread, repos, reload, go }: {
       committed: timings.committed,
       open: () => read(),
       log: async ({ since }) => {
-        await poll.wait(active);
+        await poll.wait(active, pendingResult);
         if (!alive.current) throw new Error("Conversation closed");
         return read(since);
       },

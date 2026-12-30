@@ -58,3 +58,24 @@ export function groupWorkerReturns<T extends Entry>(entries: T[]): T[] {
   }
   return rows ?? entries;
 }
+
+// One budget per selected conversation. A pending receipt is not proof
+// that a process is alive. Back off if a result cannot be delivered.
+export function workerReadWindow() {
+  let reads = 0;
+  return (status: {
+    worker_result_pending?: boolean;
+    running: boolean;
+    queued: number;
+    approvals?: { status: string }[];
+  }) => {
+    if (!status.worker_result_pending) {
+      reads = 0;
+      return false;
+    }
+    if (status.running || status.queued || status.approvals?.some(a => a.status === "pending")) return false;
+    if (reads >= 30) return false;
+    reads++;
+    return true;
+  };
+}

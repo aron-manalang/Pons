@@ -135,3 +135,30 @@ test('a preview keeps its slot when saved, including later prose in the same tur
   assert.notEqual(live(8), replyKeys('b')(8));
   assert.equal(live(undefined, 53), 53);
 });
+
+test('pending worker reads are bounded and never consume the early send burst', async (t) => {
+  const { workerReadWindow } = await import('../../../packages/pons-client/src/workerNotice.ts');
+  const read = workerReadWindow();
+  const status = { running: false, queued: 0, worker_result_pending: true };
+  assert.equal(read({ ...status, running: true }), false);
+  assert.equal(read({ ...status, queued: 1 }), false);
+  assert.equal(read({ ...status, approvals: [{ status: 'pending' }] }), false);
+  for (let i = 0; i < 30; i++) assert.equal(read(status), true);
+  assert.equal(read(status), false);
+  assert.equal(workerReadWindow()(status), true);
+  assert.equal(read({ running: false, queued: 0 }), false);
+  assert.equal(read(status), true);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const poll = threadPolling();
+  poll.wake();
+  await poll.wait(true);
+  for (const [active, waiting, ms] of [[false, true, 400], [true, false, 55], [false, false, 2500]]) {
+    let ready = false;
+    const done = poll.wait(active, waiting).then(() => { ready = true; });
+    t.mock.timers.tick(ms - 1);
+    await Promise.resolve();
+    assert.equal(ready, false);
+    t.mock.timers.tick(1);
+    await done;
+  }
+});

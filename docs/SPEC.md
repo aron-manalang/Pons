@@ -2466,6 +2466,15 @@ boundary, cancellation or disconnect from the provider. Only completed
 items enter history. Reopening a running chat reads the latest prefix
 without replaying individual deltas.
 
+A conversation awaiting delivery of a worker result sets
+`worker_result_pending` in chat status. This comes from the same stored
+receipts used for delivery. It conveys no worker identity or permission
+and does not mark the provider as running. In a selected desktop or
+focused phone thread with no active turn, queue or pending approval,
+clients use up to 30 intervals of 400 ms while this hint is present.
+Clearing the hint restores the ordinary cadence and resets the budget.
+Missing hints from older hosts leave the original cadence unchanged.
+
 A focused independent phone conversation reads updates every 350 ms
 while a turn runs. Idle chats, pending approvals and failed reads use
 the 1500 ms interval. Reads remain serialized and polling stops on blur.

@@ -55,3 +55,11 @@ test("fast phone reads only during active generation, restoring idle timing afte
   assert.equal(threadPollMs({ running: true, approvals: [{ status: "pending" }] }), 1500);
   assert.equal(threadPollMs({ running: true, approvals: [{ status: "approved" }] }), 350);
 });
+
+test("worker delivery waits respect phone approvals and the idle fallback", () => {
+  const status = { running: false, pendingResult: true };
+  assert.equal(threadPollMs(status), 400);
+  assert.equal(threadPollMs({ ...status, running: true }), 350);
+  assert.equal(threadPollMs({ ...status, approvals: [{ status: "pending" }] }), 1500);
+  assert.equal(threadPollMs({ ...status, pendingResult: false }), 1500);
+});

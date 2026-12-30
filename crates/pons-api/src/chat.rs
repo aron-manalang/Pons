@@ -580,6 +580,9 @@ pub enum ChatEntryKind {
 /// `pons chat status`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatStatus {
+    /// A receipt still awaits delivery. Not evidence of a running process.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub worker_result_pending: bool,
     /// Local progress facts for running and delegated work (L159).
     #[serde(default)]
     pub progress: Vec<progress::Progress>,
@@ -1053,6 +1056,8 @@ fn status_of(state: &ChatState) -> ChatStatus {
         || !background_tasks.is_empty()
         || !foreground_tasks.is_empty();
     let mut status = ChatStatus {
+        worker_result_pending: state.worker_receipts.iter().any(|r| !r.delivered)
+            && threads::workspace(Path::new(&state.repo)),
         history_only: false,
         progress,
         backend: state.backend,

@@ -1480,6 +1480,8 @@ export interface ConnectorRequest {
 }
 
 export interface ChatStatus {
+  /** Awaiting delivery to this conversation, independent of the provider turn. */
+  worker_result_pending?: boolean;
   /** Settled earlier history, without outstanding owner controls. */
   history_only?: boolean;
   /** Replaceable in-progress prose, never part of history. */

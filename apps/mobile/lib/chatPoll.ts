@@ -44,7 +44,9 @@ export function chatPoll<T>(
 // while text can arrive, but keep owner waits and retries inexpensive.
 export function threadPollMs(status: {
   running: boolean;
+  pendingResult?: boolean;
   approvals?: { status: string }[];
 } | null): number {
-  return status?.running && !status.approvals?.some(a => a.status === "pending") ? 350 : 1500;
+  if (!status || status.approvals?.some(a => a.status === "pending")) return 1500;
+  return status.running ? 350 : status.pendingResult ? 400 : 1500;
 }

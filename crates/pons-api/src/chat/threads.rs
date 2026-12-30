@@ -1226,7 +1226,7 @@ pub fn dispatch(
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct WorkerReceipt {
     #[serde(default = "legacy_receipt")]
-    delivered: bool,
+    pub(super) delivered: bool,
     lane: String,
     identity: String,
 }

@@ -14,14 +14,14 @@ export function threadPolling() {
       if (resume) resume();
       else pending = true;
     },
-    async wait(active: boolean) {
+    async wait(active: boolean, pendingResult = false) {
       if (pending) {
         pending = false;
         return;
       }
       // Bound the extra reads to the start of a send. Do not speed up idle
       // checks or keep hitting a busy daemon at the initial rate.
-      const delay = active ? initial[attempt++] ?? 400 : 2500;
+      const delay = active ? initial[attempt++] ?? 400 : pendingResult ? 400 : 2500;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(done, delay);
         function done() {

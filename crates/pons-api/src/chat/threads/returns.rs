@@ -425,6 +425,18 @@ mod tests {
             Ok(())
         })
         .unwrap();
+        let pending = |thread_id: &str| {
+            let view = serve(Operation::Open {
+                thread_id: thread_id.into(),
+                since: None,
+            })
+            .unwrap();
+            let status = &view["log"]["status"];
+            assert_eq!(status["running"], false);
+            status.get("worker_result_pending").cloned()
+        };
+        assert_eq!(pending(&first), Some(json!(true)));
+        assert_eq!(pending(&other), None);
         let entries = |thread_id: &str| {
             serve(Operation::Open {
                 thread_id: thread_id.into(),
@@ -468,6 +480,7 @@ mod tests {
         scheduler.poll_if_exited();
         assert!(!scheduler.watching_exits());
         assert!(entries(&first).contains("verified answer"));
+        assert_eq!(pending(&first), None);
         fs::remove_file(marker).unwrap();
         agents::save_run(&run).unwrap();
         for _ in 0..2 {
