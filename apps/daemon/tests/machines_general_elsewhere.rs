@@ -38,6 +38,8 @@ fn equip(m: &mut Machine) {
     m.env = [
         ("PATH", path.as_str()),
         ("FAKE_OUT", out.to_str().unwrap()),
+        ("FAKE_SLOW_SECS", "0"),
+        ("FAKE_STEP_SECS", "0.01"),
         ("PONS_CHAT_EVENT_BATCH_MS", "200"),
         ("PONS_NOTIFY_INTERVAL_MS", "200"),
         ("PONS_GENERAL_FOLLOW_MS", "200"),
@@ -73,6 +75,33 @@ async fn eventually(what: &str, mut done: impl AsyncFnMut() -> bool) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("timed out waiting for {what}");
+}
+
+async fn hold_read_turn(m: &Machine) {
+    eventually("previous turn to settle", async || {
+        there(m, GENERAL, "chat_status", Value::Null).await["running"] == false
+    })
+    .await;
+    std::fs::write(m.dir.join("fake-out/hold-turn"), "").unwrap();
+    there(
+        m,
+        GENERAL,
+        "chat_send",
+        json!({"text":"SLOW read the other project"}),
+    )
+    .await;
+    eventually("read turn to start", async || {
+        there(m, GENERAL, "chat_status", Value::Null).await["running"] == true
+    })
+    .await;
+}
+
+async fn end_read_turn(m: &Machine) {
+    std::fs::remove_file(m.dir.join("fake-out/hold-turn")).unwrap();
+    eventually("read turn to end", async || {
+        there(m, GENERAL, "chat_status", Value::Null).await["running"] == false
+    })
+    .await;
 }
 
 /// The mini's General's transcript.
@@ -132,6 +161,8 @@ enum Fake {
         status: Value,
         delay: Duration,
         got: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        reading: std::sync::Arc<tokio::sync::Notify>,
+        release: std::sync::Arc<tokio::sync::Notify>,
     },
 }
 
@@ -175,9 +206,22 @@ async fn fake_ponsd(port: u16, project: &str, fake: Fake) -> tokio::task::JoinHa
                     ("/v1/peers/exclusions", _) => json!({"node": "nBook", "claims": [],
                         "general": {"first_used": null, "home": null, "directed": directed}}),
                     ("/v1/op/repos", _) => json!({"result": repos}),
-                    ("/v1/rpc", Fake::Slow { status, delay, got })
-                        if body["method"] == "chat_send" =>
-                    {
+                    (
+                        "/v1/rpc",
+                        Fake::Slow {
+                            reading, release, ..
+                        },
+                    ) if body["method"] == "chat_status" => {
+                        reading.notify_one();
+                        release.notified().await;
+                        json!({"result":{"marker":"prior turn only"}})
+                    }
+                    (
+                        "/v1/rpc",
+                        Fake::Slow {
+                            status, delay, got, ..
+                        },
+                    ) if body["method"] == "chat_send" => {
                         got.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         tokio::time::sleep(*delay).await;
                         let id = sent.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -251,6 +295,19 @@ async fn general_directs_a_project_on_another_machine() {
     // General is used on the mini first, so it lives there.
     mini.start(&net, 200).await;
     book.start(&net, 200).await;
+    let read = |request: Value| json!({"repo": reference, "request": request});
+    for method in ["chat_status", "chat_log"] {
+        let e = try_there(
+            &mini,
+            GENERAL,
+            "general_remote",
+            read(json!({"method":method})),
+        )
+        .await
+        .unwrap_err();
+        assert!(e.contains("active General turn"), "{e}");
+    }
+    assert!(!mini.home().join("general").exists());
     there(&mini, GENERAL, "chat_send", json!({"text": "hello"})).await;
     wait_for("both to settle on the mini", || {
         lives_on(&mini, "nMini") && lives_on(&book, "nMini")
@@ -362,7 +419,7 @@ async fn general_directs_a_project_on_another_machine() {
     assert!(e.contains("only the general chat or a person"), "{e}");
 
     // Reading its chat: the log and the status, nothing else.
-    let read = |request: Value| json!({"repo": reference, "request": request});
+    hold_read_turn(&mini).await;
     let log = there(
         &mini,
         GENERAL,
@@ -401,6 +458,8 @@ async fn general_directs_a_project_on_another_machine() {
         .unwrap_err();
         assert!(e.contains("only reads"), "{method}: {e}");
     }
+
+    end_read_turn(&mini).await;
 
     // Watching it: what it asks the owner reaches General, named as the
     // owner's to answer.
@@ -524,6 +583,7 @@ async fn general_directs_a_project_on_another_machine() {
     .await
     .unwrap_err();
     assert_eq!(e, "macbook is offline");
+    hold_read_turn(&mini).await;
     let e = try_there(
         &mini,
         GENERAL,
@@ -532,6 +592,7 @@ async fn general_directs_a_project_on_another_machine() {
     )
     .await
     .unwrap_err();
+    end_read_turn(&mini).await;
     assert_eq!(e, "macbook is offline");
     let e = try_there(
         &mini,
@@ -585,6 +646,8 @@ async fn general_directs_a_project_on_another_machine() {
     // A message whose sending takes a while, and General's session reset
     // meanwhile (L112): its answer isn't the new session's to wait for.
     let got = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let reading = std::sync::Arc::new(tokio::sync::Notify::new());
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
     let slow = fake_ponsd(
         book.port,
         &project,
@@ -592,6 +655,8 @@ async fn general_directs_a_project_on_another_machine() {
             status: book_status,
             delay: Duration::from_secs(3),
             got: got.clone(),
+            reading: reading.clone(),
+            release: release.clone(),
         },
     )
     .await;
@@ -600,6 +665,25 @@ async fn general_directs_a_project_on_another_machine() {
         b["state"] == "connected" && b["version"] == "0.2.99"
     })
     .await;
+    // A reply that arrives in another live turn of the same session is stale.
+    hold_read_turn(&mini).await;
+    let pending = try_there(
+        &mini,
+        GENERAL,
+        "general_remote",
+        read(json!({"method":"chat_status"})),
+    );
+    let (late, ()) = tokio::join!(pending, async {
+        tokio::time::timeout(Duration::from_secs(10), reading.notified())
+            .await
+            .unwrap();
+        end_read_turn(&mini).await;
+        hold_read_turn(&mini).await;
+        release.notify_one();
+    });
+    assert!(late.unwrap_err().contains("General turn changed"));
+    end_read_turn(&mini).await;
+
     let person = |text: &str| json!({"repo": reference, "text": text, "from": "human:me"});
     let first = there(&mini, GENERAL, "general_send", person("first")).await;
     assert!(

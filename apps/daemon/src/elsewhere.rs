@@ -71,8 +71,22 @@ fn to_json<T: serde::Serialize>(value: T) -> Result<Value, String> {
 }
 
 async fn read(reference: &str, request: &Value) -> Result<Value, String> {
-    let e = blocking_target(reference).await?;
-    elsewhere::read(&e, request).await
+    // This socket operation is specific to the legacy General runner.
+    // Background watches and pending replies use follow(), independently.
+    let current = || tokio::task::spawn_blocking(general::overview_turn);
+    let turn = current()
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or("Reading a remote project requires an active General turn.")?;
+    let result = async {
+        let e = blocking_target(reference).await?;
+        elsewhere::read(&e, request).await
+    }
+    .await;
+    if current().await.map_err(|e| e.to_string())? != Some(turn) {
+        return Err("The General turn changed during the remote read.".into());
+    }
+    result
 }
 
 async fn blocking_target(reference: &str) -> Result<elsewhere::Elsewhere, String> {

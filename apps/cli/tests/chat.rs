@@ -2489,10 +2489,16 @@ fn only_the_general_chat_names_another_machines_project() {
         }
     }
 
-    // The general chat's own server passes it on; without ponsd on General's
-    // computer nothing goes out.
+    // An idle General server must refuse peer reads before daemon dispatch.
     let (mut child, mut mcp) = start_mcp(&env, &[("PONS_CHAT", &workspace)]);
-    for (tool, args) in &calls[..3] {
+    for (tool, args) in &calls[..2] {
+        let (err, text) = mcp.call_tool(tool, args.clone());
+        assert!(
+            err && text.contains("active General turn"),
+            "{tool}: {text}"
+        );
+    }
+    for (tool, args) in &calls[2..3] {
         let (is_error, text) = mcp.call_tool(tool, args.clone());
         assert!(is_error, "{tool}: {text}");
         assert!(text.contains("background service"), "{tool}: {text}");
@@ -3734,6 +3740,10 @@ fn an_active_general_watch_stays_agent_authored() {
             ("PONS_ACTOR", "human:owner"),
         ],
     );
+    for tool in ["pons_chat_log", "pons_chat_status"] {
+        let (err, text) = mcp.call_tool(tool, json!({"repo":"@machine:nOther:/somewhere/project"}));
+        assert!(err && text.contains("background service"), "{tool}: {text}");
+    }
     let request = json!({"repos":[env.root], "instructions":"report failures"});
     let (err, text) = mcp.call_tool("pons_general_watch", request.clone());
     assert!(!err, "{text}");

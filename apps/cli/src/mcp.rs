@@ -4861,7 +4861,15 @@ a human's click; refused for chats and agents."
             repo: repo.to_owned(),
             request,
         };
-        Some(self.run(Self::general_repo(), remote).await)
+        let access = match crate::GeneralRead::begin() {
+            Ok(access) => access,
+            Err(error) => return Some(Self::reply::<()>(Err(error))),
+        };
+        let result = self.run(Self::general_repo(), remote).await;
+        Some(match access.verify() {
+            Ok(()) => result,
+            Err(error) => Self::reply::<()>(Err(error)),
+        })
     }
 
     #[tool(

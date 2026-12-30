@@ -8946,7 +8946,7 @@ impl GeneralRead {
             return Ok(Self(Some(turn)));
         }
         Err(
-            "Only the owner or an active General turn can read the global overview and watches."
+            "Only the owner or an active General turn can read the global overview, watches or remote project chats."
                 .into(),
         )
     }

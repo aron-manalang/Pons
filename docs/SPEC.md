@@ -8889,6 +8889,12 @@ workspace before dispatch and the same session and turn before returning
 results, including after peer reads. A watch alone grants no overview
 access to an idle runner. Historical transcripts remain readable.
 
+For the legacy General-only remote project log and status route, both
+MCP and the host daemon require a live General turn before looking up
+the peer. Discard the reply if the session or turn changed during the
+read. This restriction also applies on the local daemon socket. Existing
+watch delivery, pending replies and paired owner reads use separate routes.
+
 A runner can add or remove a legacy watch only during an active General
 turn. This includes stopping by ID, by project or all at once. An idle
 runner cannot remove a watch left running across daemon restart. Stopping
