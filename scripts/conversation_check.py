@@ -379,6 +379,9 @@ def first_use(home, client, thread, until):
     marker = home / "north/Atlas/.git"
     marker.rename(marker.with_name("offline"))
     try:
+        probe = thread("checkout_probe", message=send["message"])
+        assert probe["unavailable"] == 1 and probe["paths"] == [action["repo"]]
+        assert client(dict(op="checkout_probe", selector=probe["selector"]))["result"] == probe
         assert client(dict(send, repo=north))["error"]
         waiting = thread("open", thread_id=direct)
         assert waiting["thread"].get("repo") is None
@@ -392,6 +395,11 @@ def first_use(home, client, thread, until):
     for path in (north, action["repo"]):
         (Path(path) / ".git/config").write_text(origin)
     send["message"] = "Work on team/Atlas. FIRST_USE Direct send"
+    report = thread("checkout_probe", message=send["message"])
+    query = dict(op="checkout_probe", selector=report["selector"])
+    assert report["paths"] == sorted([north, action["repo"]]) and report["unavailable"] == 0
+    assert "FIRST_USE" not in str(query) and "Atlas" not in str(query)
+    assert client(query)["result"] == report
     lookup = dict(op="origin_choices", message=send["message"])
     assert client(send)["error"].startswith("Multiple repositories match.")
     assert thread(**lookup) == client(lookup)["result"] == sorted([north, action["repo"]])
@@ -399,6 +407,7 @@ def first_use(home, client, thread, until):
     config = marker / "config"
     config.write_text(origin.replace("/team/", "/another/"))
     assert thread(**lookup) == client(lookup)["result"] == [action["repo"]]
+    assert client(query)["result"] == dict(report, paths=[action["repo"]])
     assert client(selected)["error"]
     assert not thread("open", thread_id=direct)["log"]["entries"]
     config.write_text(origin)

@@ -1,6 +1,7 @@
 //! Owner conversation catalog. Paired devices also need per-project access.
 //! Repository association is metadata, never the storage key or a permission.
 use super::*;
+mod checkout;
 mod dispatch;
 mod proposal;
 pub(super) use dispatch::{delegate, project_check};
@@ -30,6 +31,10 @@ pub enum Operation {
     // An empty struct rejects extra targets that a unit variant would ignore.
     List {},
     InboxCatalog {},
+    CheckoutProbe {
+        message: Option<String>,
+        selector: Option<String>,
+    },
     OriginChoices {
         message: String,
     },
@@ -701,6 +706,10 @@ pub fn dispatch(
     authorized: &dyn Fn(&str) -> bool,
 ) -> Result<Value, String> {
     // Read only authorized local metadata. No catalog reconciliation or binding.
+    if let Operation::CheckoutProbe { message, selector } = &op {
+        inbox::require_owner(actor)?;
+        return checkout::probe(message.as_deref(), selector.as_deref(), authorized);
+    }
     if let Operation::OriginChoices { message } = &op {
         inbox::require_owner(actor)?;
         let name = requested_target(message.trim())
@@ -2250,6 +2259,15 @@ mod tests {
             assert_eq!(work_target(msg, None, &|p| p == other).unwrap(), None);
         }
         let msg = "Work on alpha/Fixture98";
+        let probe = Operation::CheckoutProbe {
+            message: Some(msg.into()),
+            selector: None,
+        };
+        let seen = serve(probe.clone()).unwrap();
+        assert_eq!(seen["paths"], json!([first]));
+        let filtered = dispatch(probe, None, None, &|p| p == other).unwrap();
+        assert_eq!(filtered["paths"], json!([]));
+        assert_eq!(filtered["unavailable"], 0);
         let choices = Operation::OriginChoices {
             message: msg.into(),
         };

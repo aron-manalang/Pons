@@ -2773,6 +2773,24 @@ exactly four provider sessions, reported
 separately as `first_use_turns`. The source retains its own checkout and
 receives no message or reply from either new conversation.
 
+For an owner comparing checkouts on specific paired hosts, use
+`pons_chat_threads` with `op=checkout_probe` and the original `message`
+locally. Send only the returned `selector` with the same operation to
+each authorized host. Its versioned fingerprints cover a display name
+or the GitHub origin and its possible display names. They omit the task
+and may be guessable. Treat selectors as project metadata. This operation
+never contacts another machine, creates a chat or reads a transcript.
+
+Keep the host identity from the authenticated connection alongside each
+returned path. Even identical paths on two hosts represent separate
+choices. Each host reports up to 32 distinct matching registered paths
+and counts unavailable matching registrations separately. A wrong GitHub
+origin never counts as a match. An unavailable registration, an offline
+host or a failed lookup leaves discovery incomplete. Do not default to a
+different checkout. Ask the owner to resolve ambiguity and verify the
+chosen path again on that host with the original brief. Discovery cannot
+grant access, prove credentials or authorize execution.
+
 For the native check, use an isolated WebKit profile and a disposable
 daemon with synthetic providers. Leave the setup offer untouched, click
 New Chat and press Enter to send “Plan a garden”. Check focus and the
