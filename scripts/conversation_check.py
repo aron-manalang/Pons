@@ -15,20 +15,41 @@ import tempfile
 import time
 
 
+def request(connection, token, operation):
+    body = dict(id=1, repo="", method="chat_threads", params=dict(operation=operation))
+    connection.request("POST", "/v1/rpc", json.dumps(body),
+                       {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    response = connection.getresponse()
+    assert response.status == 200, response.status
+    return json.loads(response.read())
+
+
 def paired(port, token, operation):
     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
     try:
-        body = dict(id=1, repo="", method="chat_threads", params=dict(operation=operation))
-        connection.request("POST", "/v1/rpc", json.dumps(body),
-                           {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
-        response = connection.getresponse()
-        assert response.status == 200, response.status
-        return json.loads(response.read())
+        return request(connection, token, operation)
     finally:
         connection.close()
 
 
-def exercise(home, mcp, client, replay):
+def observe_preview(client, operation, phrase):
+    """Run on the client so its clock spans only the owner RPCs and polling."""
+    start = time.monotonic()
+    sent = client(operation)
+    ack = time.monotonic()
+    assert "result" in sent, sent
+    polls = 0
+    while time.monotonic() - ack < 15:
+        polls += 1
+        view = client(dict(op="open", thread_id=operation["thread_id"]))["result"]["log"]
+        if view["status"].get("prose_preview", {}).get("text") == phrase:
+            return dict(ack_ms=round((ack - start) * 1000, 1),
+                        preview_ms=round((time.monotonic() - start) * 1000, 1), polls=polls)
+        time.sleep(.015)
+    raise TimeoutError("missing streamed preview")
+
+
+def exercise(home, mcp, client, replay, observe):
     def until(predicate):
         end = time.monotonic() + 15
         while time.monotonic() < end:
@@ -103,16 +124,12 @@ def exercise(home, mcp, client, replay):
         question = "CHECK_B Is it still there?" if follow_up else "CHECK_B Is my checkout present?"
         phrase = "The checkout is still present." if follow_up else "The checkout is present."
         start = time.monotonic()
-        sent = client(dict(op="send", thread_id=t, request_id=phase, message=question))
-        ack = time.monotonic()
-        assert "result" in sent, sent
-        until(lambda: log(t)["status"].get("prose_preview", {}).get("text") == phrase)
-        preview = time.monotonic()
+        observed = observe(dict(op="send", thread_id=t, request_id=phase, message=question), phrase)
+        elapsed = round((time.monotonic() - start) * 1000, 1)
         timing = json.loads(sample.read_text())
         assert timing["clock"] == "host" and timing["stage"] == "live_stdin"
         assert timing["event_queue_ms"] is None and timing["owner_queue_ms"] >= 0
-        return dict(ack_ms=round((ack - start) * 1000, 1),
-                    preview_ms=round((preview - start) * 1000, 1),
+        return dict(**observed, controller_preview_ms=elapsed,
                     host_owner_queue_ms=timing["owner_queue_ms"],
                     host_write_us=timing["write_us"], host_snapshot_us=int(tool.read_text())), start
 
@@ -151,9 +168,8 @@ def exercise(home, mcp, client, replay):
     assert not log(c)["entries"] and not workers(c)
     casual_start = time.monotonic()
     question = "CHECK_C Suggest a caffeine-free drink."
-    assert "result" in client(dict(op="send", thread_id=c, request_id="c1", message=question))
-    until(lambda: log(c)["status"].get("prose_preview", {}).get("text") == "Try mint tea.")
-    casual_preview = time.monotonic()
+    drink = observe(dict(op="send", thread_id=c, request_id="c1", message=question), "Try mint tea.")
+    casual_elapsed = round((time.monotonic() - casual_start) * 1000, 1)
     assert not (home / "ended-burst").exists(), "unlinked chat waited for project activity"
     samples["parallel"] = finish(b, parallel)
     samples["parallel_follow_up"] = finish(b, probe(b, "parallel-follow", True))
@@ -233,7 +249,7 @@ def exercise(home, mcp, client, replay):
                           complete_ms=timings["complete_ms"], status_samples=samples,
                           release_to_results_ms=release_to_results_ms,
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
-                          casual_preview_ms=round((casual_preview - casual_start) * 1000, 1),
+                          casual_preview_ms=drink["preview_ms"], casual_controller_ms=casual_elapsed,
                           turns=7, decision_turns=3, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 
 
@@ -348,7 +364,7 @@ def first_use(home, client, thread, until):
     return len(sessions)
 
 
-def run(home, binaries, transport=paired, *, replay=None):
+def run(home, binaries, transport=paired, *, replay=None, observer=None):
     root = home / "repo"
     root.mkdir()
     tools = home / "bin"
@@ -407,7 +423,15 @@ def run(home, binaries, transport=paired, *, replay=None):
         with subprocess.Popen([pons, "mcp"], env=env, cwd=root, text=True,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as mcp:
             try:
-                exercise(home, mcp, lambda op: transport(port, token, op), replay)
+                def client(op):
+                    return transport(port, token, op)
+
+                def observe(op, phrase):
+                    if observer is not None:
+                        return observer(port, token, op, phrase)
+                    return observe_preview(client, op, phrase)
+
+                exercise(home, mcp, client, replay, observe)
             finally:
                 (home / "release").touch()
                 mcp.stdin.close()

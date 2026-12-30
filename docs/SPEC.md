@@ -2711,8 +2711,14 @@ approval receipts presented in the wrong conversation and a runner request
 to list other chats. It verifies a bounded status response, a streamed
 preview before the event burst ends, two distinct results delivered once
 to their originating chat and no extra orchestration turns. The emitted
-timings are elapsed milliseconds from submission through acknowledgement,
-first observed daemon preview and completion. The fixture adds a 650 ms
+timings separate two clocks. For a paired run the optional observer runs
+`observe_preview` on the client, submitting once and polling for the
+expected streamed text there. It returns elapsed milliseconds to receipt
+and preview, plus the poll count. The controller independently measures
+`controller_preview_ms`, `casual_controller_ms` and `complete_ms`,
+including coordination with the client. Both previews must reach the
+controller before the burst ends. No timestamps cross devices. The
+default loopback run measures both intervals on the same machine. The fixture adds a 650 ms
 delay before the final answer. `release_to_results_ms` measures from
 releasing the workers to observing both results in the originating chat,
 including worker shutdown, delivery and polling. These timings exclude
