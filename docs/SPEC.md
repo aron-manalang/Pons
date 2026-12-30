@@ -8776,7 +8776,10 @@ returns created=false. A fresh profile gets an empty history. Settled history
 cannot invoke or enumerate MCP connections. Existing watches and outstanding
 work use the original identity. Explicit legacy writes remain compatible.
 
-A runner can add a legacy watch only during an active General turn.
+A runner can add or remove a legacy watch only during an active General
+turn. This includes stopping by ID, by project or all at once. An idle
+runner cannot remove a watch left running across daemon restart. Stopping
+watches on a fresh profile leaves the General workspace absent.
 A project chat, lane, or agent name alone cannot start one. The CLI
 and MCP derive the actor from the launch environment even when it
 claims a human identity. The host checks the session, turn and operation

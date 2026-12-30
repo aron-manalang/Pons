@@ -1248,6 +1248,7 @@ impl Remote {
             | Request::ChatRun { by, .. }
             | Request::ChatMode { by, .. }
             | Request::GeneralWatch { by, .. }
+            | Request::GeneralUnwatch { by, .. }
             | Request::ChatThreads { operation: pons_api::chat::threads::Operation::ResolveDecision { by, .. } }
             | Request::ChatDecisionDismiss { by, .. }
             | Request::ChatDecisionAdd { by, .. }

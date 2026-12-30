@@ -355,12 +355,35 @@ fn person() -> String {
     pons_core::Actor::human(pons_platform::user_name()).to_string()
 }
 
-/// An existing watch or pending reply does not authorize a dormant
-/// runner to extend its reach. Bind resolution to the current live turn.
-fn watch_turn(
+type WatchTurn = (String, u64, Option<String>);
+
+fn watch_caller(root: &Path, by: &str) -> Result<Option<WatchTurn>, String> {
+    let caller = by.parse::<pons_core::Actor>().map_err(|e| e.to_string())?;
+    Ok(if caller.kind == pons_core::ActorKind::Human {
+        None
+    } else if caller.name == GENERAL_AGENT && root.is_dir() {
+        Some(watch_turn(root, &read_state(&chat_dir(root), root))?)
+    } else {
+        return Err("Only the owner or an active General turn can change watches.".into());
+    })
+}
+
+fn recheck_watch(
     root: &Path,
     state: &super::ChatState,
-) -> Result<(String, u64, Option<String>), String> {
+    turn: Option<WatchTurn>,
+) -> Result<(), String> {
+    if let Some(expected) = turn
+        && watch_turn(root, state)? != expected
+    {
+        return Err("The General turn or operation hold changed before updating watches.".into());
+    }
+    Ok(())
+}
+
+/// An existing watch or pending reply does not authorize a dormant
+/// runner to extend its reach. Bind resolution to the current live turn.
+fn watch_turn(root: &Path, state: &super::ChatState) -> Result<WatchTurn, String> {
     let turn = state
         .running
         .as_ref()
@@ -373,7 +396,7 @@ fn watch_turn(
                 && state.ending.is_none()
                 && state.handoff_end.is_none()
         })
-        .ok_or("Starting a watch requires an active General turn or an explicit owner request.")?;
+        .ok_or("Changing a watch requires an active General turn or an explicit owner request.")?;
     Ok((
         turn.session_id.clone(),
         turn.turn,
@@ -397,14 +420,7 @@ pub fn watch(
         return Err("give the owner's instructions: what to decide or do while watching".into());
     }
     let by = by.map(str::to_owned).unwrap_or_else(person);
-    let caller = by.parse::<pons_core::Actor>().map_err(|e| e.to_string())?;
-    let turn = if caller.kind == pons_core::ActorKind::Human {
-        None
-    } else if caller.name == GENERAL_AGENT && root.is_dir() {
-        Some(watch_turn(root, &read_state(&chat_dir(root), root))?)
-    } else {
-        return Err("Only the owner or an active General turn can start a watch.".into());
-    };
+    let turn = watch_caller(root, &by)?;
     let mut resolved: Vec<WatchedRepo> = Vec::new();
     for r in repos {
         let (repo, there) = target(r)?;
@@ -417,13 +433,7 @@ pub fn watch(
         }
     }
     let (watch, _) = update(root, |chat| {
-        if let Some(expected) = turn
-            && watch_turn(root, &chat.state)? != expected
-        {
-            return Err(
-                "The General turn or operation hold changed before the watch started.".into(),
-            );
-        }
+        recheck_watch(root, &chat.state, turn)?;
         chat.state.last_watch += 1;
         let watch = Watch {
             id: chat.state.last_watch,
@@ -466,10 +476,22 @@ pub fn unwatch(
     repos: &[String],
     all: bool,
 ) -> Result<Vec<Watch>, String> {
+    unwatch_as(root, id, repos, all, None)
+}
+
+pub(crate) fn unwatch_as(
+    root: &Path,
+    id: Option<u64>,
+    repos: &[String],
+    all: bool,
+    by: Option<&str>,
+) -> Result<Vec<Watch>, String> {
     require_general(root)?;
     if !all && id.is_none() && repos.is_empty() {
         return Err("say which watch (id), which repos, or all".into());
     }
+    let by = by.map(str::to_owned).unwrap_or_else(person);
+    let turn = watch_caller(root, &by)?;
     let paths: Vec<String> = repos
         .iter()
         .map(|r| match target(r) {
@@ -479,7 +501,20 @@ pub fn unwatch(
             Err(e) => Err(e),
         })
         .collect::<Result<_, _>>()?;
+    if !chat_dir(root)
+        .join("chat.json")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        if let Some(id) = id
+            && !all
+        {
+            return Err(format!("no watch {id} (see pons_general_watches)"));
+        }
+        return Ok(Vec::new());
+    }
     let (left, _) = update(root, |chat| {
+        recheck_watch(root, &chat.state, turn)?;
         let before = chat.state.watches.clone();
         let watches = &mut chat.state.watches;
         if all {

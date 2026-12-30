@@ -537,6 +537,16 @@ async fn remote_permissions_by_role_repo_scope_and_email() {
             None,
             general,
             "general_unwatch",
+            json!({"all":true,"by":"invalid"}),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    let (status, body) = c
+        .rpc(
+            &maint,
+            None,
+            general,
+            "general_unwatch",
             json!({ "all": true }),
         )
         .await;

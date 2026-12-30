@@ -2392,12 +2392,13 @@ fn general_watches_and_messages_to_repo_chats() {
     assert!(!is_error, "{text}");
     child.kill().unwrap();
 
-    // The general chat's own server: watches through MCP.
+    // A dormant server cannot remove the owner’s watch or add another.
     let ws = general["repo"].as_str().unwrap().to_owned();
     let (mut child, mut mcp) = start_mcp(&env, &[("PONS_CHAT", &ws)]);
     let (is_error, text) = mcp.call_tool("pons_general_unwatch", json!({ "all": true }));
-    assert!(!is_error, "{text}");
-    assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), json!([]));
+    assert!(is_error && text.contains("active General turn"), "{text}");
+    assert_eq!(env.json(&["general", "watches"]), json!([w]));
+    env.ok(&["general", "unwatch", "--all"]);
     let request = json!({ "repos": [name], "instructions": "tell me when it lands" });
     let (is_error, text) = mcp.call_tool("pons_general_watch", request.clone());
     assert!(is_error && text.contains("active General turn"), "{text}");
@@ -3659,6 +3660,8 @@ fn a_watch_cannot_reactivate_history_or_inherit_a_human_actor() {
     let env = Env::new();
     let general = env.json(&["chat", "--general", "status"]);
     let workspace = general["repo"].as_str().unwrap();
+    assert_eq!(env.json(&["general", "unwatch", "--all"]), json!([]));
+    assert!(!Path::new(workspace).exists());
     let repo = env.root.to_str().unwrap();
     for vars in [
         vec![("PONS_CHAT", workspace), ("PONS_ACTOR", "human:owner")],
@@ -3673,6 +3676,13 @@ fn a_watch_cannot_reactivate_history_or_inherit_a_human_actor() {
             .output()
             .unwrap();
         assert!(!out.status.success(), "{vars:?}: {out:?}");
+        let stop = env
+            .command()
+            .envs(vars.iter().copied())
+            .args(["general", "unwatch", "--all"])
+            .output()
+            .unwrap();
+        assert!(!stop.status.success(), "{vars:?}: {stop:?}");
         let (mut child, mut mcp) = start_mcp(&env, &vars);
         let (err, text) = mcp.call_tool(
             "pons_general_watch",
@@ -3717,12 +3727,22 @@ fn an_active_general_watch_stays_agent_authored() {
     );
     let request = json!({"repos":[env.root], "instructions":"report failures"});
     let (err, text) = mcp.call_tool("pons_general_watch", request.clone());
+    assert!(!err, "{text}");
+    let (err, text) = mcp.call_tool("pons_general_unwatch", json!({"all":true}));
+    assert!(!err, "{text}");
+    assert_eq!(env.json(&["general", "watches"]), json!([]));
+    let (err, text) = mcp.call_tool("pons_general_watch", request.clone());
     std::fs::remove_file(gate).unwrap();
     assert!(!err, "{text}");
     let watch: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(watch["by"], "agent:general-chat");
     wait(false);
     let (err, text) = mcp.call_tool("pons_general_watch", request);
+    assert!(err && text.contains("active General turn"), "{text}");
+    let (err, text) = mcp.call_tool(
+        "pons_general_unwatch",
+        json!({"id":watch["id"],"by":"human:owner"}),
+    );
     assert!(err && text.contains("active General turn"), "{text}");
     assert_eq!(env.json(&["general", "watches"]), json!([watch]));
     child.kill().unwrap();

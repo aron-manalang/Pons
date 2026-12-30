@@ -4930,9 +4930,18 @@ a human's click; refused for chats and agents."
         if let Some(refused) = Self::refuse_outside_general("pons_general_unwatch") {
             return Ok(refused);
         }
+        let by = match crate::watch_actor() {
+            Ok(by) => by,
+            Err(e) => {
+                return Ok(CallToolResult::error(vec![ContentBlock::text(
+                    e.to_string(),
+                )]));
+            }
+        };
         self.run(
             Self::general_repo(),
             Request::GeneralUnwatch {
+                by: Some(by),
                 id: args.id,
                 repos: args.repos.unwrap_or_default(),
                 all: args.all.unwrap_or(false),
