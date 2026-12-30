@@ -893,7 +893,8 @@ details.stderr[open] > summary::before { content: "▾ "; }
 }
 .chat-worker-result > div { margin-top: 6px; white-space: pre-wrap; }
 .chat-notice { align-self: center; text-align: center; font-size: 12px; color: var(--text-3); padding: 2px 0; max-width: 90%; }
-.chat-turn-end { display: flex; gap: 5px; align-items: baseline; color: var(--text-2); min-width: 0; }
+.chat-turn-detail { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-turn-end { display: flex; flex-wrap: wrap; gap: 5px; align-items: baseline; color: var(--text-2); min-width: 0; }
 .chat-working { padding: 2px 0; }
 
 .chat-stderr > summary { cursor: pointer; list-style: none; }

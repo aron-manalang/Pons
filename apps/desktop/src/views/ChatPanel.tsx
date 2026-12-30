@@ -1,3 +1,4 @@
+import { turnOutcome } from "../../../../packages/pons-client/src/turnActivity.ts";
 import { readingOffset, readingPosition, type ReadingPosition } from "../readingPosition";
 import { previewTurn, replyKeys } from "../threadPolling";
 import { groupWorkerReturns, workerNotice } from "../../../../packages/pons-client/src/workerNotice.ts";
@@ -714,8 +715,9 @@ function Transcript(props: {
       continue;
     }
     if (e.kind === "turn_end") {
-      if (e.result && (e.turn === undefined || !spoke.has(e.turn))) reply(e.result, e.turn, e.seq);
-      rows.push(<TurnEnd key={e.seq} entry={e} />);
+      const outcome = turnOutcome(e, e.turn !== undefined && spoke.has(e.turn));
+      if (outcome.reply) reply(outcome.reply, e.turn, e.seq);
+      rows.push(<TurnEnd key={e.seq} entry={e} detail={outcome.detail} />);
       continue;
     }
     rows.push(
@@ -935,7 +937,7 @@ function EntryRow(props: {
   }
 }
 
-function TurnEnd({ entry: e }: { entry: Extract<ChatEntry, { kind: "turn_end" }> }) {
+function TurnEnd({ entry: e, detail }: { entry: Extract<ChatEntry, { kind: "turn_end" }>; detail?: string }) {
   const how = e.stopped ? "Stopped" : e.error ? "Failed" : e.exit_code === 0 ? "Done" : `Exited ${e.exit_code ?? "?"}`;
   const cost = e.usage?.cost_usd;
   return (
@@ -943,7 +945,7 @@ function TurnEnd({ entry: e }: { entry: Extract<ChatEntry, { kind: "turn_end" }>
       <span className={e.stopped || e.error || e.exit_code !== 0 ? "" : "faint"}>{how}</span>
       <span className="faint">· {duration(e.duration_ms)}</span>
       {typeof cost === "number" && <span className="faint" title={COST_NOTE}>· {cost > 0 && cost < 0.01 ? "<$0.01" : `$${cost.toFixed(2)}`} est.</span>}
-      {e.error && <span className="muted ellipsis selectable" title={e.error}>· {e.error}</span>}
+      {detail && <span className="muted selectable chat-turn-detail">{detail}</span>}
     </div>
   );
 }

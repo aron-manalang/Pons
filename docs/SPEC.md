@@ -2440,6 +2440,10 @@ a preview can report first and saved text at the same commit. A steer
 never takes credit for an existing preview. Whitespace alone does not
 count. These measures contain no conversation content, stay local and
 exclude physical display latency. They do not judge answer quality.
+A failed or stopped turn still records completion. Its terminal diagnostics
+appear as plain status text on desktop and phone, never as a fallback
+assistant reply or a saved-text timing sample. Matching result and error
+text appears once. Already committed assistant messages remain visible.
 
 Desktop thread previews use the saved Markdown layout, including nested
 lists, quotes and tables. Copy remains available. Links and shell actions

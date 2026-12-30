@@ -3,6 +3,20 @@ import type { ChatEntry as ClientEntry } from "./types";
 // Desktop has additional action cards. They always prevent quiet handling.
 type ChatEntry = ClientEntry | { kind: "connector_sign_in"; seq: number; turn?: number };
 
+// A provider may put the same failure in both fields. Keep diagnostics
+// out of assistant Markdown and preserve distinct details as plain text.
+export function turnOutcome(end: Pick<Extract<ClientEntry, { kind: "turn_end" }>,
+  "error" | "result" | "stopped" | "exit_code">, spoke = false) {
+  const result = !spoke && end.result?.trim() ? end.result : undefined;
+  if (!end.stopped && !end.error && (end.exit_code == null || end.exit_code === 0)) {
+    return { reply: result, detail: undefined };
+  }
+  const error = end.error?.trim();
+  const detail = error && result && result.trim() !== error
+    ? [error, result].join("\n") : error || result;
+  return { reply: undefined, detail };
+}
+
 export function callKey(entry: { turn?: number; id: string }): string {
   return `${entry.turn ?? "legacy"}:${entry.id}`;
 }

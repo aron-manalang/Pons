@@ -1,3 +1,4 @@
+import { turnOutcome } from "../../../packages/pons-client/src/turnActivity.ts";
 import type { ChatEntry, ChatStatus } from "./api";
 
 // The daemon's thread_open is a snapshot, not a long poll. A send may be
@@ -98,7 +99,7 @@ export function threadTimings(record: Measure = measure) {
         if (e.kind !== "assistant" && e.kind !== "turn_end") continue;
         for (const [id, sample] of pending) {
           if (sample.turn !== e.turn || sample.inputSeq === undefined || e.seq <= sample.inputSeq) continue;
-          const text = e.kind === "assistant" ? e.text : e.result;
+          const text = e.kind === "assistant" ? e.text : turnOutcome(e).reply;
           if (!sample.saved && text?.trim()) {
             if (!sample.first) record("first-text", sample.start);
             sample.first = true;

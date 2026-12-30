@@ -162,3 +162,28 @@ test('pending worker reads are bounded and never consume the early send burst', 
     await done;
   }
 });
+
+test('failure and cancellation finish the turn without inventing a saved answer', () => {
+  for (const outcome of [{ error: 'Broken', result: 'Broken' }, { stopped: true, result: 'Interrupted' }, { exit_code: 1, result: 'Exited' }]) {
+    const marks = [];
+    const tracker = threadTimings(name => marks.push(name));
+    tracker.acknowledged(1, 100);
+    tracker.committed([
+      { seq: 2, kind: 'turn_start', turn: 4, messages: [1] },
+      { seq: 3, kind: 'turn_end', turn: 4, ...outcome },
+    ]);
+    assert.deepEqual(marks, ['acknowledged', 'complete']);
+  }
+});
+
+test('terminal diagnostics stay distinct from assistant text on both clients', async () => {
+  const { turnOutcome } = await import('../../../packages/pons-client/src/turnActivity.ts');
+  const failed = { error: 'Offline', result: 'Offline\n', exit_code: 1, stopped: false };
+  assert.deepEqual(turnOutcome(failed), { reply: undefined, detail: 'Offline' });
+  assert.equal(turnOutcome({ ...failed, result: 'Try again' }).detail, 'Offline\nTry again');
+  assert.equal(turnOutcome({ ...failed, result: 'Saved earlier' }, true).detail, 'Offline');
+  const success = { stopped: false, result: 'Done', exit_code: 0 };
+  assert.equal(turnOutcome(success).reply, 'Done');
+  assert.equal(turnOutcome(success, true).reply, undefined);
+  assert.equal(turnOutcome({ ...success, stopped: true }).detail, 'Done');
+});

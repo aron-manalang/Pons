@@ -52,7 +52,7 @@ import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Modal, Platfo
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { draftText, type ThreadMemory } from "../lib/threadMemory";
 import { choose, confirm } from "../lib/confirm";
-import { callKey } from "../../../packages/pons-client/src/turnActivity.ts";
+import { callKey, turnOutcome } from "../../../packages/pons-client/src/turnActivity.ts";
 import { transcriptActivity, activity, brief, eventSummary, stepSummary, taskProgress, type Activity } from "../lib/chatActivity";
 import { mono, space, useTheme } from "../lib/theme";
 import { Markdown, type CodeActions } from "./Markdown";
@@ -187,12 +187,14 @@ export function chatItems(entries: ChatEntry[], pending: ChatApproval[], agent =
         break;
       }
       case "turn_end": {
-        if ((e.turn === undefined || !spoken.has(e.turn)) && e.result?.trim()) out.push({ key: key + "-result", kind: "assistant", text: e.result });
+        const { reply, detail } = turnOutcome(e, e.turn !== undefined && spoken.has(e.turn));
+        if (reply) out.push({ key: key + "-result", kind: "assistant", text: reply });
         if (agent && !e.stopped && !e.error && e.exit_code === 0) foldAgentSteps(out);
         const parts: string[] = [];
         if (e.stopped) parts.push("Stopped");
-        else if (e.error || (e.exit_code !== null && e.exit_code !== 0)) parts.push(`Failed${e.error ? `: ${e.error}` : ` (exit ${e.exit_code})`}`);
+        else if (e.error || (e.exit_code !== null && e.exit_code !== 0)) parts.push(e.error ? "Failed" : `Failed (exit ${e.exit_code})`);
         else parts.push("Done");
+        if (detail) parts.push(detail);
         if (e.duration_ms) parts.push(secs(e.duration_ms));
         const cost = money(e.usage?.cost_usd);
         if (cost) parts.push(cost);
