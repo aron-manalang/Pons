@@ -266,7 +266,7 @@ pub struct ChatLogArgs {
 #[derive(Debug, Deserialize, JsonSchema, clap::Args, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThreadArgs {
-    /// create, list, inbox_catalog, open, waiting, snapshot, preflight, checkpoint, observe, observe_reviewed, hold, release_reviewed, release_hold, send, stop, stop_worker, archive, restore, rename or connect.
+    /// create, list, origin_choices, inbox_catalog, open, waiting, snapshot, preflight, checkpoint, observe, observe_reviewed, hold, release_reviewed, release_hold, send, stop, stop_worker, archive, restore, rename or connect.
     op: String,
     /// Stable retry key for create or send. Use a fresh key per intentional chat or message.
     #[arg(long)]
@@ -292,11 +292,11 @@ pub struct ThreadArgs {
     #[arg(long = "candidate")]
     #[serde(skip_serializing_if = "Option::is_none")]
     candidates: Option<Vec<pons_api::chat::threads::Candidate>>,
-    /// Existing registered repository name or path for create or connect.
+    /// Existing registered repository name or path for create or connect. For send, the selected registered path.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     repo: Option<String>,
-    /// Optional opening message for create. Required for send.
+    /// Optional opening message for create. Required for send and origin_choices.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
@@ -4320,7 +4320,7 @@ Only for apps acting for a human; refused for the main chat and agents."
     }
 
     #[tool(
-        description = "New Chat for the local owner. Use op create with a fresh request_id and optional message or registered repo. Reuse the key only for retries. Use the returned thread_id for open or send. Never pass it as a repo. Also supports list, inbox_catalog, waiting, snapshot, preflight, checkpoint, observe, observe_reviewed, hold, release_reviewed, release_hold, stop, stop_worker, archive, restore, rename or connect. Messages run on the local daemon. Archiving preserves work."
+        description = "New Chat for the local owner. Use op create with a fresh request_id and optional message or registered repo. Reuse the key only for retries. Use the returned thread_id for open or send. Never pass it as a repo. Use origin_choices with the original message to list authorized local copies of a GitHub target. Also supports list, inbox_catalog, waiting, snapshot, preflight, checkpoint, observe, observe_reviewed, hold, release_reviewed, release_hold, stop, stop_worker, archive, restore, rename or connect. Messages run on the local daemon. Archiving preserves work."
     )]
     async fn pons_chat_threads(
         &self,

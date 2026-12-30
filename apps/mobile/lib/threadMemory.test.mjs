@@ -229,3 +229,32 @@ test("direct sends retain drafts on cancellation, invalid choice or navigation",
     assert.equal(memory.sending.checkout, undefined);
   }
 });
+
+test("paired GitHub picker rechecks the active session after origin lookup", async () => {
+  for (const leave of [false, true]) {
+    const text = "Work on team/Atlas. Inspect";
+    let active = true;
+    const memory = { text };
+    const attempts = [];
+    await sendOnce(memory, text, async (id, repo) => {
+      attempts.push(repo);
+      if (!repo) throw Error("Multiple repositories match. Connect the intended checkout first (/wrong).");
+      return { message_id: 4 };
+    }, {
+      active: () => active,
+      registry: async () => ["/wrong","/a","/b"].map(path => ({ name:"Atlas", path })),
+      originChoices: async message => {
+        assert.equal(message, text);
+        active = !leave;
+        return ["/a","/b"];
+      },
+      choose: async paths => {
+        assert.ok(active);
+        assert.deepEqual(paths, ["/a","/b"]);
+        return "/b";
+      },
+    });
+    assert.deepEqual(attempts, leave ? [undefined] : [undefined, "/b"]);
+    assert.equal(memory.text, leave ? text : "");
+  }
+});

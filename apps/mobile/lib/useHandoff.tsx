@@ -47,6 +47,7 @@ export function useHandoff(memory: ThreadMemory) {
     const generation = active.current;
     return {
       active: () => active.current === generation,
+      originChoices: client.threads?.originChoices,
       registry: () => client.repos(),
       choose: (choices: string[]) => new Promise<string | undefined>(resolve => {
         finish();

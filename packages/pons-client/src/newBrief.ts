@@ -15,10 +15,20 @@ export function needsCheckout(error: unknown) {
 // Only select registered matches. Never parse paths from a host error.
 export async function matchingCheckouts(
   message: string, registry: () => Promise<{ name: string; path: string }[]>,
+  originChoices?: (message: string) => Promise<string[]>,
 ) {
   const rest = message.replace(/^(?:i want to work on |work on |connect (?:the )?(?:repository |repo )?)/i, "");
   const name = rest.split(/\. |[:,\n]/, 1)[0].trim().replace(/[.!]+$/, "");
-  if (rest === message || name.includes("/")) return [];
+  if (rest === message) return [];
+  // A checkout may have a local alias. Never infer its owner from the
+  // display name. Limit verified host results to the same registry.
+  if (name.includes("/") || rest.startsWith("https://github.com/")) {
+    if (!originChoices) return [];
+    const paths = await originChoices(message);
+    if (!Array.isArray(paths) || paths.some(p => typeof p !== "string" || !p)) return [];
+    const registered = new Set((await registry()).map(r => r.path));
+    return [...new Set(paths.filter(p => registered.has(p)))];
+  }
   const entries = await registry();
   return [...new Set(entries.filter(r => r.name.toLowerCase() === name.toLowerCase()).map(r => r.path))];
 }

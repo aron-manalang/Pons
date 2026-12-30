@@ -269,6 +269,7 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
         issued.delete(card);
       },
       list: () => thread<ChatThread[]>({ op: "list" }),
+      originChoices: message => thread<string[]>({ op: "origin_choices", message }),
       inboxCatalog: () => thread<{ threads: ChatThread[]; ownership_conflict: boolean }>({ op: "inbox_catalog" }),
       create: (request_id, options) => thread<ChatThread>({ op: "create", request_id, message: options?.message, repo: options?.repo }),
       open: async (thread_id, since) => {

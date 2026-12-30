@@ -99,15 +99,16 @@ export function acknowledge(scope: string, id: string) {
 }
 
 // Only the host determines ambiguity. Never treat paths in an error message
-// as selectable projects. Limit choices to registered exact display names.
+// as selectable projects. Qualified requests require a fresh origin check.
 export async function createHandoff(
   scope: string, request_id: string, message: string, active: () => boolean,
   create: (operation: Extract<ThreadAction, { op: "create" }>) => Promise<Conversation>,
   registry: () => Promise<{ name: string; path: string }[]>,
   choose: (paths: string[]) => Promise<string | undefined>,
+  originChoices?: (message: string) => Promise<string[]>,
 ): Promise<Conversation | undefined> {
   return submitWithCheckout(scope, request_id, message, active,
-    repo => create({ op: "create", request_id, message, ...(repo && { repo }) }), registry, choose);
+    repo => create({ op: "create", request_id, message, ...(repo && { repo }) }), registry, choose, originChoices);
 }
 
 export async function submitWithCheckout<T>(
@@ -115,6 +116,7 @@ export async function submitWithCheckout<T>(
   submit: (repo?: string) => Promise<T>,
   registry: () => Promise<{ name: string; path: string }[]>,
   choose: (paths: string[]) => Promise<string | undefined>,
+  originChoices?: (message: string) => Promise<string[]>,
 ): Promise<T | undefined> {
   const storage = `pons.request:${scope}`;
   const digest = async (path: string) => Array.from(new Uint8Array(
@@ -125,7 +127,7 @@ export async function submitWithCheckout<T>(
     const prior = JSON.parse(sessionStorage.getItem(storage) ?? "null");
     if (prior?.id === request_id) saved = prior.checkout;
   } catch { /* session storage is optional */ }
-  const paths = () => matchingCheckouts(message.trim(), registry);
+  const paths = () => matchingCheckouts(message.trim(), registry, originChoices);
   if (!active()) return;
   if (saved) {
     for (const path of await paths()) {

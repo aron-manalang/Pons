@@ -2759,6 +2759,15 @@ checkout offline between the prompt and selection on each route. No chat
 is created by the failed handoff and the blank chat remains unchanged on
 a failed send. Restoring the checkout allows the original requests to
 succeed once, even on replay.
+For an ambiguous GitHub slug or URL the owner calls `origin_choices`
+with the original message. It returns distinct registered paths on this
+host after authorization and local origin checks, without opening a chat.
+Desktop and phone intersect these paths with the active registry. An alias
+may match and a same-name checkout for another account cannot. A missing
+lookup never falls back to matching names or parsing an error. Create and
+send verify the chosen origin again before accepting the brief and pin
+the GitHub target. The fixture swaps the selected origin between lookup
+and send and verifies that the draft chat stays empty until recovery.
 A conflicting request cannot switch projects. The four briefs produce
 exactly four provider sessions, reported
 separately as `first_use_turns`. The source retains its own checkout and

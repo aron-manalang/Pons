@@ -199,7 +199,7 @@ export function ConversationView({ thread, repos, reload, go }: {
         // in the same operation as send, including retries and handoffs.
         const receipt = await submitWithCheckout(id, request_id, message, checkout.active,
           repo => api.threadSend({ op: "send", request_id, thread_id: id, message, ...(repo && { repo }) }),
-          api.repos, checkout.choose);
+          api.repos, checkout.choose, api.originChoices);
         if (!receipt) return false;
         timings.acknowledged(receipt.message_id, started);
         acknowledge(id, request_id);

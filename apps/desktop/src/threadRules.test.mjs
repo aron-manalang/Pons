@@ -141,3 +141,26 @@ test("direct sends clarify only host ambiguity and preserve the draft on cancell
   await assert.rejects(submitWithCheckout("t","r","Work on Atlas", () => true,
     async () => { throw Error("Already connected"); }, assert.fail, assert.fail), /Already connected/);
 });
+
+test("GitHub handoffs offer only registered paths with a verified origin", async () => {
+  const { createHandoff } = await import("./threadRules.ts");
+  const message = "Work on https://github.com/team/Atlas.git. Test";
+  const registry = async () => [
+    { name: "Alias", path: "/alias" }, { name: "Atlas", path: "/other-owner" },
+    { name: "Atlas", path: "/second" },
+  ];
+  const create = async op => {
+    if (!op.repo) throw Error("Multiple repositories match. Connect the intended checkout first (/other-owner).");
+    return { thread_id: "new", repo: op.repo };
+  };
+  const result = await createHandoff("origin", "req", message, () => true, create, registry, async paths => {
+    assert.deepEqual(paths, ["/alias", "/second"]);
+    return paths[0];
+  }, async text => {
+    assert.equal(text, message);
+    return ["/alias", "/missing", "/alias", "/second"];
+  });
+  assert.equal(result.repo, "/alias");
+  await assert.rejects(createHandoff("origin", "next", message, () => true, create, registry, assert.fail),
+    /Multiple repositories/);
+});

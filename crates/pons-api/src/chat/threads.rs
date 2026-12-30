@@ -30,6 +30,9 @@ pub enum Operation {
     // An empty struct rejects extra targets that a unit variant would ignore.
     List {},
     InboxCatalog {},
+    OriginChoices {
+        message: String,
+    },
     PreviewRepair {},
     ApplyRepair {
         repair_cursor: String,
@@ -481,6 +484,35 @@ fn check_named_checkout(
     Ok(())
 }
 
+fn origin_choices<'a>(
+    name: &str,
+    repos: &'a [registry::RepoEntry],
+    authorized: &dyn Fn(&str) -> bool,
+) -> Result<Vec<&'a registry::RepoEntry>, String> {
+    let key = origin_key(name);
+    let leaf = name.rsplit('/').next().unwrap_or_default();
+    let mut unresolved = false;
+    let hits: Vec<_> = repos
+        .iter()
+        .filter(|r| authorized(&r.path))
+        .filter(|r| match checkout_origin(Path::new(&r.path)) {
+            Some(actual) => actual == key,
+            None => {
+                unresolved |=
+                    r.name.eq_ignore_ascii_case(name) || r.name.eq_ignore_ascii_case(leaf);
+                false
+            }
+        })
+        .collect();
+    if unresolved && !hits.is_empty() {
+        return Err(
+            "Another matching checkout could not be verified. Connect the intended checkout first."
+                .into(),
+        );
+    }
+    Ok(hits)
+}
+
 // Only a direct instruction can associate an authorized checkout.
 // A qualified display name alone never proves repository ownership.
 fn work_target(
@@ -503,24 +535,7 @@ fn work_target(
             }
             return Ok(Some(path.into()));
         }
-        let leaf = name.rsplit('/').next().unwrap_or_default();
-        let mut unresolved = false;
-        let hits: Vec<_> = repos
-            .iter()
-            .filter(|r| authorized(&r.path))
-            .filter(|r| match checkout_origin(Path::new(&r.path)) {
-                Some(actual) => actual == key,
-                None => {
-                    unresolved |=
-                        r.name.eq_ignore_ascii_case(name) || r.name.eq_ignore_ascii_case(leaf);
-                    false
-                }
-            })
-            .collect();
-        if unresolved && !hits.is_empty() {
-            return Err("Another matching checkout could not be verified. Connect the intended checkout first.".into());
-        }
-        hits
+        origin_choices(name, &repos, authorized)?
     } else {
         repos
             .iter()
@@ -685,6 +700,19 @@ pub fn dispatch(
     actor: Option<&str>,
     authorized: &dyn Fn(&str) -> bool,
 ) -> Result<Value, String> {
+    // Read only authorized local metadata. No catalog reconciliation or binding.
+    if let Operation::OriginChoices { message } = &op {
+        inbox::require_owner(actor)?;
+        let name = requested_target(message.trim())
+            .filter(|target| target.contains('/'))
+            .ok_or("Expected a GitHub repository request.")?;
+        let repos = registry::list().map_err(|_| "cannot read repository registry")?;
+        let paths = origin_choices(name, &repos, authorized)?
+            .into_iter()
+            .map(|r| &r.path)
+            .collect::<std::collections::BTreeSet<_>>();
+        return Ok(json!(paths));
+    }
     let inbox_catalog = matches!(op, Operation::InboxCatalog {});
     if inbox_catalog {
         inbox::require_owner(actor)?;
@@ -1112,11 +1140,14 @@ pub fn dispatch(
                     if record.thread.repo.as_deref().is_some_and(|old| old != path) {
                         return Err("This conversation already uses another checkout.".into());
                     }
-                    let name = requested_target(text)
-                        .filter(|name| !name.contains('/'))
-                        .ok_or("Expected a named project request.")?;
-                    check_named_checkout(path, name, authorized)?;
-                    Some(path.to_owned())
+                    let name = requested_target(text).ok_or("Expected a project request.")?;
+                    if name.contains('/') {
+                        // Re-read the chosen origin even if the picker just checked it.
+                        work_target(text, Some(path), authorized)?
+                    } else {
+                        check_named_checkout(path, name, authorized)?;
+                        Some(path.to_owned())
+                    }
                 } else {
                     work_target(text, record.thread.repo.as_deref(), authorized)?
                 };
@@ -2219,12 +2250,25 @@ mod tests {
             assert_eq!(work_target(msg, None, &|p| p == other).unwrap(), None);
         }
         let msg = "Work on alpha/Fixture98";
+        let choices = Operation::OriginChoices {
+            message: msg.into(),
+        };
+        assert_eq!(serve(choices.clone()).unwrap(), json!([first]));
+        assert_eq!(
+            dispatch(choices.clone(), None, None, &|p| p == other).unwrap(),
+            json!([])
+        );
+        assert!(dispatch(choices.clone(), None, Some("agent:codex@gpt-6"), &|_| true).is_err());
         let config = b.path().join(".git/config");
         fs::write(
             &config,
             "[remote \"origin\"]\nurl = https://github.com/alpha/Fixture98",
         )
         .unwrap();
+        assert_eq!(
+            serve(choices).unwrap(),
+            json!(std::collections::BTreeSet::from([&first, &other]))
+        );
         assert!(work_target(msg, None, &|_| true).is_err());
         assert_eq!(
             work_target(msg, Some(&first), &|_| true).unwrap(),

@@ -55,6 +55,7 @@ function acknowledge(memory: ThreadMemory, attempt: NonNullable<ThreadMemory["se
 }
 
 interface CheckoutPicker {
+  originChoices?: (message: string) => Promise<string[]>;
   registry: () => Promise<{ name: string; path: string }[]>;
   choose: (paths: string[]) => Promise<string | undefined>;
 }
@@ -70,7 +71,7 @@ async function withCheckout<T>(
   } catch (error) {
     if (!picker || !needsCheckout(error)) throw error;
     if (!current()) return;
-    const paths = await matchingCheckouts(message.trim(), picker.registry);
+    const paths = await matchingCheckouts(message.trim(), picker.registry, picker.originChoices);
     if (!current()) return;
     if (paths.length < 2) throw error;
     const selected = await picker.choose(paths);

@@ -281,7 +281,7 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
         const scope = source.thread?.id ?? draftKey;
         const request_id = await requestKey(scope, text);
         const child = await createHandoff(scope, request_id, brief, () => generation === selection.current,
-          api.thread, api.repos, choose);
+          api.thread, api.repos, choose, api.originChoices);
         if (!child) return false;
         if (!child.thread_id) throw new Error("Missing conversation ID. Retry to recover this chat.");
         acknowledge(scope, request_id);

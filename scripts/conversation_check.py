@@ -386,7 +386,22 @@ def first_use(home, client, thread, until):
         assert not waiting["log"]["entries"]
     finally:
         marker.with_name("offline").rename(marker)
+    # Two authorized copies share an origin. Replacing the selected
+    # origin between the picker and submit must not redirect the message.
+    origin = '[remote "origin"]\nurl = https://github.com/team/Atlas.git\n'
+    for path in (north, action["repo"]):
+        (Path(path) / ".git/config").write_text(origin)
+    send["message"] = "Work on team/Atlas. FIRST_USE Direct send"
+    lookup = dict(op="origin_choices", message=send["message"])
+    assert client(send)["error"].startswith("Multiple repositories match.")
+    assert thread(**lookup) == client(lookup)["result"] == sorted([north, action["repo"]])
     selected = dict(send, repo=north)
+    config = marker / "config"
+    config.write_text(origin.replace("/team/", "/another/"))
+    assert thread(**lookup) == client(lookup)["result"] == [action["repo"]]
+    assert client(selected)["error"]
+    assert not thread("open", thread_id=direct)["log"]["entries"]
+    config.write_text(origin)
     receipt = client(selected)["result"]
     assert receipt["message_id"] > 0
     assert client(selected)["result"] == client(send)["result"] == receipt
