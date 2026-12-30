@@ -5,6 +5,7 @@ import type { ChatLog } from "./api";
 export type PeerOperation =
   | { op: "list" }
   | { op: "open"; thread_id: string }
+  | { op: "send"; thread_id: string; repo: string; selector: string; message: string; request_id: string }
   | { op: "create"; repo: string; message: string; request_id: string };
 
 export interface Destination {
@@ -56,9 +57,38 @@ export async function startPairedChat(
 ) {
   const label = projectLabel(project);
   if (!label || !text.trim() || !target.machine || !target.source) throw new Error("Missing project or brief");
-  const { machine, report, path } = target;
   const message = `Work on ${label}: ${text.trim()}`;
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([target.source, path, message])));
+  return deliver(target, message, null, probe, active, async request_id => {
+    const child = await create({op: "create", repo: target.path, message, request_id}) as Conversation;
+    if (!belongs(child, target.path) || child.archived !== false) throw new Error("Unexpected conversation");
+    return child;
+  });
+}
+
+export async function replyOnPeer(
+  target: Destination, row: Conversation, text: string,
+  probe: (selector: string) => Promise<unknown>,
+  send: (op: Extract<PeerOperation, {op: "send"}>) => Promise<unknown>,
+  active: () => boolean,
+) {
+  const message = text.trim();
+  if (!message || !target.machine || !belongs(row, target.path) || row.archived !== false) {
+    throw new Error("Unexpected conversation");
+  }
+  return deliver(target, message, row.thread_id, probe, active, async request_id => {
+    const receipt = await send({op: "send", thread_id: row.thread_id, repo: target.path,
+      selector: target.report.selector, message, request_id}) as {message_id: number};
+    if (!Number.isSafeInteger(receipt?.message_id) || receipt.message_id < 1) throw new Error("Invalid receipt");
+    return receipt.message_id;
+  });
+}
+
+async function deliver<T>(
+  target: Destination, message: string, thread: string | null, probe: (selector: string) => Promise<unknown>,
+  active: () => boolean, submit: (request_id: string) => Promise<T>,
+) {
+  const { machine, report, path } = target;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([thread ? "reply" : "create", thread ?? target.source, path, message])));
   const scope = JSON.stringify(["paired", machine, report.selector, Array.from(new Uint8Array(digest))]);
   if (!await activityRoute(machine, report, path, probe, active) || !active()) return;
   const receipt = pending.get(scope) ?? requestKey(scope, message);
@@ -66,10 +96,9 @@ export async function startPairedChat(
   if (pending.size > 64) pending.delete(pending.keys().next().value!);
   const request_id = await receipt;
   if (!active()) return;
-  const child = await create({op: "create", repo: path, message, request_id}) as Conversation;
-  if (!belongs(child, path) || child.archived !== false) throw new Error("Unexpected conversation");
+  const result = await submit(request_id);
   if (!active()) return;
   pending.delete(scope);
   acknowledge(scope, request_id);
-  return child;
+  return result;
 }

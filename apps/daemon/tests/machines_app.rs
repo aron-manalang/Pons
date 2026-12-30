@@ -150,6 +150,42 @@ async fn mini_is(state: machines::State) {
     panic!("the mini isn't {state:?}");
 }
 
+async fn paired_follow_up(app: &App) {
+    async fn threads(op: Value) -> Result<Value, String> {
+        machines::rpc(
+            "nMini",
+            "",
+            &json!({"method":"chat_threads","params":{"operation":op}}),
+        )
+        .await
+    }
+    let probe = threads(json!({"op":"checkout_probe","message":"Work on project"}))
+        .await
+        .unwrap();
+    assert_eq!(probe["paths"], json!([app.root]));
+    let chat = threads(json!({"op":"create","repo":app.root,"request_id":"peer-test"}))
+        .await
+        .unwrap();
+    let id = &chat["thread_id"];
+    let send = json!({"op":"send","thread_id":id,"repo":app.root,"selector":probe["selector"],
+        "request_id":"paired-1","message":"paired follow-up"});
+    let mut wrong = send.clone();
+    wrong["repo"] = json!("/unregistered");
+    assert!(threads(wrong).await.is_err());
+    let receipt = threads(send.clone()).await.unwrap();
+    assert_eq!(threads(send).await.unwrap(), receipt);
+    let view = threads(json!({"op":"open","thread_id":id})).await.unwrap();
+    let users: Vec<_> = view["log"]["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "user")
+        .collect();
+    assert_eq!(users.len(), 1);
+    assert_eq!(users[0]["from"], "human:macbook");
+    assert_eq!(users[0]["seq"], receipt["message_id"]);
+}
+
 async fn chats(app: &App, mini: &Machine) {
     let dot = json!([{"name": "dot.png", "mime": "image/png", "data": DOT_PNG}]);
     let opened = app.rpc("chat_open", json!({"limit": 200})).await;
@@ -389,6 +425,7 @@ async fn the_app_works_on_the_machine_it_means() {
     book.start(&net, 200).await;
     mini_is(machines::State::Connected).await;
 
+    paired_follow_up(&app).await;
     chats(&app, &mini).await;
     lanes(&app).await;
 

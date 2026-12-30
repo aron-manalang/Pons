@@ -1981,7 +1981,7 @@ export const api = {
     const peer = machineList?.find(m => m.id === machine);
     if (!machine || machine === "this" || !peer || peer.this || peer.removed || !machineUp(peer) ||
         machineList?.filter(m => m.id === machine).length !== 1 ||
-        (operation.op === "create" && !peer.repos.some(r => r.path === operation.repo))) {
+        ("repo" in operation && !peer.repos.some(r => r.path === operation.repo))) {
       throw new Error("Computer or checkout unavailable");
     }
     return callMachine<unknown>(machine, "machine_pons", { machine, repo: "",

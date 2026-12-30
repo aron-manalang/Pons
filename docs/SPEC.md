@@ -2805,8 +2805,18 @@ does not connect a repository, transfer the draft or launch work.
 checkout. The app rechecks the selection and filters the peer’s authorized
 catalog to independent chats on that path. Opening a row verifies the
 returned thread ID and checkout before showing recent user and assistant
-text. Withdrawn messages and tool details are omitted. Further replies
-and approvals stay on the owning computer.
+text. Withdrawn messages and tool details are omitted. Approvals and holds
+stay on the owning computer.
+
+A follow-up carries the thread ID, registered path, checkout selector,
+message and retry key to the selected computer. Before enqueueing, the
+owner daemon checks the existing connection, authorization, selector and
+any pinned GitHub origin under the conversation lock. A missing or stale
+target cannot reconnect the conversation. The receipt binds the exact
+path, selector and message. Retries return the original message ID.
+Older daemons reject the unknown selector field. Never retry as a plain
+send or on another computer. The desktop keeps an unconfirmed draft in
+the open reply box and refreshes the conversation after acknowledgement.
 
 Starting work there takes a new brief and an explicit click on **Start on**
 with the computer name. The desktop checks the path again and sends a

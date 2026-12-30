@@ -422,6 +422,20 @@ def first_use(home, client, thread, until):
     delivered(rows[direct], send["message"], north)
     delivered(rows[chosen], action["message"], action["repo"])
     delivered(rows[original], source, north)
+    # A paired reply need not repeat the repository name. Even a fresh
+    # name match must not override the conversation's pinned GitHub origin.
+    follow = dict(op="send", thread_id=direct, request_id="checked-reply",
+                  repo=north, selector=probe["selector"], message="Continue the review")
+    config.write_text(origin.replace("/team/", "/another/"))
+    try:
+        assert client(follow)["error"]
+        assert client(dict(follow, selector=report["selector"]))["error"]
+    finally:
+        config.write_text(origin)
+    assert client(dict(follow, repo=action["repo"]))["error"]
+    assert client(dict(follow, selector="invalid"))["error"]
+    assert client(dict(follow, message="Work on Unrelated"))["error"]
+    delivered(rows[direct], send["message"], north)
     sessions = (home / "first-turns").read_text().splitlines()
     assert len(sessions) == len(set(sessions)) == 4
     return len(sessions)

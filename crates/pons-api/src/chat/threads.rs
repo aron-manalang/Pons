@@ -92,6 +92,8 @@ pub enum Operation {
     },
     Send {
         #[serde(skip_serializing_if = "Option::is_none")]
+        selector: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         repo: Option<String>,
         thread_id: String,
         request_id: String,
@@ -1092,6 +1094,7 @@ pub fn dispatch(
             );
         }
         Operation::Send {
+            selector,
             repo: chosen,
             message,
             request_id,
@@ -1119,7 +1122,16 @@ pub fn dispatch(
                 .map(str::to_owned)
                 .unwrap_or_else(|| pons_core::Actor::human(pons_platform::user_name()).to_string());
             let key = fingerprint(&request_id);
-            let digest = fingerprint(text);
+            let digest = if let Some(key) = &selector {
+                inbox::require_owner(actor)?;
+                let expected = chosen.as_deref().ok_or("Expected a connected path.")?;
+                if record.thread.repo.as_deref() != Some(expected) || !authorized(expected) {
+                    return Err("Unexpected paired checkout.".into());
+                }
+                fingerprint(&json!(["paired", expected, key, text]).to_string())
+            } else {
+                fingerprint(text)
+            };
             let (id, _) = update(&root, |chat| {
                 if let Some((original, id)) = chat.state.thread_receipts.get(&key) {
                     if original != &digest
@@ -1133,7 +1145,7 @@ pub fn dispatch(
                 }
                 let record = &mut records[index];
                 if let Some(expected) = &record.github_target
-                    && requested_target(text).is_some()
+                    && (selector.is_some() || requested_target(text).is_some())
                     && record
                         .thread
                         .repo
@@ -1144,7 +1156,16 @@ pub fn dispatch(
                 {
                     return Err("The connected GitHub target changed or is unavailable. Start a new chat to use another checkout.".into());
                 }
-                let repo = if let Some(path) = chosen.as_deref() {
+                let repo = if let Some(key) = &selector {
+                    let path = chosen.as_deref().ok_or("Expected a connected path.")?;
+                    checkout::verify(path, key)?;
+                    if let Some(name) = requested_target(text)
+                        && !name.contains('/')
+                    {
+                        check_named_checkout(path, name, authorized)?;
+                    }
+                    work_target(text, Some(path), authorized)?
+                } else if let Some(path) = chosen.as_deref() {
                     // An explicit choice must never fall back to another match.
                     if record.thread.repo.as_deref().is_some_and(|old| old != path) {
                         return Err("This conversation already uses another checkout.".into());
@@ -2157,6 +2178,7 @@ mod tests {
         assert!(serve(open.clone()).unwrap()["thread"]["repo"].is_null());
         assert!(read().last().unwrap().pending_send.is_none());
         let send = Operation::Send {
+            selector: None,
             repo: None,
             thread_id,
             request_id,
@@ -2347,6 +2369,7 @@ mod tests {
         .unwrap();
         let id = blank["thread_id"].as_str().unwrap().to_owned();
         let send = Operation::Send {
+            selector: None,
             repo: None,
             thread_id: id.clone(),
             request_id: new_session_id(),
@@ -2398,6 +2421,7 @@ mod tests {
         let submit = |repo: Option<&str>, text: &str, allow: bool| {
             dispatch(
                 Operation::Send {
+                    selector: None,
                     thread_id: thread_id.clone(),
                     request_id: request_id.clone(),
                     message: text.into(),

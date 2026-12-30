@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { peerCatalog, peerMessages, projectLabel, startPairedChat } from "./pairedChat.ts";
+import { peerCatalog, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
 
 const path = "/Atlas";
 const row = { repo: path, thread_id: crypto.randomUUID(), archived: false, title: "Test" };
@@ -51,4 +51,25 @@ test("uncertain starts reuse a receipt only on the selected computer", async () 
     assert.notEqual(calls[0].request_id,calls[1].request_id);
     assert.ok(!JSON.stringify([...cache]).includes("Check"));
   } finally { delete globalThis.sessionStorage; }
+});
+
+test("a paired reply binds the checked path, host and thread across retries", async () => {
+  const attempts = [];
+  const other = {...row, thread_id:crypto.randomUUID()};
+  const reply = (r, target = peer) => replyOnPeer(target,r," Continue ",async () => report,async op => {
+    attempts.push(op);
+    if (attempts.length < 4) return {message_id:0};
+    return {message_id:17};
+  },()=>true);
+  await assert.rejects(reply(row), /receipt/);
+  await assert.rejects(reply(other), /receipt/);
+  await assert.rejects(reply(row,{...peer,machine:"book"}), /receipt/);
+  assert.equal(await reply(row,{...peer,source:"another"}),17);
+  assert.deepEqual(attempts[0],attempts[3]);
+  assert.equal(new Set(attempts.map(op=>op.request_id)).size,3);
+  assert.deepEqual(attempts[0], {op:"send",thread_id:row.thread_id,repo:path,selector:report.selector,
+    message:"Continue",request_id:attempts[0].request_id});
+  await assert.rejects(reply({...row, archived:true}));
+  await assert.rejects(reply({...row, repo:"/another"}));
+  assert.equal(attempts.length,4);
 });

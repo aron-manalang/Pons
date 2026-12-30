@@ -39,6 +39,24 @@ fn parse(value: &str) -> Result<Query<'_>, String> {
     }
 }
 
+/// A guarded follow-up can only address the already connected path.
+/// Read the selected checkout again under the send lock, never another copy.
+pub(super) fn verify(path: &str, key: &str) -> Result<(), String> {
+    let query = parse(key)?;
+    let repos = registry::list().map_err(|_| "cannot read repository registry")?;
+    let mut entries = repos.iter().filter(|r| r.path == path);
+    let repo = entries.next().ok_or("Checkout is no longer registered.")?;
+    let root = Path::new(path);
+    let matches = match query {
+        Query::Name(full) => name_key(&repo.name) == full && has_checkout_marker(root),
+        Query::Github { origin, .. } => checkout_origin(root).as_deref() == Some(origin),
+    };
+    if !matches || entries.next().is_some() {
+        return Err("Checkout changed or unavailable. Compare again.".into());
+    }
+    Ok(())
+}
+
 pub(super) fn probe(
     message: Option<&str>,
     supplied: Option<&str>,

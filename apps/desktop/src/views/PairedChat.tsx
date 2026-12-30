@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { peerCatalog, peerMessages, projectLabel, startPairedChat, type Destination } from "../pairedChat";
+import { peerCatalog, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination } from "../pairedChat";
 import type { Conversation } from "../threadRules";
 
 export function PairedChat({ target, name, project, close }: {
@@ -13,6 +13,7 @@ export function PairedChat({ target, name, project, close }: {
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
   const [rows, list] = useState<Conversation[]>();
+  const [revision, refresh] = useState(0);
   const [selected, select] = useState<string>();
   const [messages, show] = useState<ReturnType<typeof peerMessages>>();
   const {machine, path} = target;
@@ -45,7 +46,7 @@ export function PairedChat({ target, name, project, close }: {
     };
     void read();
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [machine, path, selected]);
+  }, [machine, path, selected, revision]);
 
   const start = async () => {
     if (busy || !text.trim()) return;
@@ -76,7 +77,9 @@ export function PairedChat({ target, name, project, close }: {
       <h3>{current?.title}</h3>
       {messages?.map(m => <p key={m.seq}><strong>{m.kind === "user" ? "You" : "Assistant"}</strong><br />{m.text}</p>)}
       <div role="status" className="muted">{current?.blocked ? "Waiting for input" : current?.running ? "Working…" : "Recent messages"}</div>
-      <div className="muted">Continue or review requests on {name}.</div>
+      {current && !current.archived && !current.held && !current.blocked &&
+        <FollowUp key={current.thread_id} target={target} row={current} name={name} sent={() => refresh(n => n + 1)} />}
+      {(current?.held || current?.blocked) && <div className="muted">Review holds and requests on {name}.</div>}
     </> : <>
       <p>Start a separate chat on {name}. Only the project and the brief below will be sent.</p>
       {projectLabel(project) && <strong>Work on {project.trim()}</strong>}
@@ -94,4 +97,40 @@ export function PairedChat({ target, name, project, close }: {
         {row.title}{row.archived ? " · Archived" : ""}</button>)}
     </>}
   </dialog>;
+}
+
+function FollowUp({target, row, name, sent}: {
+  target: Destination; row: Conversation; name: string; sent: () => void;
+}) {
+  const [draft, edit] = useState("");
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState(false);
+  const live = useRef(false);
+  useLayoutEffect(() => {
+    live.current = true;
+    return () => { live.current = false; };
+  }, []);
+  const send = async () => {
+    if (busy || !draft.trim()) return;
+    wait(true);
+    fail(false);
+    try {
+      const id = await replyOnPeer(target, row, draft,
+        selector => api.peerCheckoutProbe(target.machine, selector),
+        op => api.pairedChat(target.machine, op), () => live.current);
+      if (id && live.current) { edit(""); sent(); }
+    } catch {
+      if (live.current) fail(true);
+    } finally {
+      if (live.current) wait(false);
+    }
+  };
+  return <>
+    <textarea aria-label="Follow-up on paired computer" rows={3} value={draft} disabled={busy}
+      placeholder={`Reply on ${name}`} onChange={e => edit(e.target.value)} />
+    {error && <div role="alert">Delivery unconfirmed. Check the conversation or retry the same message.</div>}
+    <button type="button" className="btn" disabled={busy || !draft.trim()} onClick={() => void send()}>
+      {busy ? "Sending…" : "Send to " + name}
+    </button>
+  </>;
 }

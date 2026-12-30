@@ -296,7 +296,7 @@ pub struct ThreadArgs {
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     repo: Option<String>,
-    /// checkout_probe only. Copy the selector from a local probe instead of forwarding a message to a paired host.
+    /// For checkout_probe, copy the local selector to a paired host. For a guarded send, supply the selector and exact connected repo path.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     selector: Option<String>,
@@ -4324,7 +4324,7 @@ Only for apps acting for a human; refused for the main chat and agents."
     }
 
     #[tool(
-        description = "New Chat for the local owner. Use op create with a fresh request_id and optional message or registered repo. Reuse the key only for retries. Use the returned thread_id for open or send. Never pass it as a repo. For cross-host discovery use checkout_probe with message locally and only its selector on each authorized host. Keep paths scoped to their host. Missing reports or unavailable copies leave the choice unresolved. Use origin_choices with the original message to list authorized local copies of a GitHub target. Also supports list, inbox_catalog, waiting, snapshot, preflight, checkpoint, observe, observe_reviewed, hold, release_reviewed, release_hold, stop, stop_worker, archive, restore, rename or connect. Messages run on the local daemon. Archiving preserves work."
+        description = "New Chat for the local owner. Use op create with a fresh request_id and optional message or registered repo. Reuse the key only for retries. Use the returned thread_id for open or send. Never pass it as a repo. For cross-host discovery use checkout_probe with message locally and only its selector on each authorized host. Keep paths scoped to their host. For paired follow-ups send both repo and selector to the owning host. Missing reports or unavailable copies leave the choice unresolved. Use origin_choices with the original message to list authorized local copies of a GitHub target. Also supports list, inbox_catalog, waiting, snapshot, preflight, checkpoint, observe, observe_reviewed, hold, release_reviewed, release_hold, stop, stop_worker, archive, restore, rename or connect. Messages run on the local daemon. Archiving preserves work."
     )]
     async fn pons_chat_threads(
         &self,
