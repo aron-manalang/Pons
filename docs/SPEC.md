@@ -2818,6 +2818,20 @@ Older daemons reject the unknown selector field. Never retry as a plain
 send or on another computer. The desktop keeps an unconfirmed draft in
 the open reply box and refreshes the conversation after acknowledgement.
 
+While a paired conversation is open, desktop tracks the last raw entry
+seen for that computer, registered path and conversation ID. Follow-up
+reads use `since` and keep at most 200 visible messages. A later withdrawal
+removes its earlier message. A sequence gap or rollback requires a fresh
+window. A status counter ahead of the transcript keeps the reader active
+until the missing entries arrive.
+
+During a running turn, desktop checks for new entries every 400 ms and
+refreshes the catalog every five seconds. Idle checks skip transcript
+reads when the catalog sequence is unchanged. An interrupted read pauses
+sending, hides stale messages and keeps the open reply draft in memory.
+The client rechecks the checkout and catalog before enabling replies again.
+Closing the dialog discards its in-memory draft.
+
 Starting work there takes a new brief and an explicit click on **Start on**
 with the computer name. The desktop checks the path again and sends a
 create request with the selected project, path and brief. The peer verifies

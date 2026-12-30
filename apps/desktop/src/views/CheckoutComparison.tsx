@@ -21,9 +21,7 @@ export function CheckoutComparison({ source, go, repos }: { source: string; go: 
         </option>)}
       </select>
     </label>
-    {open && peer && (machineUp(peer)
-      ? <Compare source={source} key={peer.id} peer={peer} repos={repos} go={go} />
-      : <p role="status">{peer.name} is offline or connecting. No comparison available.</p>)}
+    {open && peer && <Compare source={source} key={peer.id} peer={peer} repos={repos} go={go} />}
   </details>;
 }
 
@@ -37,6 +35,10 @@ function Compare({ source, peer, repos, go }: { source: string; peer: Machine; r
   useLayoutEffect(() => () => { generation.current++; }, []);
   const currentRepos = useRef({peer, repos});
   useLayoutEffect(() => { currentRepos.current = {peer, repos}; }, [peer, repos]);
+  const online = machineUp(peer);
+  useLayoutEffect(() => {
+    if (!online) { generation.current++; wait(false); show(undefined); }
+  }, [online]);
   const readPeer = (selector: string) => api.peerCheckoutProbe(peer.id, selector);
   const run = async (action: (active: () => boolean) => Promise<void>) => {
     const id = ++generation.current;
@@ -77,10 +79,11 @@ function Compare({ source, peer, repos, go }: { source: string; peer: Machine; r
   };
   return <>
     {chat && peer.repos.some(r => r.path === chat.path) &&
-      <PairedChat target={{...chat, source, machine:peer.id}} project={project} name={peer.name} close={() => openChat(undefined)} />}
+      <PairedChat online={online} target={{...chat, source, machine:peer.id}} project={project} name={peer.name} close={() => openChat(undefined)} />}
+    {!online && <p role="status">{peer.name} is offline or connecting. No comparison available.</p>}
     <form className="row" onSubmit={e => {
       e.preventDefault();
-      if (busy || !project.trim()) return;
+      if (!online || busy || !project.trim()) return;
       show(undefined);
       void run(async active => {
         const next = await compareCheckouts(project, api.localCheckoutProbe, readPeer, active);
@@ -89,7 +92,7 @@ function Compare({ source, peer, repos, go }: { source: string; peer: Machine; r
     }}>
       <input aria-label="Project name or GitHub repository" placeholder="Project or owner/repo" value={project}
         onChange={e => { generation.current++; wait(false); edit(e.target.value); show(undefined); fail(""); }} />
-      <button className="btn small" disabled={busy || !project.trim()}>{busy ? "Checking…" : "Compare"}</button>
+      <button className="btn small" disabled={!online || busy || !project.trim()}>{busy ? "Checking…" : "Compare"}</button>
     </form>
     <div className="muted">Comparison sends only a project fingerprint to {peer.name}. Viewing activity keeps this chat on this computer.</div>
     {error && <div role="alert">{error}</div>}

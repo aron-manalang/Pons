@@ -4,7 +4,7 @@ import type { ChatLog } from "./api";
 
 export type PeerOperation =
   | { op: "list" }
-  | { op: "open"; thread_id: string }
+  | { op: "open"; thread_id: string; since?: number }
   | { op: "send"; thread_id: string; repo: string; selector: string; message: string; request_id: string }
   | { op: "create"; repo: string; message: string; request_id: string };
 
@@ -36,6 +36,43 @@ export function peerMessages(value: unknown, path: string, id: string) {
   return view.log.entries.flatMap(e =>
     (e.kind === "assistant" || (e.kind === "user" && !removed.has(e.seq))) && typeof e.text === "string"
       ? [{ kind: e.kind, text: e.text, seq: e.seq }] : []);
+}
+
+// Keep just the visible text and a cursor over *all* raw entries. Status
+// can lead the transcript while the daemon flushes a committed batch.
+export function peerWindow(machine: string, path: string, id: string) {
+  let cursor: number | undefined;
+  let visible: ReturnType<typeof peerMessages> = [];
+  return {
+    matches: (host: string, repo: string, thread: string) => host === machine && repo === path && thread === id,
+    cursor: () => cursor,
+    operation: () => ({ op: "open" as const, thread_id: id, ...(cursor !== undefined && { since: cursor }) }),
+    append(value: unknown) {
+      const incoming = peerMessages(value, path, id);
+      const {log, thread} = value as {log: ChatLog; thread: Conversation};
+      const tail = log.status.last_seq;
+      let last = cursor;
+      if (!Number.isSafeInteger(tail) || tail < 0 || tail < (last ?? 0)) {
+        cursor = undefined;
+        throw new Error("Conversation cursor changed");
+      }
+      for (const entry of log.entries) {
+        if (!Number.isSafeInteger(entry.seq) || entry.seq < 1 || entry.seq > tail ||
+            (last !== undefined && entry.seq !== last + 1)) {
+          cursor = undefined;
+          throw new Error("Incomplete conversation update");
+        }
+        last = entry.seq;
+      }
+      const removed = new Set(log.entries.flatMap(e => e.kind === "message_unsent" ? [e.id] : []));
+      const previous = cursor === undefined ? [] : visible.filter(m => !removed.has(m.seq));
+      visible = [...previous, ...incoming].slice(-200);
+      cursor = last ?? 0;
+      return { messages: visible, archived: thread.archived,
+        running: log.status.running || log.status.queued > 0 || cursor < tail,
+        blocked: !!log.status.approvals?.length || !!log.status.decisions?.some(d => d.state === "open") };
+    },
+  };
 }
 
 // Only an explicit repository identifier can be included in the new brief.

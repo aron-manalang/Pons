@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { activityRoute } from "../checkoutCompare";
 import { api } from "../api";
-import { peerCatalog, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination } from "../pairedChat";
+import { peerCatalog, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination } from "../pairedChat";
 import type { Conversation } from "../threadRules";
 
-export function PairedChat({ target, name, project, close }: {
+export function PairedChat({ target, name, project, close, online }: {
+  online: boolean;
   target: Destination; name: string; project: string; close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -24,32 +26,73 @@ export function PairedChat({ target, name, project, close }: {
     return () => { live.current = false; el.close(); };
   }, []);
 
+  const feed = useRef<ReturnType<typeof peerWindow> | undefined>(undefined);
+  const [stale, markStale] = useState(false);
+  const [latest, update] = useState<Conversation>();
+  const unavailable = stale || !online;
+  const recheck = useRef(false);
+  const { report } = target;
+
   useEffect(() => {
+    if (!online) { recheck.current = true; markStale(true); return; }
     let cancelled = false;
     let timer: number;
+    let catalog: Conversation[] = [];
+    let nextCatalog = 0;
+    if (!selected) feed.current = undefined;
+    else if (!feed.current?.matches(machine, path, selected)) feed.current = peerWindow(machine, path, selected);
+    const windowForChat = feed.current;
     const read = async () => {
       try {
-        const catalog = peerCatalog(await api.pairedChat(machine, {op:"list"}), path);
-        if (cancelled) return;
-        list(catalog);
-        if (selected) {
+        if (recheck.current) {
+          const route = await activityRoute(machine, report, path,
+            selector => api.peerCheckoutProbe(machine, selector), () => !cancelled);
+          if (cancelled) return;
+          if (!route) throw new Error("Missing checkout");
+          recheck.current = false;
+        }
+        const checkCatalog = performance.now() >= nextCatalog;
+        if (checkCatalog) {
+          const value = await api.pairedChat(machine, {op:"list"});
+          if (cancelled) return;
+          catalog = peerCatalog(value, path);
+          nextCatalog = performance.now() + 5000;
+          list(catalog);
+        }
+        if (selected && windowForChat) {
           const row = catalog.find(r => r.thread_id === selected);
           if (!row) throw new Error("Missing conversation");
-          const view = await api.pairedChat(machine, {op:"open", thread_id:selected});
-          if (cancelled) return;
-          show(peerMessages(view, path, selected));
-          if (row.running || row.blocked) timer = window.setTimeout(read, row.running ? 1200 : 5000);
+          // An idle catalog with the same last sequence needs no transcript read.
+          const unchanged = checkCatalog && !row.running && row.last_seq !== undefined &&
+            row.last_seq === windowForChat.cursor();
+          let current = row;
+          if (!unchanged) {
+            const value = await api.pairedChat(machine, windowForChat.operation());
+            if (cancelled) return;
+            const next = windowForChat.append(value);
+            show(next.messages);
+            current = {...row, running:next.running, archived:next.archived, blocked:row.blocked || next.blocked};
+          }
+          update(current);
+          const fast = current.running && !current.blocked;
+          if (!fast) nextCatalog = 0;
+          timer = window.setTimeout(read, fast ? 400 : 5000);
         }
+        markStale(false);
       } catch {
-        if (!cancelled) { list(undefined); show(undefined); fail("Could not verify the conversation. Reopen chats on this computer."); }
+        if (cancelled) return;
+        nextCatalog = 0;
+        recheck.current = true;
+        markStale(true);
+        timer = window.setTimeout(read, 2500);
       }
     };
     void read();
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [machine, path, selected, revision]);
+  }, [machine, path, selected, revision, online, report]);
 
   const start = async () => {
-    if (busy || !text.trim()) return;
+    if (busy || unavailable || !text.trim()) return;
     wait(true);
     fail("");
     try {
@@ -65,20 +108,21 @@ export function PairedChat({ target, name, project, close }: {
       if (live.current) wait(false);
     }
   };
-  const current = rows?.find(r => r.thread_id === selected);
+  const current = selected && latest?.thread_id === selected ? latest : undefined;
   return <dialog className="paired-chat" ref={dialog} aria-label="Chats on paired computer"
     onCancel={e => { e.preventDefault(); dismiss(); }}>
     <div className="row"><strong className="grow">{name}</strong>
       <button type="button" className="btn ghost small" onClick={dismiss}>Close</button></div>
     <bdi dir="ltr" className="muted">{path}</bdi>
     {error && <div role="alert">{error}</div>}
+    {unavailable && <div role="status">Waiting to reconnect to {name}. Sending is paused.</div>}
     {selected ? <>
-      <button className="btn ghost small" onClick={() => { select(undefined); show(undefined); fail(""); }}>Back to chats</button>
-      <h3>{current?.title}</h3>
-      {messages?.map(m => <p key={m.seq}><strong>{m.kind === "user" ? "You" : "Assistant"}</strong><br />{m.text}</p>)}
-      <div role="status" className="muted">{current?.blocked ? "Waiting for input" : current?.running ? "Working…" : "Recent messages"}</div>
-      {current && !current.archived && !current.held && !current.blocked &&
-        <FollowUp key={current.thread_id} target={target} row={current} name={name} sent={() => refresh(n => n + 1)} />}
+      <button className="btn ghost small" onClick={() => { select(undefined); update(undefined); show(undefined); fail(""); }}>Back to chats</button>
+      <h3>{!unavailable && current?.title}</h3>
+      {!unavailable && messages?.map(m => <p key={m.seq}><strong>{m.kind === "user" ? "You" : "Assistant"}</strong><br />{m.text}</p>)}
+      {!unavailable && <div role="status" className="muted">{current?.blocked ? "Waiting for input" : current?.running ? "Working…" : "Recent messages"}</div>}
+      {current &&
+        <FollowUp paused={unavailable || current.archived || !!current.held || !!current.blocked} key={current.thread_id} target={target} row={current} name={name} sent={() => refresh(n => n + 1)} />}
       {(current?.held || current?.blocked) && <div className="muted">Review holds and requests on {name}.</div>}
     </> : <>
       <p>Start a separate chat on {name}. Only the project and the brief below will be sent.</p>
@@ -86,20 +130,21 @@ export function PairedChat({ target, name, project, close }: {
       {projectLabel(project) ? <>
         <textarea aria-label="Brief for paired computer" rows={4} disabled={busy} value={text}
           placeholder="What should this computer work on?" onChange={e => edit(e.target.value)} />
-        <button className="btn" disabled={!rows || busy || !text.trim()} onClick={() => void start()}>
+        <button className="btn" disabled={unavailable || !rows || busy || !text.trim()} onClick={() => void start()}>
           {busy ? "Starting…" : "Start on " + name}
         </button>
       </> : <p>Compare again using just the project name or owner/repository to start work.</p>}
       <h3>Recent chats</h3>
       {rows?.length === 0 && <div className="muted">No chats here yet.</div>}
-      {rows?.map(row => <button key={row.thread_id} className="btn ghost small" disabled={busy}
+      {!unavailable && rows?.map(row => <button key={row.thread_id} className="btn ghost small" disabled={busy}
         onClick={() => { fail(""); select(row.thread_id); }}>
         {row.title}{row.archived ? " · Archived" : ""}</button>)}
     </>}
   </dialog>;
 }
 
-function FollowUp({target, row, name, sent}: {
+function FollowUp({target, row, name, sent, paused}: {
+  paused: boolean;
   target: Destination; row: Conversation; name: string; sent: () => void;
 }) {
   const [draft, edit] = useState("");
@@ -110,14 +155,16 @@ function FollowUp({target, row, name, sent}: {
     live.current = true;
     return () => { live.current = false; };
   }, []);
+  const allowed = useRef(!paused);
+  useLayoutEffect(() => { allowed.current = !paused; }, [paused]);
   const send = async () => {
-    if (busy || !draft.trim()) return;
+    if (paused || busy || !draft.trim()) return;
     wait(true);
     fail(false);
     try {
       const id = await replyOnPeer(target, row, draft,
         selector => api.peerCheckoutProbe(target.machine, selector),
-        op => api.pairedChat(target.machine, op), () => live.current);
+        op => api.pairedChat(target.machine, op), () => live.current && allowed.current);
       if (id && live.current) { edit(""); sent(); }
     } catch {
       if (live.current) fail(true);
@@ -129,7 +176,7 @@ function FollowUp({target, row, name, sent}: {
     <textarea aria-label="Follow-up on paired computer" rows={3} value={draft} disabled={busy}
       placeholder={`Reply on ${name}`} onChange={e => edit(e.target.value)} />
     {error && <div role="alert">Delivery unconfirmed. Check the conversation or retry the same message.</div>}
-    <button type="button" className="btn" disabled={busy || !draft.trim()} onClick={() => void send()}>
+    <button type="button" className="btn" disabled={paused || busy || !draft.trim()} onClick={() => void send()}>
       {busy ? "Sending…" : "Send to " + name}
     </button>
   </>;

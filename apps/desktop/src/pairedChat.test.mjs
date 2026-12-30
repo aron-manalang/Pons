@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { peerCatalog, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
+import { peerWindow, peerCatalog, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
 
 const path = "/Atlas";
 const row = { repo: path, thread_id: crypto.randomUUID(), archived: false, title: "Test" };
@@ -72,4 +72,36 @@ test("a paired reply binds the checked path, host and thread across retries", as
   await assert.rejects(reply({...row, archived:true}));
   await assert.rejects(reply({...row, repo:"/another"}));
   assert.equal(attempts.length,4);
+});
+
+test("paired reads advance over raw events and apply later withdrawals without retaining tool input", () => {
+  const feed = peerWindow("mini", path, row.thread_id);
+  assert.ok(feed.matches("mini", path, row.thread_id));
+  assert.ok(!feed.matches("book", path, row.thread_id));
+  assert.ok(!feed.matches("mini", "/other", row.thread_id));
+  assert.ok(!feed.matches("mini", path, "other"));
+  const append = (entries, last_seq) => feed.append({thread:row,log:{entries,status:{last_seq,running:false}}});
+  assert.equal(feed.operation().since, undefined);
+  const first = append([{seq:41,kind:"user",text:"withdraw me"}, {seq:42,kind:"tool_call",input:"secret"}],43);
+  assert.equal(first.running,true);
+  assert.equal(feed.operation().since,42);
+  assert.equal(JSON.stringify(first).includes("secret"),false);
+  const next = append([{seq:43,kind:"message_unsent",id:41},{seq:44,kind:"assistant",text:"done"}],44);
+  assert.deepEqual(next.messages,[{seq:44,kind:"assistant",text:"done"}]);
+  assert.deepEqual(append([],44).messages,next.messages);
+  assert.equal(feed.operation().since,44);
+});
+
+test("paired reads recover from gaps and rolled back sequences with a fresh window", () => {
+  const feed = peerWindow("mini", path, row.thread_id);
+  const append = (seq, thread=row) => feed.append({thread,log:{entries:[{seq,kind:"assistant",text:"answer"}],status:{last_seq:seq}}});
+  append(1);
+  assert.throws(() => append(2,{...row,repo:"/other"}));
+  assert.equal(feed.cursor(),1);
+  assert.throws(() => append(3));
+  assert.equal(feed.cursor(),undefined);
+  assert.equal(append(3).messages.length,1);
+  assert.throws(() => append(1));
+  assert.equal(feed.cursor(),undefined);
+  assert.equal(append(1).messages.length,1);
 });
