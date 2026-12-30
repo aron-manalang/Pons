@@ -455,6 +455,7 @@ function Transcript(props: {
   // Whether the reader is at the end, so the view follows it.
   const stick = useRef(true);
   const lastTop = useRef(0);
+  const [longReply, setLongReply] = useState<number | null>(null);
 
   const { groups, results, spoke, hidden } = useMemo(() => turnActivity(entries), [entries]);
   const answeredBy = useMemo(() => {
@@ -574,14 +575,32 @@ function Transcript(props: {
   const running = !!status?.running;
   const liveTurn = running ? status?.turn ?? null : null;
 
+  const readFromStart = (button: HTMLButtonElement) => {
+    const reply = button.parentElement;
+    const el = scroller.current;
+    if (!reply || !el) return;
+    stick.current = false;
+    reply.focus({ preventScroll: true });
+    el.scrollTop += reply.getBoundingClientRect().top - el.getBoundingClientRect().top - 8;
+    lastTop.current = el.scrollTop;
+  };
+
   // Consecutive stderr lines fold into one row.
   const rows: ReactNode[] = [];
   const replyKey = replyKeys(repo);
+  let latestReply: number | undefined;
   const reply = (text: string, turn: number | undefined, seq?: number) => {
+    latestReply = seq;
     const streaming = seq === undefined;
     rows.push(
-      <div key={replyKey(turn, seq)} aria-label={streaming ? "Reply in progress" : undefined}>
+      <div key={replyKey(turn, seq)} data-reply={seq} tabIndex={longReply === seq ? -1 : undefined} aria-label={streaming ? "Reply in progress" : undefined}>
         <Markdown text={text} className="chat-assistant selectable" streaming={streaming} actions={actions} />
+        {longReply === seq && (
+          <button type="button" className="btn ghost small reply-start"
+            onClick={e => readFromStart(e.currentTarget)}>
+            <span aria-hidden="true">↑</span> Start of reply
+          </button>
+        )}
       </div>,
     );
   };
@@ -714,6 +733,28 @@ function Transcript(props: {
   }
 
   if (props.preview) reply(props.preview.text, props.preview.turn);
+
+  // Following the end can put the conclusion above the viewport. Measure
+  // only the latest finished answer, excluding its own navigation control.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const seq = latestReply;
+    const prose = !running && loaded && seq !== undefined
+      ? log.current?.querySelector(`:scope > [data-reply="${seq}"] > .chat-assistant`)
+      : null;
+    if (!el || !prose || seq === undefined) {
+      setLongReply(null);
+      return;
+    }
+    const measure = () => {
+      setLongReply(el.clientHeight > 0 && prose.clientHeight > el.clientHeight ? seq : null);
+    };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    watch.observe(prose);
+    return () => watch.disconnect();
+  }, [latestReply, loaded, running]);
   return (
     <div className="chat-scroll" ref={scroller} onScroll={onScroll}>
       <div className="chat-column chat-log" ref={log}>

@@ -2573,6 +2573,9 @@ original caller, action and target before accepting an answer. One-use
 sandbox grants bind the run, actor, working directory, tool and input digest.
 
 Desktop and paired owner phones use New Chat, Recents, Search and Inbox.
+When the latest completed desktop reply is taller than the transcript,
+“Start of reply” below it moves keyboard focus and scrolls to its opening.
+Normal end-following resumes when the reader returns to the bottom.
 Opening another thread leaves the runner alone. Drafts and scroll positions
 are scoped to the conversation. The phone includes the selected client in
 that scope. Explicit requests to start another conversation in the desktop
