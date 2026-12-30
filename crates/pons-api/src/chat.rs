@@ -580,6 +580,9 @@ pub enum ChatEntryKind {
 /// `pons chat status`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatStatus {
+    /// Process and journal cursor from the same snapshot as the transcript.
+    #[serde(skip)]
+    pub(crate) live_cursor: Option<(u64, u64)>,
     /// A receipt still awaits delivery. Not evidence of a running process.
     #[serde(default, skip_serializing_if = "is_false")]
     pub worker_result_pending: bool,
@@ -1056,6 +1059,7 @@ fn status_of(state: &ChatState) -> ChatStatus {
         || !background_tasks.is_empty()
         || !foreground_tasks.is_empty();
     let mut status = ChatStatus {
+        live_cursor: state.live.as_ref().map(|p| (p.n, p.lines)),
         worker_result_pending: state.worker_receipts.iter().any(|r| !r.delivered)
             && threads::workspace(Path::new(&state.repo)),
         history_only: false,

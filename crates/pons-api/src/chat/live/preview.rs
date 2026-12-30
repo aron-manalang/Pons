@@ -1,9 +1,9 @@
 //! Filter partial Claude events before the detached process journal.
-//! The regular replay stream stays authoritative. A separate private file
-//! holds only the current text block, keyed to its acknowledged input line.
+//! The replay stream stays authoritative. Private files hold the current
+//! and preceding prefixes, bound to an input line and journal interval.
 use serde_json::Value;
 use std::fs::File;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 const LIMIT: usize = 64 * 1024;
@@ -43,16 +43,34 @@ pub fn daemon_entry() -> io::Result<bool> {
     Ok(true)
 }
 
-pub(super) fn location(dir: &Path, n: u64) -> PathBuf {
-    dir.join("live").join(format!("{n}.preview"))
+fn location(dir: &Path, n: u64) -> PathBuf {
+    dir.join("live").join(format!("{n}.preview2"))
 }
 
-pub(in crate::chat) fn read(root: &Path, turn: u64, session: &str) -> Option<String> {
+fn previous(path: &Path) -> PathBuf {
+    path.with_extension("previous-preview2")
+}
+
+pub(super) fn cleanup(dir: &Path, n: u64) {
+    let path = location(dir, n);
+    let _ = std::fs::remove_file(previous(&path));
+    let _ = std::fs::remove_file(path);
+    // A detached filter started by an older daemon uses the original format.
+    let _ = std::fs::remove_file(dir.join("live").join(format!("{n}.preview")));
+}
+
+pub(in crate::chat) fn read(
+    root: &Path,
+    turn: u64,
+    session: &str,
+    (process, lines): (u64, u64),
+) -> Option<String> {
     let dir = super::chat_dir(root);
     let state = super::read_state(&dir, root);
     let running = state.running?;
     let n = running.live?;
-    if running.turn != turn
+    if n != process
+        || running.turn != turn
         || running.session_id != session
         || running.stop_requested
         || !state.live.is_some_and(|p| p.n == n && p.closing.is_none())
@@ -60,10 +78,21 @@ pub(in crate::chat) fn read(root: &Path, turn: u64, session: &str) -> Option<Str
     {
         return None;
     }
-    let mut file = File::open(location(&dir, n)).ok()?;
-    let mut header = [0; 8];
-    file.read_exact(&mut header).ok()?;
-    if u64::from_le_bytes(header) != running.first_line {
+    let path = location(&dir, n);
+    visible(&path, running.first_line, lines)
+        .or_else(|| visible(&previous(&path), running.first_line, lines))
+}
+
+// The filter can be ahead of the journal reader. A preview belongs only
+// to snapshots between the preceding assistant commit and its own.
+fn visible(path: &Path, first: u64, lines: u64) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let mut number = || {
+        let mut bytes = [0; 8];
+        file.read_exact(&mut bytes).ok()?;
+        Some(u64::from_le_bytes(bytes))
+    };
+    if number()? != first || lines < number()? || lines >= number()? {
         return None;
     }
     let mut text = String::new();
@@ -84,13 +113,27 @@ impl Block {
         self.file = None;
         let _ = std::fs::remove_file(&self.path);
     }
-    fn append(&mut self, first: u64, text: &str) -> io::Result<()> {
+    fn finish(&mut self, through: u64) {
+        let old = previous(&self.path);
+        let _ = std::fs::remove_file(&old);
+        if let Some(mut file) = self.file.take()
+            && file.seek(SeekFrom::Start(16)).is_ok()
+            && file.write_all(&through.to_le_bytes()).is_ok()
+        {
+            drop(file);
+            let _ = std::fs::rename(&self.path, old);
+        }
+        self.clear();
+    }
+    fn append(&mut self, first: u64, required: u64, text: &str) -> io::Result<()> {
         if text.is_empty() || self.remaining == 0 {
             return Ok(());
         }
         if self.file.is_none() {
             let mut file = pons_platform::private::create(&self.path)?;
             file.write_all(&first.to_le_bytes())?;
+            file.write_all(&required.to_le_bytes())?;
+            file.write_all(&u64::MAX.to_le_bytes())?;
             self.file = Some(file);
         }
         let end = text.floor_char_boundary(text.len().min(self.remaining));
@@ -110,6 +153,7 @@ impl Block {
 impl Drop for Block {
     fn drop(&mut self) {
         self.clear();
+        let _ = std::fs::remove_file(previous(&self.path));
     }
 }
 
@@ -128,6 +172,7 @@ fn filter(
     let mut line = Vec::new();
     let mut first = None;
     let mut written = 0u64;
+    let mut required = 0;
     loop {
         line.clear();
         if input.read_until(b'\n', &mut line)? == 0 {
@@ -153,7 +198,7 @@ fn filter(
                                 block.remaining = LIMIT;
                                 let text =
                                     event["content_block"]["text"].as_str().unwrap_or_default();
-                                if block.append(start, text).is_err() {
+                                if block.append(start, required, text).is_err() {
                                     block.clear();
                                 }
                             }
@@ -164,7 +209,7 @@ fn filter(
                                 && event["delta"]["type"] == "text_delta" =>
                         {
                             if let Some(text) = event["delta"]["text"].as_str()
-                                && block.append(start, text).is_err()
+                                && block.append(start, required, text).is_err()
                             {
                                 block.clear();
                             }
@@ -180,10 +225,15 @@ fn filter(
                     Some("user") if msg["isReplay"] == true && msg["session_id"] == session => {
                         first.get_or_insert(written);
                     }
-                    Some("assistant") => block.clear(),
+                    Some("assistant") => {
+                        required = written + 1;
+                        block.finish(required);
+                    }
                     Some("result") => {
                         block.clear();
                         first = None;
+                        required = 0;
+                        let _ = std::fs::remove_file(previous(&block.path));
                     }
                     _ => {}
                 }
@@ -260,6 +310,10 @@ mod tests {
             delta("late"),
             marker.clone(),
             json!({"type":"assistant"}),
+            json!({"type":"user","message":{"content":[{"type":"tool_result"}]}}),
+            start.clone(),
+            delta("next"),
+            marker.clone(),
             json!({"type":"result"}),
             start.clone(),
             delta("orphan"),
@@ -278,18 +332,48 @@ mod tests {
         filter(input.as_slice(), &mut output, path.clone(), "s").unwrap();
         assert!(!path.exists());
         let mut expected = 1u64.to_le_bytes().to_vec();
+        expected.extend_from_slice(&0u64.to_le_bytes());
+        expected.extend_from_slice(&u64::MAX.to_le_bytes());
         expected.extend_from_slice(b"readable");
         assert_eq!(output.samples[2], Some(expected.clone()));
         assert_eq!(output.samples[3], Some(expected));
-        for i in [0, 1, 4, 5, 6, 7] {
+        for i in [0, 1, 4, 5, 7, 8, 9] {
             assert!(output.samples[i].is_none());
         }
-        let last = output.samples[8].as_ref().unwrap();
-        assert_eq!(&last[..8], &7u64.to_le_bytes());
-        assert_eq!(last.len(), 8 + LIMIT - 1);
+        let next = output.samples[6].as_ref().unwrap();
+        assert_eq!(&next[8..16], &5u64.to_le_bytes());
+        assert_eq!(&next[24..], b"next");
+        let last = output.samples[10].as_ref().unwrap();
+        assert_eq!(&last[..8], &9u64.to_le_bytes());
+        assert_eq!(&last[8..16], &0u64.to_le_bytes());
+        assert_eq!(last.len(), 24 + LIMIT - 1);
         let log = String::from_utf8(output.lines).unwrap();
         assert!(!log.contains("stream_event"));
-        assert_eq!(log.lines().count(), 9);
+        assert_eq!(log.lines().count(), 11);
+    }
+
+    #[test]
+    fn a_tool_boundary_keeps_each_preview_with_its_own_transcript() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("1.preview2");
+        let mut block = Block {
+            path: path.clone(),
+            file: None,
+            index: Some(0),
+            remaining: LIMIT,
+        };
+        block.append(1, 0, "before").unwrap();
+        block.finish(4);
+        block.append(1, 4, "after").unwrap();
+        assert_eq!(visible(&previous(&path), 1, 3).as_deref(), Some("before"));
+        assert_eq!(visible(&path, 1, 3), None);
+        assert_eq!(visible(&previous(&path), 1, 4), None);
+        assert_eq!(visible(&path, 1, 4).as_deref(), Some("after"));
+        assert_eq!(visible(&path, 2, 4), None);
+        block.finish(7);
+        assert_eq!(visible(&previous(&path), 1, 3), None);
+        drop(block);
+        assert!(!path.exists() && !previous(&path).exists());
     }
 
     #[test]

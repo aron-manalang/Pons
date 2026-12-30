@@ -2496,8 +2496,13 @@ field. The detached wrapper filters partial messages before journaling
 and preserves the provider's exit status. Only top-level text from the
 current session and text block can enter the owner-only temporary preview.
 The live process number and acknowledged input line bind it to a turn.
-The prefix is capped at 64 KiB and removed on a block change, completed
-assistant message, result or process exit. A stop hides it immediately.
+Each prefix is capped at 64 KiB. At an assistant boundary the filter keeps
+one previous prefix for readers whose transcript still precedes the saved
+message. The journal cursor of that exact snapshot selects at most one
+prefix. Later prose cannot replace the earlier reply before it is saved.
+A new block replaces the active prefix. Result and exit clear both slots.
+A stop hides them immediately. Older filters continue journaling without
+exposing an unversioned prefix to the new reader.
 Partial messages never release held input or count as a completed reply.
 Existing live processes keep their launch options until they close.
 Unsupported live flags use the existing one-process-per-turn fallback.

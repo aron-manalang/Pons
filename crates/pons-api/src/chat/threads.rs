@@ -1170,9 +1170,10 @@ pub fn dispatch(
                     ChatBackend::Codex => {
                         backend::codex::preview::read(&chat_dir(&root), turn, session)
                     }
-                    ChatBackend::Claude if log.status.live => {
-                        live::preview::read(&root, turn, session)
-                    }
+                    ChatBackend::Claude if log.status.live => log
+                        .status
+                        .live_cursor
+                        .and_then(|cursor| live::preview::read(&root, turn, session, cursor)),
                     _ => None,
                 })
             {
