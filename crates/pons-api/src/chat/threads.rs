@@ -1234,6 +1234,8 @@ pub fn dispatch(
 /// The enclosing chat file owns the receipt across provider session changes.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct WorkerReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
     #[serde(default = "legacy_receipt")]
     pub(super) delivered: bool,
     lane: String,
@@ -1390,6 +1392,7 @@ fn remember_worker(state: &mut ChatState, run: &agents::AgentRun, identity: Stri
     receipts.insert(
         0,
         WorkerReceipt {
+            group: None,
             delivered: true,
             lane: run.lane.clone(),
             identity,

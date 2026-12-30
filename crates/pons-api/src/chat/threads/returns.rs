@@ -136,8 +136,7 @@ fn commit(root: &Path, results: &[Completion]) -> Result<(), String> {
         if chat.state.repo != root_string(root) {
             return Err("worker owner changed".into());
         }
-        let mut lines = Vec::new();
-        let mut failed = 0;
+        let mut pending = Vec::new();
         for result in results {
             let receipt = chat
                 .state
@@ -147,12 +146,17 @@ fn commit(root: &Path, results: &[Completion]) -> Result<(), String> {
                 .ok_or("missing receipt")?;
             if !receipt.delivered {
                 receipt.delivered = true;
-                failed += usize::from(!result.success);
-                lines.push(result.text.as_str());
+                pending.push((receipt.group.clone(), result));
             }
         }
-        if !lines.is_empty() {
-            let count = lines.len();
+        // Do not reorder interleaved requests to make a larger summary.
+        for batch in pending.chunk_by(|a, b| a.0 == b.0) {
+            let count = batch.len();
+            let failed = batch.iter().filter(|(_, result)| !result.success).count();
+            let lines: Vec<_> = batch
+                .iter()
+                .map(|(_, result)| result.text.as_str())
+                .collect();
             let heading = match (count, failed) {
                 (1, _) => String::new(),
                 (_, 0) => format!("{count} workers finished successfully.\n\n"),
@@ -161,6 +165,7 @@ fn commit(root: &Path, results: &[Completion]) -> Result<(), String> {
             };
             let text = heading + &lines.join("\n\n");
             chat.push(None, None, ChatEntryKind::Notice { text });
+            chat.new.last_mut().unwrap().worker_group = batch[0].0.clone();
         }
         Ok(())
     })?;
@@ -288,6 +293,7 @@ mod tests {
         update(&root, |chat| {
             for (i, item) in results.iter().enumerate() {
                 chat.state.worker_receipts.push(WorkerReceipt {
+                    group: None,
                     lane: i.to_string(),
                     identity: item.identity.clone(),
                     delivered: i == 0,
@@ -312,6 +318,62 @@ mod tests {
             "2 worker results · 1 needs attention.\n\ncheck passed\n\ncheck failed"
         );
         assert!(checked_state(&root).unwrap().queue.is_empty());
+    }
+
+    #[test]
+    fn one_poll_keeps_distinct_requests_in_launch_order_across_replay() {
+        let _guard = super::super::super::tests::general_lock();
+        let root = super::super::super::tests::temp_home().join(new_session_id());
+        fs::create_dir_all(&root).unwrap();
+        let groups = [Some("a"), Some("a"), Some("b"), Some("a"), None];
+        let mut results = Vec::new();
+        update(&root, |chat| {
+            for (index, group) in groups.iter().enumerate() {
+                let identity = new_session_id();
+                chat.state.worker_receipts.push(WorkerReceipt {
+                    group: group.map(str::to_owned),
+                    lane: index.to_string(),
+                    identity: identity.clone(),
+                    delivered: false,
+                });
+                results.push(Completion {
+                    path: root.join(&identity),
+                    identity,
+                    success: index != 2,
+                    text: format!("part {index}"),
+                });
+            }
+            Ok(())
+        })
+        .unwrap();
+        for _ in 0..2 {
+            for item in &results {
+                fs::write(&item.path, "").unwrap();
+            }
+            commit(&root, &results).unwrap();
+        }
+        let entries = read_entries(&chat_dir(&root));
+        let rows: Vec<_> = entries
+            .iter()
+            .map(|e| {
+                let ChatEntryKind::Notice { text } = &e.entry else {
+                    panic!("expected notice")
+                };
+                (e.worker_group.as_deref(), text.as_str())
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                (
+                    Some("a"),
+                    "2 workers finished successfully.\n\npart 0\n\npart 1"
+                ),
+                (Some("b"), "part 2"),
+                (Some("a"), "part 3"),
+                (None, "part 4")
+            ]
+        );
     }
 
     #[test]
@@ -418,6 +480,7 @@ mod tests {
         agents::save_run(&run).unwrap();
         update(&root, |chat| {
             chat.state.worker_receipts.push(WorkerReceipt {
+                group: None,
                 lane: lane.into(),
                 identity: worker_identity(&root, &run).unwrap(),
                 delivered: false,

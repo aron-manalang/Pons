@@ -145,6 +145,7 @@ fn detector_pairs_calls_and_skips_entries_outside_turns() {
         lane: None,
     };
     let entry = |seq, turn, entry| ChatEntry {
+        worker_group: None,
         seq,
         ts: 0,
         turn,
@@ -1027,6 +1028,7 @@ fn detect(lines: &[(String, Option<u64>)]) -> Vec<Failure> {
         for entry in parser.line(line) {
             seq += 1;
             let entry = ChatEntry {
+                worker_group: None,
                 seq,
                 ts: 0,
                 turn: *turn,

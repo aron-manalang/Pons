@@ -425,6 +425,7 @@ fn start_kind(cmd: &ShellCommand) -> ChatEntryKind {
 /// event after `chat_run`).
 pub fn start_entry(cmd: &ShellCommand) -> ChatEntry {
     ChatEntry {
+        worker_group: None,
         seq: cmd.id,
         ts: cmd.started_at,
         turn: None,

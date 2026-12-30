@@ -675,6 +675,7 @@ mod tests {
 
     fn entry(seq: u64, ts: i64, entry: ChatEntryKind) -> ChatEntry {
         ChatEntry {
+            worker_group: None,
             seq,
             ts,
             turn: Some(1),

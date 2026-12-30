@@ -557,6 +557,7 @@ mod tests {
             MessageTurn::Pending
         );
         let end = serde_json::to_value(ChatEntry {
+            worker_group: None,
             seq: 8,
             ts: 1,
             turn: Some(2),

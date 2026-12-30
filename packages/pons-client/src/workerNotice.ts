@@ -5,7 +5,7 @@ export function workerNotice(text: string) {
   return { heading, body: lines.join("\n").replace(/^\n/, "") };
 }
 
-type Entry = { kind: string; seq: number; ts: number; turn?: number; text?: string };
+type Entry = { kind: string; seq: number; ts: number; turn?: number; text?: string; worker_group?: string };
 
 // Only inspect the daemon heading. An answer can itself contain status lines.
 function counts(entry: Entry) {
@@ -37,7 +37,11 @@ export function groupWorkerReturns<T extends Entry>(entries: T[]): T[] {
     let last = i;
     while (count < 4 && last + 1 < entries.length) {
       const next = entries[last + 1];
-      if (next.seq !== entries[last].seq + 1 || next.ts < entries[last].ts || next.ts - first.ts > 60_000) break;
+      if (next.seq !== entries[last].seq + 1 || next.ts < entries[last].ts) break;
+      // New delegated launches carry the initiating request across restarts.
+      // Only untagged notices use the historical one-minute window.
+      if (next.worker_group !== first.worker_group) break;
+      if (!first.worker_group && next.ts - first.ts > 60_000) break;
       const more = counts(next);
       if (!more || count + more.count > 4) break;
       count += more.count;

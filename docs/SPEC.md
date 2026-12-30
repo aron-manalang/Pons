@@ -2877,13 +2877,16 @@ fallback for missed exits, new launches and stale routes. No extra timer
 runs when there are no watched workers.
 Each poll checks up to eight conversations in round-robin order. New
 arrivals join behind waiting conversations. A busy slot is skipped until
-a later pass. Finished workers in the same chat and pass share one
-notice, with individual exit statuses and answers in launch order. The
-daemon never waits for a running sibling to complete a summary.
-Desktop and mobile display adjacent worker notices from an independent
-conversation together across delivery passes, up to four results within
-one minute of the first. Gaps, intervening entries and reversed timestamps
-end a group. Each result keeps its status and plain text. Grouping leaves
+a later pass. Each delegated launch records an opaque group derived from
+the conversation, session, turn and latest acknowledged input at proposal
+time. The group is only a display hint. Authorization and delivery still
+use individual receipts. A poll combines adjacent ready results from the
+same group in launch order. It never waits for a running sibling.
+Desktop and mobile can combine up to four adjacent results across delivery
+passes even after a long pause if their groups match. Untagged notices
+from older versions and direct owner launches retain the one-minute
+window and never join a tagged group. Gaps, intervening entries and
+reversed timestamps end a group. Each result keeps its status and plain text. Grouping leaves
 the stored entries, delivery timing and read cursors intact.
 No extra provider turn runs. Completion alone does not establish
 verification, landing or deployment.

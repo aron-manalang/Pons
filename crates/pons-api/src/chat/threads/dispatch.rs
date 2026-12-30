@@ -370,6 +370,7 @@ impl Launch {
                 receipts.insert(
                     0,
                     WorkerReceipt {
+                        group: self.binding.as_ref().map(|b| b.group.clone()),
                         delivered: false,
                         lane: lane.clone(),
                         identity,
@@ -416,6 +417,7 @@ fn check_revision(repo: &Path, expected: &str) -> Result<(), String> {
 }
 
 struct Binding {
+    group: String,
     targets: Vec<WorkerTarget>,
     revision: String,
     session: String,
@@ -574,6 +576,10 @@ pub(in crate::chat) async fn delegate(
         .file_name()
         .and_then(|n| n.to_str())
         .ok_or("invalid conversation")?;
+    // Capture the acknowledged input before approval. A later steer can
+    // join the same provider turn while an earlier worker is still running.
+    let input_seq = state.running.as_ref().and_then(|r| r.messages.last());
+    let group = fingerprint(&json!(["worker-group", id, session, turn, input_seq]).to_string());
     let repo = own_record(root)?
         .thread
         .repo
@@ -653,6 +659,7 @@ pub(in crate::chat) async fn delegate(
     )
     .await?;
     launch.binding = Some(Binding {
+        group,
         targets,
         revision,
         turn,
@@ -840,6 +847,7 @@ mod tests {
         assert!(admit(&other).is_ok());
         update(&first, |chat| {
             chat.state.worker_receipts.push(WorkerReceipt {
+                group: None,
                 identity: "active".into(),
                 lane: "active".into(),
                 delivered: false,

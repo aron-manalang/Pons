@@ -382,6 +382,9 @@ impl ChatState {
 /// One line of the transcript.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChatEntry {
+    /// Presentation only. Never used for worker authorization or delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_group: Option<String>,
     /// Increases by one per entry, across resets: a cursor for `log --since`.
     pub seq: u64,
     /// Unix milliseconds.
@@ -923,6 +926,7 @@ impl Chat {
         self.state.last_seq += 1;
         self.state.focus.observe(self.state.last_seq, turn, &entry);
         self.new.push(ChatEntry {
+            worker_group: None,
             seq: self.state.last_seq,
             ts: now_ms(),
             turn,
@@ -2174,6 +2178,7 @@ fn recent_entries_match_full_read_across_chunk_boundaries() {
     let dir = tempfile::tempdir().unwrap();
     let entries: Vec<_> = (1..=6)
         .map(|seq| ChatEntry {
+            worker_group: None,
             seq,
             ts: 0,
             turn: None,
@@ -3651,6 +3656,7 @@ pub(crate) mod tests {
         let dir = chat_dir(&root);
         std::fs::create_dir_all(&dir).unwrap();
         let entry = |seq| ChatEntry {
+            worker_group: None,
             seq,
             ts: 0,
             turn: None,
@@ -3701,6 +3707,7 @@ pub(crate) mod tests {
     fn a_crash_between_state_and_transcript_neither_loses_nor_repeats() {
         let dir = tempfile::tempdir().unwrap();
         let entry = |seq: u64| ChatEntry {
+            worker_group: None,
             seq,
             ts: 0,
             turn: None,
@@ -3823,6 +3830,7 @@ warning: something on stderr
     #[test]
     fn entries_round_trip_with_a_kind_tag() {
         let entry = ChatEntry {
+            worker_group: None,
             seq: 3,
             ts: 1,
             turn: Some(2),

@@ -285,6 +285,7 @@ impl Chat {
     fn push(&mut self, turn: Option<u64>, line: Option<u64>, entry: ChatEntryKind) -> u64 {
         self.state.last_seq += 1;
         self.new.push(ChatEntry {
+            worker_group: None,
             seq: self.state.last_seq,
             ts: now_ms(),
             turn,

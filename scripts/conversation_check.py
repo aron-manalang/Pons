@@ -205,6 +205,9 @@ def exercise(home, mcp, client, replay, observe, restart):
         assert "CHECK_A_PROGRESS" not in str(view["status"])
         if t == a:
             assert "CHECK_B" not in str(view)
+            returns = [e for e in view["entries"] if e["kind"] == "notice" and "WORKER_RESULT_" in e["text"]]
+            group, = {e["worker_group"] for e in returns}
+            assert len(group) == 64 and all(c in "0123456789abcdef" for c in group)
             for marker in started:
                 assert str(view["entries"]).count("WORKER_RESULT_" + marker.stem) == 1
         else:

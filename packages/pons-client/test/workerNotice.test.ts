@@ -36,3 +36,23 @@ test("separate returns across messages, decisions, turn notices, gaps and long p
     assert.equal(groupWorkerReturns(log), log);
   }
 });
+
+test("delayed siblings group only across matching request boundaries", () => {
+  const tagged = (seq: number, group: string, ts?: number) =>
+    ({ ...notice(seq, undefined, ts), worker_group: group });
+  const first = tagged(1, "a");
+  const sibling = tagged(2, "a", 180_000);
+  const log = [first, sibling];
+  const before = JSON.stringify(log);
+  const rows = groupWorkerReturns(log);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].worker_group, "a");
+  assert.equal(rows[0].seq, 1);
+  assert.equal(rows[0].text, "2 workers finished successfully.\n\n" + first.text + "\n\n" + sibling.text);
+  assert.equal(JSON.stringify(log), before);
+  for (const separate of [
+    [first, tagged(2, "b")], [first, notice(2)], [notice(1), tagged(2, "a")],
+    [first, tagged(3, "a")], [first, tagged(2, "a", 999)],
+    [first, notice(2, "Decision 1"), tagged(3, "a")],
+  ]) assert.equal(groupWorkerReturns(separate), separate);
+});

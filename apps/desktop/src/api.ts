@@ -1719,7 +1719,7 @@ export type ChatEntry = ChatEntryBase & (
     kind: "turn_end"; exit_code: number | null; stopped: boolean; error?: string | null; duration_ms: number;
     usage: RunUsage; model?: string | null; result?: string | null;
   }
-  | { kind: "notice"; text: string }
+  | { kind: "notice"; text: string; worker_group?: string }
   | { kind: "turn_input"; messages: number[] }
   /** A queued message was taken back (#183): its `user` entry is hidden. */
   | { kind: "message_unsent"; id: number; by?: string | null }
