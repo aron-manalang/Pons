@@ -1,3 +1,4 @@
+import { readWorkers } from "./threadWorkers.ts";
 import { groupWorkerReturns, isWorkerReturn, workerReadWindow } from "../../../packages/pons-client/src/workerNotice.ts";
 import { activityRoute, type CheckoutReport } from "./checkoutCompare.ts";
 import { acknowledge, requestKey, type Conversation } from "./threadRules.ts";
@@ -5,6 +6,7 @@ import type { ChatLog } from "./api";
 
 export type PeerOperation =
   | { op: "list" }
+  | { op: "snapshot"; thread_id: string }
   | { op: "open"; thread_id: string; since?: number }
   | { op: "send"; thread_id: string; repo: string; selector: string; message: string; request_id: string }
   | { op: "create"; repo: string; message: string; request_id: string };
@@ -26,6 +28,20 @@ export function peerCatalog(value: unknown, path: string): Conversation[] {
   const rows = value.filter(r => belongs(r, path));
   if (new Set(rows.map(r => r.thread_id)).size !== rows.length) throw new Error("Ambiguous conversation");
   return rows.sort((a, b) => b.created_ms - a.created_ms);
+}
+
+export async function peerWorkers(value: unknown, path: string, id: string) {
+  const view = value as { project?: string; worker_status?: { partial?: boolean } };
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(path));
+  const project = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+  if (view?.project !== project || typeof view.worker_status?.partial !== "boolean") {
+    throw new Error("Worker status unavailable");
+  }
+  const { workers, partial } = readWorkers(id, value);
+  return { partial, rows: workers.map(({ lane, running, exit_code }) => ({
+    lane, status: running ? "Running" : exit_code === null ? "Outcome unknown"
+      : exit_code === 0 ? "Succeeded" : "Failed",
+  })) };
 }
 
 export function peerMessages(value: unknown, path: string, id: string) {

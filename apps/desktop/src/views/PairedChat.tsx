@@ -2,7 +2,7 @@ import { workerNotice } from "../../../../packages/pons-client/src/workerNotice.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { activityRoute } from "../checkoutCompare";
 import { api } from "../api";
-import { peerCatalog, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination } from "../pairedChat";
+import { peerWorkers, peerCatalog, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination } from "../pairedChat";
 import type { Conversation } from "../threadRules";
 
 export function PairedChat({ target, name, project, close, online }: {
@@ -120,6 +120,8 @@ export function PairedChat({ target, name, project, close, online }: {
     {selected ? <>
       <button className="btn ghost small" onClick={() => { select(undefined); update(undefined); show(undefined); fail(""); }}>Back to chats</button>
       <h3>{!unavailable && current?.title}</h3>
+      {!unavailable && current && <PeerWorkers key={JSON.stringify([machine, path, selected])}
+        machine={machine} path={path} thread={selected} />}
       {!unavailable && messages?.map(m => {
         if (m.kind === "notice") {
           const result = workerNotice(m.text);
@@ -151,6 +153,41 @@ export function PairedChat({ target, name, project, close, online }: {
         {row.title}{row.archived ? " · Archived" : ""}</button>)}
     </>}
   </dialog>;
+}
+
+function PeerWorkers({ machine, path, thread }: { machine: string; path: string; thread: string }) {
+  const [view, setView] = useState<{ data: Awaited<ReturnType<typeof peerWorkers>>; time: string }>();
+  const [busy, wait] = useState(false);
+  const [error, fail] = useState(false);
+  const check = async () => {
+    wait(true);
+    fail(false);
+    setView(undefined);
+    try {
+      const value = await api.pairedChat(machine, { op: "snapshot", thread_id: thread });
+      const data = await peerWorkers(value, path, thread);
+      setView({ data, time: new Date().toLocaleTimeString() });
+    } catch {
+      fail(true);
+    } finally {
+      wait(false);
+    }
+  };
+  return <section aria-label="Worker status">
+    <button type="button" className="btn ghost small" disabled={busy} onClick={check}>
+      {busy ? "Checking workers…" : view ? "Refresh workers" : "Check workers"}
+    </button>
+    <div role="status">
+      {error && "Worker status unavailable. Try again."}
+      {view && <>
+        <span className="muted">Checked at {view.time}</span>
+        {view.data.partial && <div>Some worker details are unavailable.</div>}
+        {!view.data.partial && !view.data.rows.length && <div>No workers reported.</div>}
+        {view.data.rows.map(({ lane, status }, i) =>
+          <div key={i}><bdi>{lane}</bdi> · {status}</div>)}
+      </>}
+    </div>
+  </section>;
 }
 
 function FollowUp({target, row, name, sent, paused}: {

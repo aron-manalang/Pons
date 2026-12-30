@@ -2811,6 +2811,10 @@ rules as the local transcript, including across incremental reads.
 Hidden events still advance the cursor and interrupt groups. A pending
 worker receipt allows up to 30 extra fast reads while the turn is idle.
 It does not establish that the worker is running.
+Check workers reads a single snapshot from the selected peer on demand.
+The thread ID and project fingerprint must match. Show the local check
+time, lane names, observed outcomes and any partial coverage warning.
+Changing chats or losing contact clears the read-only report.
 Withdrawn messages and tool details are omitted. Approvals and holds
 stay on the owning computer.
 

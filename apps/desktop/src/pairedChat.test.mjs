@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { peerWindow, peerCatalog, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
+import { peerWorkers, peerWindow, peerCatalog, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
 
 const path = "/Atlas";
 const row = { repo: path, thread_id: crypto.randomUUID(), archived: false, title: "Test" };
@@ -137,4 +137,18 @@ test("pending paired results stop fast reads after the budget and recover on a n
   assert.equal(tick(true),false);
   assert.equal(tick(false),false);
   assert.equal(tick(true),true);
+});
+
+test("paired worker reads require matching checkout and chat and expose only verified status", async () => {
+  const project = Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(path))).toString("hex");
+  const worker = { worker_id:"a".repeat(64), lane:"build", running:true, exit_code:null, input:"private" };
+  const view = { project, thread_id:row.thread_id, worker_status:{partial:true}, workers:[worker] };
+  for (const [running, exit_code, status] of [[true,null,"Running"], [false,null,"Outcome unknown"],
+    [false,0,"Succeeded"], [false,2,"Failed"]]) {
+    assert.deepEqual(await peerWorkers({...view,workers:[{...worker,running,exit_code}]}, path, row.thread_id),
+      {partial:true, rows:[{lane:"build",status}]});
+  }
+  for (const change of [{project:"other"}, {thread_id:"other"}, {workers:[{}]}, {worker_status:{}}]) {
+    await assert.rejects(peerWorkers({...view,...change}, path, row.thread_id));
+  }
 });
