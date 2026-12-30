@@ -1973,6 +1973,13 @@ export const api = {
     describeEvidence(thread_id, await request<ThreadEvidence>("", "chat_threads", { operation: { ...action, thread_id } })),
   previewRepair: () => request<{ copies: number; chats?: number; cursor?: string }>("", "chat_threads", { operation: { op: "preview_repair" } }),
   applyRepair: (repair_cursor: string) => request<{ copies: number; chats: number }>("", "chat_threads", { operation: { op: "apply_repair", repair_cursor } }),
+  localCheckoutProbe: (message: string) =>
+    request<unknown>("", "chat_threads", { operation: { op: "checkout_probe", message } }),
+  recheckCheckout: (selector: string) =>
+    request<unknown>("", "chat_threads", { operation: { op: "checkout_probe", selector } }),
+  peerCheckoutProbe: (machine: string, selector: string) =>
+    callMachine<unknown>(machine, "machine_pons", { machine, repo: "",
+      request: { method: "chat_threads", params: { operation: { op: "checkout_probe", selector } } } }),
   originChoices: (message: string) => request<string[]>("", "chat_threads", { operation: { op: "origin_choices", message } }),
   inboxCatalog: () => request<InboxCatalog>("", "chat_threads", { operation: { op: "inbox_catalog" } }),
   threads: () => request<Conversation[]>("", "chat_threads", { operation: { op: "list" } }),

@@ -2791,6 +2791,16 @@ different checkout. Ask the owner to resolve ambiguity and verify the
 chosen path again on that host with the original brief. Discovery cannot
 grant access, prove credentials or authorize execution.
 
+The desktop conversation menu offers **Compare repositories across
+computers** when another computer is paired. The owner supplies a project
+name or GitHub slug and chooses one computer. Only Compare starts the
+lookup. The remote request carries the selector alone. Results are
+grouped by computer and restricted to its known registry. An incomplete
+lookup stays visible. View activity repeats the selected host’s probe
+before navigating to its project. Closing the comparison, editing the
+query or changing computers invalidates pending navigation. This action
+does not connect a repository, transfer the draft or launch work.
+
 For the native check, use an isolated WebKit profile and a disposable
 daemon with synthetic providers. Leave the setup offer untouched, click
 New Chat and press Enter to send “Plan a garden”. Check focus and the

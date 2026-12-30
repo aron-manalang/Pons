@@ -1,3 +1,4 @@
+import { CheckoutComparison } from "./CheckoutComparison";
 import { workerReadWindow } from "../../../../packages/pons-client/src/workerNotice.ts";
 import { separateCheckout } from "../../../../packages/pons-client/src/newBrief.ts";
 import { archiveLabel, earlierWork } from "../../../../packages/pons-client/src/earlierWork.ts";
@@ -257,6 +258,7 @@ export function ConversationView({ thread, repos, reload, go }: {
           onClick={() => update(thread.archived ? "restore" : "archive")}>{thread.archived ? "Restore" : "Archive"}</button>
       </TopBar>
       <div className="thread-actions chat-column">
+        {!thread.archived && <CheckoutComparison go={go} repos={repos} />}
         <OperationDetails key={id} thread={thread} reload={reload} />
         {thread.origin === "discord" && (
           <details className="muted small-text">
