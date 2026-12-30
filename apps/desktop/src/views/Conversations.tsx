@@ -258,7 +258,7 @@ export function ConversationView({ thread, repos, reload, go }: {
           onClick={() => update(thread.archived ? "restore" : "archive")}>{thread.archived ? "Restore" : "Archive"}</button>
       </TopBar>
       <div className="thread-actions chat-column">
-        {!thread.archived && <CheckoutComparison go={go} repos={repos} />}
+        {!thread.archived && <CheckoutComparison source={id} go={go} repos={repos} />}
         <OperationDetails key={id} thread={thread} reload={reload} />
         {thread.origin === "discord" && (
           <details className="muted small-text">

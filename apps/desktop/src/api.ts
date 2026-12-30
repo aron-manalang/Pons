@@ -1977,6 +1977,16 @@ export const api = {
     request<unknown>("", "chat_threads", { operation: { op: "checkout_probe", message } }),
   recheckCheckout: (selector: string) =>
     request<unknown>("", "chat_threads", { operation: { op: "checkout_probe", selector } }),
+  pairedChat: (machine: string, operation: import("./pairedChat").PeerOperation) => {
+    const peer = machineList?.find(m => m.id === machine);
+    if (!machine || machine === "this" || !peer || peer.this || peer.removed || !machineUp(peer) ||
+        machineList?.filter(m => m.id === machine).length !== 1 ||
+        (operation.op === "create" && !peer.repos.some(r => r.path === operation.repo))) {
+      throw new Error("Computer or checkout unavailable");
+    }
+    return callMachine<unknown>(machine, "machine_pons", { machine, repo: "",
+      request: { method: "chat_threads", params: { operation } } });
+  },
   peerCheckoutProbe: (machine: string, selector: string) =>
     callMachine<unknown>(machine, "machine_pons", { machine, repo: "",
       request: { method: "chat_threads", params: { operation: { op: "checkout_probe", selector } } } }),

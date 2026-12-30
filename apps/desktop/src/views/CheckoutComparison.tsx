@@ -1,10 +1,11 @@
+import { PairedChat } from "./PairedChat";
 import { useLayoutEffect, useRef, useState } from "react";
 import type { Go } from "../App";
 import { api, machineUp, type Machine, type RepoEntry } from "../api";
 import { listsProjects, useMachines } from "../machines";
 import { activityRoute, compareCheckouts, type CheckoutReport } from "../checkoutCompare";
 
-export function CheckoutComparison({ go, repos }: { go: Go; repos: RepoEntry[] }) {
+export function CheckoutComparison({ source, go, repos }: { source: string; go: Go; repos: RepoEntry[] }) {
   const peers = (useMachines() ?? []).filter(listsProjects);
   const [open, setOpen] = useState(false);
   const [selected, select] = useState("");
@@ -21,12 +22,13 @@ export function CheckoutComparison({ go, repos }: { go: Go; repos: RepoEntry[] }
       </select>
     </label>
     {open && peer && (machineUp(peer)
-      ? <Compare key={peer.id} peer={peer} repos={repos} go={go} />
+      ? <Compare source={source} key={peer.id} peer={peer} repos={repos} go={go} />
       : <p role="status">{peer.name} is offline or connecting. No comparison available.</p>)}
   </details>;
 }
 
-function Compare({ peer, repos, go }: { peer: Machine; repos: RepoEntry[]; go: Go }) {
+function Compare({ source, peer, repos, go }: { source: string; peer: Machine; repos: RepoEntry[]; go: Go }) {
+  const [chat, openChat] = useState<{path:string; report:CheckoutReport}>();
   const [project, edit] = useState("");
   const [result, show] = useState<Awaited<ReturnType<typeof compareCheckouts>>>();
   const [busy, wait] = useState(false);
@@ -54,7 +56,7 @@ function Compare({ peer, repos, go }: { peer: Machine; repos: RepoEntry[]; go: G
         {!report.paths.length && !report.unavailable && <div>No matching repository</div>}
         {(report.unavailable > 0 || paths.length !== report.paths.length) &&
           <div>Some checkouts could not be verified.</div>}
-        {paths.map(path => <button type="button" key={path} className="btn ghost small" disabled={busy}
+        {paths.map(path => <div key={path}><button type="button" className="btn ghost small" disabled={busy}
           onClick={() => void run(async active => {
             const repo = await activityRoute(machine?.id ?? null, report, path,
               machine ? readPeer : api.recheckCheckout, active);
@@ -63,11 +65,19 @@ function Compare({ peer, repos, go }: { peer: Machine; repos: RepoEntry[]; go: G
             const entries = machine ? latest.peer.repos : latest.repos;
             if (!entries.some(r => r.path === path)) throw new Error("Checkout removed");
             go({ kind: "repo", repo, tab: "activity" });
-          })}>View activity · <bdi dir="ltr">{path}</bdi></button>)}
+          })}>View activity · <bdi dir="ltr">{path}</bdi></button>
+          {machine && <button type="button" className="btn small" disabled={busy}
+            onClick={() => void run(async active => {
+              const route = await activityRoute(machine.id, report, path, readPeer, active);
+              if (route && active()) openChat({path, report});
+            })}>Chats on {machine.name} · <bdi dir="ltr">{path}</bdi></button>}
+        </div>)}
       </>}
     </section>;
   };
   return <>
+    {chat && peer.repos.some(r => r.path === chat.path) &&
+      <PairedChat target={{...chat, source, machine:peer.id}} project={project} name={peer.name} close={() => openChat(undefined)} />}
     <form className="row" onSubmit={e => {
       e.preventDefault();
       if (busy || !project.trim()) return;
@@ -81,7 +91,7 @@ function Compare({ peer, repos, go }: { peer: Machine; repos: RepoEntry[]; go: G
         onChange={e => { generation.current++; wait(false); edit(e.target.value); show(undefined); fail(""); }} />
       <button className="btn small" disabled={busy || !project.trim()}>{busy ? "Checking…" : "Compare"}</button>
     </form>
-    <div className="muted">Only a project fingerprint goes to {peer.name}. Viewing activity keeps this chat on this computer.</div>
+    <div className="muted">Comparison sends only a project fingerprint to {peer.name}. Viewing activity keeps this chat on this computer.</div>
     {error && <div role="alert">{error}</div>}
     {result && <div aria-live="polite">{group(null, result.here)}{group(peer, result.there)}</div>}
   </>;

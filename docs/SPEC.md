@@ -2801,6 +2801,22 @@ before navigating to its project. Closing the comparison, editing the
 query or changing computers invalidates pending navigation. This action
 does not connect a repository, transfer the draft or launch work.
 
+**Chats on** opens a separate desktop dialog for the chosen peer and
+checkout. The app rechecks the selection and filters the peer’s authorized
+catalog to independent chats on that path. Opening a row verifies the
+returned thread ID and checkout before showing recent user and assistant
+text. Withdrawn messages and tool details are omitted. Further replies
+and approvals stay on the owning computer.
+
+Starting work there takes a new brief and an explicit click on **Start on**
+with the computer name. The desktop checks the path again and sends a
+create request with the selected project, path and brief. The peer verifies
+the binding before starting. No local transcript, draft, files or approvals
+are inherited. An uncertain start can be retried in the same desktop
+session from the same source chat with the same machine, checkout, project and brief. The request
+ID is reused until confirmation. Closing the dialog leaves accepted work
+running and does not redirect it to another computer.
+
 For the native check, use an isolated WebKit profile and a disposable
 daemon with synthetic providers. Leave the setup offer untouched, click
 New Chat and press Enter to send “Plan a garden”. Check focus and the
