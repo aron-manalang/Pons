@@ -30,11 +30,12 @@ export function peerCatalog(value: unknown, path: string): Conversation[] {
   return rows.sort((a, b) => b.created_ms - a.created_ms);
 }
 
-export async function peerWorkers(value: unknown, path: string, id: string) {
-  const view = value as { project?: string; worker_status?: { partial?: boolean } };
+export async function peerWorkers(value: unknown, path: string, id: string, resultSeq: number) {
+  const view = value as { last_seq: number; project?: string; worker_status?: { partial?: boolean } };
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(path));
   const project = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
-  if (view?.project !== project || typeof view.worker_status?.partial !== "boolean") {
+  if (view?.project !== project || !Number.isSafeInteger(view.last_seq) || view.last_seq < resultSeq ||
+      typeof view.worker_status?.partial !== "boolean") {
     throw new Error("Worker status unavailable");
   }
   const { workers, partial } = readWorkers(id, value);
@@ -67,6 +68,7 @@ export function peerWindow(machine: string, path: string, id: string) {
   let cursor: number | undefined;
   const workerRead = workerReadWindow();
   let waiting = false;
+  let resultSeq = 0;
   let visible: ReturnType<typeof peerMessages> = [];
   return {
     matches: (host: string, repo: string, thread: string) => host === machine && repo === path && thread === id,
@@ -92,12 +94,17 @@ export function peerWindow(machine: string, path: string, id: string) {
       }
       const removed = new Set(log.entries.flatMap(e => e.kind === "message_unsent" ? [e.id] : []));
       const previous = cursor === undefined ? [] : visible.filter(m => !removed.has(m.seq));
+      // Grouped rows retain the first sequence, even when another result arrives.
+      if (cursor === undefined) resultSeq = 0;
+      for (const message of incoming) {
+        if (message.kind === "notice") resultSeq = message.seq;
+      }
       visible = [...previous, ...incoming].slice(-200);
       cursor = last ?? 0;
       waiting = workerRead(log.status);
       // Keep individual notices for the next poll. Grouping the previous
       // display again would lose the last raw sequence and timestamp.
-      return { messages: groupWorkerReturns(visible), archived: thread.archived,
+      return { resultSeq, messages: groupWorkerReturns(visible), archived: thread.archived,
         running: log.status.running || log.status.queued > 0 || cursor < tail,
         blocked: !!log.status.approvals?.length || !!log.status.decisions?.some(d => d.state === "open") };
     },

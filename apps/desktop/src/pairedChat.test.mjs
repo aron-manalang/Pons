@@ -117,6 +117,7 @@ test("paired worker returns group across reads and preserve the raw cursor and f
   const merged = append([second],2);
   assert.equal(feed.waiting(),false);
   assert.equal(feed.cursor(),2);
+  assert.equal(merged.resultSeq,2);
   assert.equal(merged.messages.length,1);
   assert.equal(merged.messages[0].seq,1);
   assert.equal(merged.messages[0].text,"2 worker results · 1 needs attention.\n\n"+first.text+"\n\n"+second.text);
@@ -125,6 +126,8 @@ test("paired worker returns group across reads and preserve the raw cursor and f
     {...second,seq:6,turn:9}, {...second,seq:7,text:"Worker fake finished.",kind:"tool_result"}],7);
   assert.deepEqual(final.messages.map(m => m.seq),[1,3,5]);
   assert.equal(feed.operation().since,7);
+  assert.equal(final.resultSeq,5);
+  assert.equal(append([],7).resultSeq,5);
 });
 
 test("pending paired results stop fast reads after the budget and recover on a new receipt", () => {
@@ -142,13 +145,13 @@ test("pending paired results stop fast reads after the budget and recover on a n
 test("paired worker reads require matching checkout and chat and expose only verified status", async () => {
   const project = Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(path))).toString("hex");
   const worker = { worker_id:"a".repeat(64), lane:"build", running:true, exit_code:null, input:"private" };
-  const view = { project, thread_id:row.thread_id, worker_status:{partial:true}, workers:[worker] };
+  const view = { project, last_seq:5, thread_id:row.thread_id, worker_status:{partial:true}, workers:[worker] };
   for (const [running, exit_code, status] of [[true,null,"Running"], [false,null,"Outcome unknown"],
     [false,0,"Succeeded"], [false,2,"Failed"]]) {
-    assert.deepEqual(await peerWorkers({...view,workers:[{...worker,running,exit_code}]}, path, row.thread_id),
+    assert.deepEqual(await peerWorkers({...view,workers:[{...worker,running,exit_code}]}, path, row.thread_id, 5),
       {partial:true, rows:[{lane:"build",status}]});
   }
-  for (const change of [{project:"other"}, {thread_id:"other"}, {workers:[{}]}, {worker_status:{}}]) {
-    await assert.rejects(peerWorkers({...view,...change}, path, row.thread_id));
+  for (const change of [{last_seq:4}, {last_seq:undefined}, {project:"other"}, {thread_id:"other"}, {workers:[{}]}, {worker_status:{}}]) {
+    await assert.rejects(peerWorkers({...view,...change}, path, row.thread_id, 5));
   }
 });

@@ -19,6 +19,7 @@ export function PairedChat({ target, name, project, close, online }: {
   const [revision, refresh] = useState(0);
   const [selected, select] = useState<string>();
   const [messages, show] = useState<ReturnType<typeof peerMessages>>();
+  const [resultSeq, setResultSeq] = useState(0);
   const {machine, path} = target;
   useLayoutEffect(() => {
     const el = dialog.current!;
@@ -71,6 +72,7 @@ export function PairedChat({ target, name, project, close, online }: {
             const value = await api.pairedChat(machine, windowForChat.operation());
             if (cancelled) return;
             const next = windowForChat.append(value);
+            setResultSeq(next.resultSeq);
             show(next.messages);
             current = {...row, running:next.running, archived:next.archived, blocked:row.blocked || next.blocked};
           }
@@ -121,7 +123,7 @@ export function PairedChat({ target, name, project, close, online }: {
       <button className="btn ghost small" onClick={() => { select(undefined); update(undefined); show(undefined); fail(""); }}>Back to chats</button>
       <h3>{!unavailable && current?.title}</h3>
       {!unavailable && current && <PeerWorkers key={JSON.stringify([machine, path, selected])}
-        machine={machine} path={path} thread={selected} />}
+        machine={machine} path={path} thread={selected} resultSeq={resultSeq} />}
       {!unavailable && messages?.map(m => {
         if (m.kind === "notice") {
           const result = workerNotice(m.text);
@@ -155,30 +157,39 @@ export function PairedChat({ target, name, project, close, online }: {
   </dialog>;
 }
 
-function PeerWorkers({ machine, path, thread }: { machine: string; path: string; thread: string }) {
-  const [view, setView] = useState<{ data: Awaited<ReturnType<typeof peerWorkers>>; time: string }>();
-  const [busy, wait] = useState(false);
-  const [error, fail] = useState(false);
-  const check = async () => {
-    wait(true);
-    fail(false);
-    setView(undefined);
-    try {
-      const value = await api.pairedChat(machine, { op: "snapshot", thread_id: thread });
-      const data = await peerWorkers(value, path, thread);
-      setView({ data, time: new Date().toLocaleTimeString() });
-    } catch {
-      fail(true);
-    } finally {
-      wait(false);
-    }
-  };
+function PeerWorkers({ machine, path, thread, resultSeq }: {
+  machine: string; path: string; thread: string; resultSeq: number;
+}) {
+  const [request, refresh] = useState(0);
+  const [reply, setReply] = useState<{
+    request: number; resultSeq: number;
+    view?: { data: Awaited<ReturnType<typeof peerWorkers>>; time: string };
+  }>();
+  useEffect(() => {
+    if (!request) return;
+    let cancelled = false;
+    const check = async () => {
+      try {
+        const value = await api.pairedChat(machine, { op: "snapshot", thread_id: thread });
+        const data = await peerWorkers(value, path, thread, resultSeq);
+        if (!cancelled) setReply({ request, resultSeq, view: { data, time: new Date().toLocaleTimeString() } });
+      } catch {
+        if (!cancelled) setReply({ request, resultSeq });
+      }
+    };
+    void check();
+    return () => { cancelled = true; };
+  }, [machine, path, thread, resultSeq, request]);
+
+  const current = reply?.request === request && reply.resultSeq === resultSeq ? reply : undefined;
+  const busy = request > 0 && !current;
+  const view = current?.view;
   return <section aria-label="Worker status">
-    <button type="button" className="btn ghost small" disabled={busy} onClick={check}>
+    <button type="button" className="btn ghost small" disabled={busy} onClick={() => refresh(n => n + 1)}>
       {busy ? "Checking workers…" : view ? "Refresh workers" : "Check workers"}
     </button>
     <div role="status">
-      {error && "Worker status unavailable. Try again."}
+      {current && !view && "Worker status unavailable. Try again."}
       {view && <>
         <span className="muted">Checked at {view.time}</span>
         {view.data.partial && <div>Some worker details are unavailable.</div>}
