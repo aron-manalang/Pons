@@ -1,3 +1,4 @@
+import { groupWorkerReturns, isWorkerReturn, workerReadWindow } from "../../../packages/pons-client/src/workerNotice.ts";
 import { activityRoute, type CheckoutReport } from "./checkoutCompare.ts";
 import { acknowledge, requestKey, type Conversation } from "./threadRules.ts";
 import type { ChatLog } from "./api";
@@ -33,19 +34,28 @@ export function peerMessages(value: unknown, path: string, id: string) {
     throw new Error("Unexpected paired conversation");
   }
   const removed = new Set(view.log.entries.flatMap(e => e.kind === "message_unsent" ? [e.id] : []));
-  return view.log.entries.flatMap(e =>
-    (e.kind === "assistant" || (e.kind === "user" && !removed.has(e.seq))) && typeof e.text === "string"
-      ? [{ kind: e.kind, text: e.text, seq: e.seq }] : []);
+  const messages: {kind: "user" | "assistant" | "notice"; text: string; seq: number; ts: number; worker_group?: string}[] = [];
+  for (const e of view.log.entries) {
+    if (e.kind === "notice" && typeof e.text === "string" && Number.isSafeInteger(e.ts) && isWorkerReturn(e)) {
+      messages.push({kind:e.kind, seq:e.seq, ts:e.ts, text:e.text, worker_group:e.worker_group});
+    } else if ((e.kind === "assistant" || (e.kind === "user" && !removed.has(e.seq))) && typeof e.text === "string") {
+      messages.push({kind:e.kind, text:e.text, seq:e.seq, ts:e.ts});
+    }
+  }
+  return messages;
 }
 
 // Keep just the visible text and a cursor over *all* raw entries. Status
 // can lead the transcript while the daemon flushes a committed batch.
 export function peerWindow(machine: string, path: string, id: string) {
   let cursor: number | undefined;
+  const workerRead = workerReadWindow();
+  let waiting = false;
   let visible: ReturnType<typeof peerMessages> = [];
   return {
     matches: (host: string, repo: string, thread: string) => host === machine && repo === path && thread === id,
     cursor: () => cursor,
+    waiting: () => waiting,
     operation: () => ({ op: "open" as const, thread_id: id, ...(cursor !== undefined && { since: cursor }) }),
     append(value: unknown) {
       const incoming = peerMessages(value, path, id);
@@ -68,7 +78,10 @@ export function peerWindow(machine: string, path: string, id: string) {
       const previous = cursor === undefined ? [] : visible.filter(m => !removed.has(m.seq));
       visible = [...previous, ...incoming].slice(-200);
       cursor = last ?? 0;
-      return { messages: visible, archived: thread.archived,
+      waiting = workerRead(log.status);
+      // Keep individual notices for the next poll. Grouping the previous
+      // display again would lose the last raw sequence and timestamp.
+      return { messages: groupWorkerReturns(visible), archived: thread.archived,
         running: log.status.running || log.status.queued > 0 || cursor < tail,
         blocked: !!log.status.approvals?.length || !!log.status.decisions?.some(d => d.state === "open") };
     },

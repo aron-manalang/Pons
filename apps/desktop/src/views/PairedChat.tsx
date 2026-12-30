@@ -1,3 +1,4 @@
+import { workerNotice } from "../../../../packages/pons-client/src/workerNotice.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { activityRoute } from "../checkoutCompare";
 import { api } from "../api";
@@ -63,7 +64,7 @@ export function PairedChat({ target, name, project, close, online }: {
           const row = catalog.find(r => r.thread_id === selected);
           if (!row) throw new Error("Missing conversation");
           // An idle catalog with the same last sequence needs no transcript read.
-          const unchanged = checkCatalog && !row.running && row.last_seq !== undefined &&
+          const unchanged = checkCatalog && !windowForChat.waiting() && !row.running && row.last_seq !== undefined &&
             row.last_seq === windowForChat.cursor();
           let current = row;
           if (!unchanged) {
@@ -74,7 +75,7 @@ export function PairedChat({ target, name, project, close, online }: {
             current = {...row, running:next.running, archived:next.archived, blocked:row.blocked || next.blocked};
           }
           update(current);
-          const fast = current.running && !current.blocked;
+          const fast = (current.running || windowForChat.waiting()) && !current.blocked;
           if (!fast) nextCatalog = 0;
           timer = window.setTimeout(read, fast ? 400 : 5000);
         }
@@ -119,7 +120,16 @@ export function PairedChat({ target, name, project, close, online }: {
     {selected ? <>
       <button className="btn ghost small" onClick={() => { select(undefined); update(undefined); show(undefined); fail(""); }}>Back to chats</button>
       <h3>{!unavailable && current?.title}</h3>
-      {!unavailable && messages?.map(m => <p key={m.seq}><strong>{m.kind === "user" ? "You" : "Assistant"}</strong><br />{m.text}</p>)}
+      {!unavailable && messages?.map(m => {
+        if (m.kind === "notice") {
+          const result = workerNotice(m.text);
+          return result && <div key={m.seq} className="chat-worker-result">
+            <strong>{result.heading}</strong>
+            {result.body && <div>{result.body}</div>}
+          </div>;
+        }
+        return <p key={m.seq}><strong>{m.kind === "user" ? "You" : "Assistant"}</strong><br />{m.text}</p>;
+      })}
       {!unavailable && <div role="status" className="muted">{current?.blocked ? "Waiting for input" : current?.running ? "Working…" : "Recent messages"}</div>}
       {current &&
         <FollowUp paused={unavailable || current.archived || !!current.held || !!current.blocked} key={current.thread_id} target={target} row={current} name={name} sent={() => refresh(n => n + 1)} />}

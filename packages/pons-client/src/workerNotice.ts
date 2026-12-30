@@ -22,6 +22,11 @@ function counts(entry: Entry) {
   if (failed <= count && body.startsWith("Worker ")) return { count, failed, body };
 }
 
+// Read-only views must discard unrelated notices before retaining any text.
+export function isWorkerReturn(entry: Entry): boolean {
+  return counts(entry) !== undefined;
+}
+
 // Fold only adjacent returns in one thread, up to its four worker slots.
 // Keep the first row's key stable. Cursors and approval handling use the raw log.
 export function groupWorkerReturns<T extends Entry>(entries: T[]): T[] {

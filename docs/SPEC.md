@@ -2804,8 +2804,14 @@ does not connect a repository, transfer the draft or launch work.
 **Chats on** opens a separate desktop dialog for the chosen peer and
 checkout. The app rechecks the selection and filters the peer’s authorized
 catalog to independent chats on that path. Opening a row verifies the
-returned thread ID and checkout before showing recent user and assistant
-text. Withdrawn messages and tool details are omitted. Approvals and holds
+returned thread ID and checkout before showing recent messages and
+worker results. Only recognized worker notices outside provider turns
+are shown as plain text. Grouping uses the same request and adjacency
+rules as the local transcript, including across incremental reads.
+Hidden events still advance the cursor and interrupt groups. A pending
+worker receipt allows up to 30 extra fast reads while the turn is idle.
+It does not establish that the worker is running.
+Withdrawn messages and tool details are omitted. Approvals and holds
 stay on the owning computer.
 
 A follow-up carries the thread ID, registered path, checkout selector,

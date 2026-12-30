@@ -14,7 +14,7 @@ test("paired listing excludes unrelated and legacy chats and rejects duplicate i
 
 test("remote message preview checks ownership and excludes withdrawn messages and tool data", () => {
   const entries = [{kind:"user",seq:1,text:"removed"}, {kind:"message_unsent",id:1,seq:2},
-    {kind:"tool_result",text:"private",seq:3}, {kind:"assistant",text:"answer",seq:4}];
+    {kind:"tool_result",text:"private",seq:3}, {kind:"assistant",text:"answer",seq:4,ts:104}];
   const view = {thread:row,log:{entries}};
   assert.deepEqual(peerMessages(view,path,row.thread_id), [entries[3]]);
   assert.throws(() => peerMessages(view,path,"wrong"));
@@ -86,8 +86,8 @@ test("paired reads advance over raw events and apply later withdrawals without r
   assert.equal(first.running,true);
   assert.equal(feed.operation().since,42);
   assert.equal(JSON.stringify(first).includes("secret"),false);
-  const next = append([{seq:43,kind:"message_unsent",id:41},{seq:44,kind:"assistant",text:"done"}],44);
-  assert.deepEqual(next.messages,[{seq:44,kind:"assistant",text:"done"}]);
+  const next = append([{seq:43,kind:"message_unsent",id:41},{seq:44,ts:104,kind:"assistant",text:"done"}],44);
+  assert.deepEqual(next.messages,[{seq:44,ts:104,kind:"assistant",text:"done"}]);
   assert.deepEqual(append([],44).messages,next.messages);
   assert.equal(feed.operation().since,44);
 });
@@ -104,4 +104,37 @@ test("paired reads recover from gaps and rolled back sequences with a fresh wind
   assert.throws(() => append(1));
   assert.equal(feed.cursor(),undefined);
   assert.equal(append(1).messages.length,1);
+});
+
+test("paired worker returns group across reads and preserve the raw cursor and failure count", () => {
+  const feed = peerWindow("mini", path, row.thread_id);
+  const append = (entries, last_seq, worker_result_pending = false) =>
+    feed.append({thread:row, log:{entries,status:{last_seq,running:false,queued:0,worker_result_pending}}});
+  const first = {kind:"notice",seq:1,ts:500,worker_group:"one",text:"Worker oak finished.\nChecked."};
+  assert.equal(append([first],1,true).messages.length,1);
+  assert.equal(feed.waiting(),true);
+  const second = {...first,seq:2,ts:80000,text:"Worker pine exited with code 1.\nNeeds review."};
+  const merged = append([second],2);
+  assert.equal(feed.waiting(),false);
+  assert.equal(feed.cursor(),2);
+  assert.equal(merged.messages.length,1);
+  assert.equal(merged.messages[0].seq,1);
+  assert.equal(merged.messages[0].text,"2 worker results · 1 needs attention.\n\n"+first.text+"\n\n"+second.text);
+  const final = append([{...second,seq:3,worker_group:"two"},
+    {...second,seq:4,text:"Internal notice"}, {...second,seq:5,worker_group:"two"},
+    {...second,seq:6,turn:9}, {...second,seq:7,text:"Worker fake finished.",kind:"tool_result"}],7);
+  assert.deepEqual(final.messages.map(m => m.seq),[1,3,5]);
+  assert.equal(feed.operation().since,7);
+});
+
+test("pending paired results stop fast reads after the budget and recover on a new receipt", () => {
+  const feed = peerWindow("mini",path,row.thread_id);
+  const tick = worker_result_pending => {
+    feed.append({thread:row,log:{entries:[],status:{last_seq:0,running:false,queued:0,worker_result_pending}}});
+    return feed.waiting();
+  };
+  for (let i=0;i<30;i++) assert.equal(tick(true),true);
+  assert.equal(tick(true),false);
+  assert.equal(tick(false),false);
+  assert.equal(tick(true),true);
 });
