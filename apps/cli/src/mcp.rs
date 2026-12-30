@@ -4868,6 +4868,10 @@ a human's click; refused for chats and agents."
         description = "The general chat's view across projects (L112): every registered repo with its main chat's state (running, queue, pending approvals and questions for the owner, queued exit, session lanes), its running agents, its open secret requests from any of its chats, lane agents' included (open_secret_requests: names and reasons, never values; the owner fills them in from the app), whether a watch includes it and any message from the general chat it hasn't answered; plus the watches. For the general chat on the computer it lives on, also `machines`: the owner's other computers (L117), each with its projects in the same shape, where `path` is the reference (@machine:<id>:<path there>) to pass as `repo` to pons_general_send, pons_general_watch, pons_chat_log and pons_chat_status; a computer that can't be asked has `error` (offline, kept out) and its last known projects."
     )]
     async fn pons_general_status(&self) -> Result<CallToolResult, McpError> {
+        let access = match crate::GeneralRead::begin() {
+            Ok(access) => access,
+            Err(error) => return Self::reply::<()>(Err(error)),
+        };
         let general = self.repo(Self::general_repo());
         let mut status = match dispatch(&general, Request::GeneralStatus).await {
             Ok(status) => status,
@@ -4881,15 +4885,24 @@ a human's click; refused for chats and agents."
                 Err(why) => status["machines_error"] = why.into(),
             }
         }
-        Self::reply(Ok(status))
+        Self::reply(access.verify().map(|_| status))
     }
 
     #[tool(
         description = "The general chat's watches (L112): the repos it watches, with the owner's instructions. Only watched repos' events reach the general chat."
     )]
     async fn pons_general_watches(&self) -> Result<CallToolResult, McpError> {
-        self.run(Self::general_repo(), Request::GeneralWatches)
-            .await
+        let access = match crate::GeneralRead::begin() {
+            Ok(access) => access,
+            Err(error) => return Self::reply::<()>(Err(error)),
+        };
+        let result = self
+            .run(Self::general_repo(), Request::GeneralWatches)
+            .await?;
+        match access.verify() {
+            Ok(()) => Ok(result),
+            Err(error) => Self::reply::<()>(Err(error)),
+        }
     }
 
     #[tool(

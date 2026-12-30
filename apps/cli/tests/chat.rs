@@ -2389,7 +2389,7 @@ fn general_watches_and_messages_to_repo_chats() {
         mcp.call_tool("pons_general_send", json!({ "repo": r, "message": "loop" }));
     assert!(is_error && text.contains("general chat's"), "{text}");
     let (is_error, text) = mcp.call_tool("pons_general_status", json!({}));
-    assert!(!is_error, "{text}");
+    assert!(is_error && text.contains("active General turn"), "{text}");
     child.kill().unwrap();
 
     // A dormant server cannot remove the owner’s watch or add another.
@@ -2497,14 +2497,9 @@ fn only_the_general_chat_names_another_machines_project() {
         assert!(is_error, "{tool}: {text}");
         assert!(text.contains("background service"), "{tool}: {text}");
     }
-    // Alone, its status has nothing about other computers.
+    // A dormant server cannot enumerate the owner's projects.
     let (is_error, text) = mcp.call_tool("pons_general_status", json!({}));
-    assert!(!is_error, "{text}");
-    let status: Value = serde_json::from_str(&text).unwrap();
-    assert!(
-        status.get("machines").is_none() && status.get("machines_error").is_none(),
-        "{status}"
-    );
+    assert!(is_error && text.contains("active General turn"), "{text}");
     child.kill().unwrap();
 }
 
@@ -2771,9 +2766,9 @@ fn the_general_chat_cannot_answer_a_projects_approvals() {
                 assert_eq!(reply["behavior"], "deny", "{reply}");
             }
         }
-        // Looking is still fine, and changes nothing.
+        // An idle server cannot enumerate the global overview.
         let (is_error, text) = mcp.call_tool("pons_general_status", json!({}));
-        assert!(!is_error, "{text}");
+        assert!(is_error && text.contains("active General turn"), "{text}");
         child.kill().unwrap();
     }
     // Nor do the decision tools, whoever uses them: approvals aren't
@@ -3684,6 +3679,20 @@ fn a_watch_cannot_reactivate_history_or_inherit_a_human_actor() {
             .unwrap();
         assert!(!stop.status.success(), "{vars:?}: {stop:?}");
         let (mut child, mut mcp) = start_mcp(&env, &vars);
+        for read in ["status", "watches"] {
+            let output = env
+                .command()
+                .envs(vars.iter().copied())
+                .args(["general", read])
+                .output()
+                .unwrap();
+            assert!(!output.status.success(), "{vars:?}: {read}");
+            let (err, text) = mcp.call_tool(&format!("pons_general_{read}"), json!({}));
+            assert!(
+                err && text.contains("active General turn"),
+                "{vars:?}: {text}"
+            );
+        }
         let (err, text) = mcp.call_tool(
             "pons_general_watch",
             json!({"repos":[repo], "instructions":"unrequested", "by":"human:owner"}),
@@ -3728,6 +3737,10 @@ fn an_active_general_watch_stays_agent_authored() {
     let request = json!({"repos":[env.root], "instructions":"report failures"});
     let (err, text) = mcp.call_tool("pons_general_watch", request.clone());
     assert!(!err, "{text}");
+    for tool in ["pons_general_status", "pons_general_watches"] {
+        let (err, text) = mcp.call_tool(tool, json!({}));
+        assert!(!err && text.contains("report failures"), "{text}");
+    }
     let (err, text) = mcp.call_tool("pons_general_unwatch", json!({"all":true}));
     assert!(!err, "{text}");
     assert_eq!(env.json(&["general", "watches"]), json!([]));
@@ -3737,6 +3750,10 @@ fn an_active_general_watch_stays_agent_authored() {
     let watch: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(watch["by"], "agent:general-chat");
     wait(false);
+    for tool in ["pons_general_status", "pons_general_watches"] {
+        let (err, text) = mcp.call_tool(tool, json!({}));
+        assert!(err && !text.contains("report failures"), "{text}");
+    }
     let (err, text) = mcp.call_tool("pons_general_watch", request);
     assert!(err && text.contains("active General turn"), "{text}");
     let (err, text) = mcp.call_tool(

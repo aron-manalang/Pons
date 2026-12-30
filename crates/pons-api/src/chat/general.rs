@@ -381,21 +381,30 @@ fn recheck_watch(
     Ok(())
 }
 
+/// Bind a legacy overview read to a live turn without opening the workspace.
+/// Read-only queries do not lift or change operation holds.
+pub fn overview_turn() -> Option<(String, u64)> {
+    let (root, state) = state()?;
+    let turn = live_turn(&root, &state)?;
+    Some((turn.session_id.clone(), turn.turn))
+}
+
+fn live_turn<'a>(root: &Path, state: &'a super::ChatState) -> Option<&'a super::RunningTurn> {
+    state.running.as_ref().filter(|turn| {
+        state.repo == super::root_string(root)
+            && state.session_id.as_deref() == Some(turn.session_id.as_str())
+            && !turn.session_id.is_empty()
+            && !turn.stop_requested
+            && turn.spawn_error.is_none()
+            && state.ending.is_none()
+            && state.handoff_end.is_none()
+    })
+}
+
 /// An existing watch or pending reply does not authorize a dormant
 /// runner to extend its reach. Bind resolution to the current live turn.
 fn watch_turn(root: &Path, state: &super::ChatState) -> Result<WatchTurn, String> {
-    let turn = state
-        .running
-        .as_ref()
-        .filter(|turn| {
-            state.repo == super::root_string(root)
-                && state.session_id.as_deref() == Some(turn.session_id.as_str())
-                && !turn.session_id.is_empty()
-                && !turn.stop_requested
-                && turn.spawn_error.is_none()
-                && state.ending.is_none()
-                && state.handoff_end.is_none()
-        })
+    let turn = live_turn(root, state)
         .ok_or("Changing a watch requires an active General turn or an explicit owner request.")?;
     Ok((
         turn.session_id.clone(),

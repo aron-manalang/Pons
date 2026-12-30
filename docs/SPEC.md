@@ -8883,6 +8883,12 @@ returns created=false. A fresh profile gets an empty history. Settled history
 cannot invoke or enumerate MCP connections. Existing watches and outstanding
 work use the original identity. Explicit legacy writes remain compatible.
 
+The CLI and MCP global overview and watch list include private instructions.
+Only the owner and an active General turn may read them. Check the launch
+workspace before dispatch and the same session and turn before returning
+results, including after peer reads. A watch alone grants no overview
+access to an idle runner. Historical transcripts remain readable.
+
 A runner can add or remove a legacy watch only during an active General
 turn. This includes stopping by ID, by project or all at once. An idle
 runner cannot remove a watch left running across daemon restart. Stopping

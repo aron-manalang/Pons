@@ -8930,6 +8930,36 @@ fn refuse_elsewhere<'a>(repos: impl IntoIterator<Item = &'a str>) -> Result<()> 
     Ok(())
 }
 
+// The overview includes private watch instructions and cross-project requests.
+// Recheck after potentially slow peer reads before returning any of it.
+#[derive(PartialEq)]
+struct GeneralRead(Option<(String, u64)>);
+
+impl GeneralRead {
+    fn begin() -> Result<Self, String> {
+        if !pons_api::chat::approvals::in_run() {
+            return Ok(Self(None));
+        }
+        if pons_api::machines::elsewhere::general_run()
+            && let Some(turn) = pons_api::chat::general::overview_turn()
+        {
+            return Ok(Self(Some(turn)));
+        }
+        Err(
+            "Only the owner or an active General turn can read the global overview and watches."
+                .into(),
+        )
+    }
+
+    fn verify(&self) -> Result<(), String> {
+        if Self::begin()? == *self {
+            Ok(())
+        } else {
+            Err("The General turn changed during the read.".into())
+        }
+    }
+}
+
 /// Bind watch changes to the launcher, even if a run claims a human actor.
 fn watch_actor() -> Result<String> {
     if pons_api::chat::approvals::in_run() && !pons_api::machines::elsewhere::general_run() {
@@ -8965,6 +8995,7 @@ async fn general_command(out: &Output, command: GeneralCommand) -> Result<()> {
     };
     match command {
         GeneralCommand::Status => {
+            let access = GeneralRead::begin().map_err(anyhow::Error::msg)?;
             let mut o: Overview = call(&dir, Request::GeneralStatus).await?;
             // The owner's other machines (L117), for a person or the general chat.
             if may_name_elsewhere() && pons_api::machines::elsewhere::any_other() {
@@ -8978,6 +9009,7 @@ async fn general_command(out: &Output, command: GeneralCommand) -> Result<()> {
                     Err(why) => o.machines_error = Some(why.to_string()),
                 }
             }
+            access.verify().map_err(anyhow::Error::msg)?;
             out.print(&o, || {
                 let mut text = String::new();
                 for r in &o.repos {
@@ -9030,7 +9062,9 @@ async fn general_command(out: &Output, command: GeneralCommand) -> Result<()> {
             })
         }
         GeneralCommand::Watches => {
+            let access = GeneralRead::begin().map_err(anyhow::Error::msg)?;
             let w: Vec<Watch> = call(&dir, Request::GeneralWatches).await?;
+            access.verify().map_err(anyhow::Error::msg)?;
             out.print(&w, || watch_lines(&w))
         }
         GeneralCommand::Watch {
