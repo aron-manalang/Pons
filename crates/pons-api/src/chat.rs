@@ -2268,6 +2268,7 @@ pub fn log(
     // the phone (decision-sync). The client says which revision it shows,
     // so a change between two of its polls returns the next one at once.
     let mut decisions_then = decisions_rev;
+    let mut retried = false;
     loop {
         shell::try_catch_up(&target);
         let limit = limit.unwrap_or(if since.is_some() { usize::MAX } else { 200 });
@@ -2284,11 +2285,35 @@ pub fn log(
                 entries = archived;
             }
         }
+        let state = read_state(&dir, root);
+        if let Some(cursor) = since.filter(|_| limit > 0) {
+            // State commits before the transcript append. A final reply can
+            // otherwise arrive with idle status and wait for the next poll.
+            let mut seen = entries.last().map_or(cursor, |e| e.seq);
+            if seen < state.last_seq {
+                for entry in &state.unflushed {
+                    if entry.seq <= seen {
+                        continue;
+                    }
+                    if entry.seq != seen.saturating_add(1) || entry.seq > state.last_seq {
+                        break;
+                    }
+                    seen = entry.seq;
+                    entries.push(entry.clone());
+                }
+                // Multiple writes may have raced the scan. Re-read once
+                // from the original cursor, never leap over a missing batch.
+                if seen < state.last_seq && !retried {
+                    retried = true;
+                    continue;
+                }
+            }
+        }
         if entries.len() > limit {
             entries.drain(..entries.len() - limit);
         }
         let waiting = deadline.is_some_and(|d| std::time::Instant::now() < d);
-        let decisions_now = waiting.then(|| read_state(&dir, root).decisions_rev);
+        let decisions_now = waiting.then_some(state.decisions_rev);
         let decided = match (decisions_then, decisions_now) {
             (Some(then), Some(now)) => then != now,
             _ => false,
@@ -2296,7 +2321,7 @@ pub fn log(
         if !entries.is_empty() || !waiting || decided {
             return ChatLog {
                 entries,
-                status: status(root),
+                status: status_of(&state),
             };
         }
         if decisions_then.is_none() {
@@ -3613,6 +3638,59 @@ pub(crate) mod tests {
             assert!(PROMPT.contains(&format!("`{tool}")), "prompt lacks {tool}");
         }
         assert!(!PROMPT.to_lowercase().contains("lead agent"));
+    }
+
+    #[test]
+    fn cursor_log_returns_the_committed_tail_before_append_without_skipping_or_replaying() {
+        let _guard = general_lock();
+        let root = temp_home().join(new_session_id());
+        let dir = chat_dir(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        let entry = |seq| ChatEntry {
+            seq,
+            ts: 0,
+            turn: None,
+            line: None,
+            entry: ChatEntryKind::Notice {
+                text: format!("reply {seq}"),
+            },
+        };
+        let read = |since, limit| {
+            log(&root, Some(since), limit, None, None)
+                .entries
+                .into_iter()
+                .map(|e| e.seq)
+                .collect::<Vec<_>>()
+        };
+        append_entries(&dir, &[entry(1)]).unwrap();
+        let state = ChatState {
+            repo: root_string(&root),
+            last_seq: 3,
+            unflushed: vec![entry(2), entry(3)],
+            ..Default::default()
+        };
+        write_state(&dir, &state).unwrap();
+        assert_eq!(read(1, None), [2, 3]);
+        assert_eq!(read(2, None), [3]);
+        assert!(read(3, None).is_empty());
+        assert!(read(1, Some(0)).is_empty());
+        assert_eq!(read(0, Some(1)), [3]);
+        assert_eq!(transcript_last_seq(&dir), 1);
+        append_entries(&dir, &[entry(2)]).unwrap();
+        assert_eq!(read(0, None), [1, 2, 3]);
+        append_entries(&dir, &[entry(3)]).unwrap();
+        assert_eq!(read(1, None), [2, 3]);
+        write_state(
+            &dir,
+            &ChatState {
+                last_seq: 5,
+                unflushed: vec![entry(5)],
+                ..state
+            },
+        )
+        .unwrap();
+        assert_eq!(read(1, None), [2, 3]);
+        assert!(read(3, None).is_empty());
     }
 
     #[test]

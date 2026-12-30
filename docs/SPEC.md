@@ -2338,7 +2338,13 @@ once requires opening that conversation and reviewing its arguments.
 The phone checks the receipt again after fetching details. A change of
 paired session invalidates the card, even for the same host.
 
-Open can take a sequence cursor. Stop interrupts only the selected turn.
+Open can take a sequence cursor. Cursor reads include the contiguous
+committed tail from the same state snapshot as the status, even before
+the transcript append finishes. A gap prompts one immediate rescan from
+the original cursor. Reads never repair storage or skip a gap to add a
+later batch. The result limit still applies after catch-up.
+
+Stop interrupts only the selected turn.
 Archive hides a thread without stopping its work. Restore brings it back.
 The daemon recovers active workspaces under the existing runner lock.
 
