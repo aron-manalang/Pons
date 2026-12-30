@@ -1553,6 +1553,76 @@ mod tests {
     }
 
     #[test]
+    fn opening_a_thread_nudges_its_reader_before_the_first_echo_is_consumed() {
+        use super::super::threads::{Operation, serve};
+        let _guard = super::super::tests::general_lock();
+        let home = super::super::tests::temp_home();
+        let id = serve(Operation::Create {
+            request_id: super::super::new_session_id(),
+            repo: None,
+            message: None,
+        })
+        .unwrap()["thread_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let root = home.join("threads").join(&id);
+        let dir = chat_dir(&root);
+        let file = log_path(&dir, 1);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"unconsumed").unwrap();
+        let open = || {
+            let view = serve(Operation::Open {
+                thread_id: id.clone(),
+                since: None,
+            })
+            .unwrap();
+            let status = &view["log"]["status"];
+            assert_eq!(status["running"], false);
+            assert!(status.get("prose_preview").is_none());
+        };
+        update(&root, |chat| {
+            chat.state.backend = super::super::ChatBackend::Claude;
+            chat.state.live = Some(process());
+            chat.push(
+                None,
+                None,
+                ChatEntryKind::User {
+                    text: "t".into(),
+                    from: "human:me".into(),
+                    attachments: vec![],
+                    via: None,
+                },
+            );
+            chat.state.queue = vec![q(1, "user", false)];
+            Ok(())
+        })
+        .unwrap();
+        let waiter = Waiter::register(&dir);
+        waiter.observed(1, 0);
+        open();
+        assert!(waiter.rx.try_recv().is_err());
+        update(&root, |chat| {
+            chat.state.queue[0].sent = Some("u".into());
+            Ok(())
+        })
+        .unwrap();
+        open();
+        open();
+        assert_eq!(waiter.rx.try_recv(), Ok(()));
+        assert!(waiter.rx.try_recv().is_err());
+        waiter.observed(1, 10);
+        open();
+        assert!(waiter.rx.try_recv().is_err());
+        update(&root, |chat| {
+            chat.state.queue.clear();
+            chat.state.live = None;
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
     fn journal_hints_require_growth_on_the_observed_process() {
         let root = super::super::tests::temp_home().join("hint-growth");
         let dir = chat_dir(&root);

@@ -2443,9 +2443,11 @@ Following new output pauses while the reader selects transcript text.
 
 A committed queue addition wakes its own in-process Claude live runner.
 Hints coalesce, and the normal 150 ms poll still covers external writes
-and provider logs. Reading a running independent Claude thread also
-nudges its reader if the current journal has grown past the reader’s
-offset. The read never parses or advances the journal itself.
+and provider logs. Reading an independent Claude thread with an active turn or a sent
+message awaiting acknowledgement nudges its reader only if the current
+journal has grown past the reader’s offset. This covers a provider echo
+before a turn exists. Unsent input alone cannot trigger this check.
+The read never parses or advances the journal or authorizes a tool.
 After dispatch to an idle live provider, the runner
 checks for acknowledgement after up to two early waits of 10 and 30 ms.
 The regular journal deadline stays anchored to dispatch through those

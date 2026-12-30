@@ -1154,6 +1154,15 @@ pub fn dispatch(
             drop(lock);
             let log = log(&root, since, None, None, None);
             let mut result = json!({"thread":thread,"log":log});
+            // A tool can arrive after the provider echoed the batch but
+            // before the reader saw it. There is no turn or preview yet.
+            if record.legacy_root.is_none()
+                && log.status.backend == ChatBackend::Claude
+                && log.status.live
+                && (log.status.turn.is_some() || log.status.queue.iter().any(|m| m.sent.is_some()))
+            {
+                live::hint_growth(&chat_dir(&root));
+            }
             if record.legacy_root.is_none()
                 && let (Some(turn), Some(session)) =
                     (log.status.turn, log.status.session_id.as_deref())
@@ -1162,7 +1171,6 @@ pub fn dispatch(
                         backend::codex::preview::read(&chat_dir(&root), turn, session)
                     }
                     ChatBackend::Claude if log.status.live => {
-                        live::hint_growth(&chat_dir(&root));
                         live::preview::read(&root, turn, session)
                     }
                     _ => None,
