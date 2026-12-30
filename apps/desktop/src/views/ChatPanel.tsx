@@ -1,3 +1,4 @@
+import { readingOffset, readingPosition, type ReadingPosition } from "../readingPosition";
 import { previewTurn, replyKeys } from "../threadPolling";
 import { groupWorkerReturns, workerNotice } from "../../../../packages/pons-client/src/workerNotice.ts";
 // The chat panel shared by the repo's main chat (ChatTab, #66) and lane
@@ -357,7 +358,7 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
       project={kind === "main" && !isGeneral(repo) && !isRemote(repo) ? repo : undefined} entries={entries} unsent={unsentHere}>
       <div className="chat">
         {header?.({ status, setError, clear: () => setEntries([]) })}
-        <Transcript preview={preview} focusDecision={kind === "main" ? focusDecision : undefined} repo={repo} go={go} entries={entries} status={status} loaded={loaded} empty={machine && !status ? null : empty} historyHint={historyHint}
+        <Transcript readingKey={draftKey} preview={preview} focusDecision={kind === "main" ? focusDecision : undefined} repo={repo} go={go} entries={entries} status={status} loaded={loaded} empty={machine && !status ? null : empty} historyHint={historyHint}
           away={!!away} actions={codeActions} source={source} setError={setError} unsentHere={unsentHere}
           takeBack={locked || away ? undefined : takeBack} onStop={() => void stop(false)} />
         <div className="chat-bottom">
@@ -432,7 +433,7 @@ function pause(ms: number) {
 
 // A reader at the end follows new messages. Otherwise restore the same
 // offset after the selected conversation has loaded, never during polling.
-const scrollPositions = new Map<string, number>();
+const scrollPositions = new Map<string, ReadingPosition>();
 
 /** Scrolled to the end, give or take the log's bottom padding. */
 function atEnd(el: HTMLElement) {
@@ -440,6 +441,7 @@ function atEnd(el: HTMLElement) {
 }
 
 function Transcript(props: {
+  readingKey: string;
   preview?: ChatStatus["prose_preview"];
   focusDecision?: (focus: { id: number }) => void;
   repo: string; go: Go; entries: ChatEntry[]; status: ChatStatus | null; loaded: boolean; empty: ReactNode; historyHint: string;
@@ -545,17 +547,19 @@ function Transcript(props: {
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || !loaded) return;
-    const saved = scrollPositions.get(repo);
-    if (saved !== undefined) {
-      stick.current = false;
-      el.scrollTop = saved;
+    const key = props.readingKey;
+    const saved = scrollPositions.get(key);
+    const offset = saved && readingOffset(el, saved);
+    stick.current = offset === undefined;
+    if (offset !== undefined) {
+      el.scrollTop = offset;
       lastTop.current = el.scrollTop;
     }
     return () => {
-      if (stick.current) scrollPositions.delete(repo);
-      else scrollPositions.set(repo, el.scrollTop);
+      if (stick.current) scrollPositions.delete(key);
+      else scrollPositions.set(key, readingPosition(el));
     };
-  }, [repo, loaded]);
+  }, [props.readingKey, loaded]);
   useLayoutEffect(follow);
   // The composer (text, chips) and the window change the view's height: stay
   // at the end if the reader was there. A row they opened or closed changes

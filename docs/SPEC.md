@@ -2577,7 +2577,12 @@ When the latest completed desktop reply is taller than the transcript,
 “Start of reply” below it moves keyboard focus and scrolls to its opening.
 Normal end-following resumes when the reader returns to the bottom.
 Opening another thread leaves the runner alone. Drafts and scroll positions
-are scoped to the conversation. The phone includes the selected client in
+are scoped to the conversation. Desktop keeps a separate position for
+each lane chat. When returning from another chat, it restores the most
+visible reply at its previous distance from the viewport top even if
+activity details closed. Only geometry and the reply sequence are kept
+in memory. If that reply left the history page, the view follows the
+latest message. The phone includes the selected client in
 that scope. Explicit requests to start another conversation in the desktop
 and phone composers copy only the requested brief. “New chat: Check logs”
 and “Open a new conversation about maps” use the same creation request
