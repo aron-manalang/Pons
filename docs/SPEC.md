@@ -2828,6 +2828,11 @@ and registration, reads at most the last 512 KiB of the log and posts
 the exit status and up to 4,000 characters of the redacted final answer
 as a notice in that conversation. The notice and delivery flag commit
 together. A restart or a repeated scan cannot post a second copy.
+While the last round observed running conversation workers, the daemon
+checks their exit markers after 100 ms between regular polls. A nonempty
+marker only wakes a fresh return poll. The regular timer remains the
+fallback for missed exits, new launches and stale routes. No extra timer
+runs when there are no watched workers.
 Each poll checks up to eight conversations in round-robin order. New
 arrivals join behind waiting conversations. A busy slot is skipped until
 a later pass. Finished workers in the same chat and pass share one

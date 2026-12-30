@@ -128,6 +128,16 @@ pub async fn watch_agent_notifications(interval: std::time::Duration, daemon: cr
         let deadline = chats.deadline();
         let poll = tokio::select! {
             _ = tick.tick() => true,
+            // Avoid running the repository watcher or scanning the
+            // entire outbox more often while a worker is just busy.
+            _ = tokio::time::sleep(std::time::Duration::from_millis(100)),
+                if returns.watching_exits() => {
+                returns = tokio::task::spawn_blocking(move || {
+                    returns.poll_if_exited();
+                    returns
+                }).await.expect("worker exit check panicked");
+                continue;
+            }
             _ = async {
                 match deadline {
                     Some(at) => tokio::time::sleep_until(at.into()).await,

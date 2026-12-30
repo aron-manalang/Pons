@@ -175,6 +175,8 @@ fn commit(root: &Path, results: &[Completion]) -> Result<(), String> {
 #[derive(Default)]
 pub struct ReturnScheduler {
     pending: VecDeque<String>,
+    // Hints from validated running launches in the last round only.
+    exits: Vec<PathBuf>,
 }
 
 impl ReturnScheduler {
@@ -192,7 +194,24 @@ impl ReturnScheduler {
         selected
     }
 
+    pub fn watching_exits(&self) -> bool {
+        !self.exits.is_empty()
+    }
+
+    /// An exit marker is just a wakeup. The regular fair poll rechecks
+    /// the launch, slot and receipt before it reads any worker output.
+    pub fn poll_if_exited(&mut self) {
+        if self
+            .exits
+            .iter()
+            .any(|path| fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0))
+        {
+            self.poll();
+        }
+    }
+
     pub fn poll(&mut self) {
+        self.exits.clear();
         let Ok(entries) = fs::read_dir(outbox()) else {
             return;
         };
@@ -204,12 +223,12 @@ impl ReturnScheduler {
             }
         }
         for paths in self.next(groups) {
-            let _ = deliver_ready(&paths);
+            let _ = deliver_ready(&paths, &mut self.exits);
         }
     }
 }
 
-fn deliver_ready(paths: &[PathBuf]) -> Result<(), String> {
+fn deliver_ready(paths: &[PathBuf], exits: &mut Vec<PathBuf>) -> Result<(), String> {
     let (root, repo, _) = owner(&paths[0])?;
     let state = checked_state(&root)?;
     let mut locks = Vec::new();
@@ -225,6 +244,7 @@ fn deliver_ready(paths: &[PathBuf]) -> Result<(), String> {
             continue;
         };
         if run.running {
+            exits.push(Path::new(&run.log).with_extension("exit"));
             continue;
         }
         let Ok((lock, current)) = agents::lock_finished(&run) else {
@@ -357,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn result_survives_replay_and_rejects_misdirected_outbox_entry() {
+    fn exit_wakeup_survives_replay_and_rejects_misdirected_outbox_entry() {
         let _guard = super::super::super::tests::general_lock();
         super::super::super::tests::temp_home();
         let tmp = tempfile::tempdir().unwrap();
@@ -416,6 +436,40 @@ mod tests {
         observe(&id, &other, lane).unwrap();
         assert!(deliver(&run).is_err());
         assert!(!entries(&other).contains("verified answer"));
+        // Simulate a running worker and an older wrapper that writes
+        // the exit marker in place. Only a complete marker should wake
+        // delivery, and changing the route must still invalidate it.
+        let marker = file.with_extension("exit");
+        let mut live = run.clone();
+        live.pid = std::process::id();
+        live.running = true;
+        live.ended_at = None;
+        live.exit_code = None;
+        agents::save_run(&live).unwrap();
+        observe(&id, &first, lane).unwrap();
+        let mut scheduler = ReturnScheduler::default();
+        assert!(!scheduler.watching_exits());
+        scheduler.poll();
+        assert!(scheduler.watching_exits());
+        fs::write(&marker, "").unwrap();
+        scheduler.poll_if_exited();
+        assert!(scheduler.watching_exits());
+        assert!(!entries(&first).contains("verified answer"));
+        observe(&id, &other, lane).unwrap();
+        fs::write(&marker, "0").unwrap();
+        scheduler.poll_if_exited();
+        assert!(!entries(&other).contains("verified answer"));
+        assert!(!entries(&first).contains("verified answer"));
+        fs::write(&marker, "").unwrap();
+        observe(&id, &first, lane).unwrap();
+        scheduler.poll();
+        assert!(scheduler.watching_exits());
+        fs::write(&marker, "0").unwrap();
+        scheduler.poll_if_exited();
+        assert!(!scheduler.watching_exits());
+        assert!(entries(&first).contains("verified answer"));
+        fs::remove_file(marker).unwrap();
+        agents::save_run(&run).unwrap();
         for _ in 0..2 {
             observe(&id, &first, lane).unwrap();
             deliver(&run).unwrap();
