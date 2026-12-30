@@ -86,3 +86,18 @@ test('partial histories, owner input, replies and failures stay visible', () => 
     assert.equal(replay.folded.size, 0);
   }
 });
+
+test('project blockers and mixed warning batches stay visible on replay', () => {
+  for (const [source, text] of [
+    ['agent_finished', 'Agent finished in app: two warnings'],
+    ['agent_finished,landed', '2 things happened:\n- Agent finished in ui\n- Landed api: 3 errors'],
+    ['chat_reply', 'The project answered your message: Unlock signing before release'],
+    ['chat_reply', 'The project answered your message: Retry timed out'],
+  ]) {
+    const replay = transcriptActivity([{ ...event, text, source }, start, call, result, end]);
+    assert.equal(replay.folded.size, 0, text);
+    assert.equal(replay.quiet.size, 0, text);
+  }
+  const ack = { ...event, source: 'chat_reply', text: 'The project answered your message: All done' };
+  assert.deepEqual([...transcriptActivity([ack, start, end]).folded], [1]);
+});

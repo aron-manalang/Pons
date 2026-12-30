@@ -135,3 +135,27 @@ test('follow-ups ignore quotes, examples and resolved failures', () => {
     assert.equal(suggestions([user, start, { ...end, result }], status), null, result);
   }
 });
+
+test('an event-only turn cannot bury a warning or a substantive project reply', () => {
+  const prefix = "From the projects you're watching:\n- api: its main chat answered your message 21: ";
+  for (const [source, text] of [
+    ['agent_finished', 'Agent finished in build: two warnings'],
+    ['agent_finished,landed', '2 things happened:\n- Agent finished in build\n- Landed docs: 3 errors'],
+    ['agent_finished', 'Fixer finished in web: verification timed out'],
+    ['agent_finished', 'Agent finished in web: multiple failures'],
+    ['chat_reply', prefix + 'Unlock signing before release'],
+    ['chat_reply', prefix + 'Retry timed out: its main chat answered your message 22: Done'],
+    ['chat_reply', prefix + 'Done.\nPush did not succeed.'],
+    ['chat_reply', prefix + 'Retry timed out\n- ui: its main chat answered your message 22: All done'],
+    ['chat_reply', prefix + '(no answer text; read it with pons_chat_log repo=api)'],
+  ]) {
+    const alert = { ...event, source, text };
+    assert.equal(turnActivity([alert]).hidden.has(1), false, text);
+    const replay = turnActivity([alert, start, call, result, end]);
+    assert.equal(replay.hidden.has(1), false, text);
+    assert.equal(replay.hidden.has(end.seq), false, text);
+    assert.equal(replay.groups.get(call.seq).calls.length, 1);
+  }
+  const routine = { ...event, source: 'chat_reply', text: prefix + 'All done.' };
+  assert.equal(turnActivity([routine, start, end]).groups.get(2).quiet, end);
+});

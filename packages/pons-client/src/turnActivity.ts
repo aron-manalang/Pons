@@ -7,12 +7,21 @@ export function callKey(entry: { turn?: number; id: string }): string {
   return `${entry.turn ?? "legacy"}:${entry.id}`;
 }
 
+// A project reply is free-form, even if its turn exited successfully.
+// Keep unrecognized answers, continuations and mixed batches visible.
+function acknowledgement(text: string): boolean {
+  const lines = text.trim().split(/\r?\n/);
+  if (lines[0] === "From the projects you're watching:") lines.shift();
+  return lines.length > 0 && lines.every(line =>
+    /^(?:- [^:]+: its main chat|the project|its main chat) answered your message(?: \d+)?: (?:all done|done|ok|noted|checks passed)\.?$/i.test(line));
+}
+
 // agent_finished also covers nonzero exits. Only fold known successes.
 // Unknown kinds, mixed batches and requests for attention stay in place.
-function routine(e: { turn?: number; source: string; text: string }): boolean {
-  return e.source.split(",").every((s) => ["agent_finished", "landed", "lane_ready", "chat_reply"].includes(s))
-    && !/\b(fail(?:ed|ure)?|error|warning|blocked|denied|approval|unsafe|question|decision|secret|permission|sign in|action required)\b/i.test(e.text)
-    && (!e.source.includes("chat_reply") || !/[?？]/.test(e.text))
+function routine(e: { source: string; text: string }): boolean {
+  if (e.source === "chat_reply") return acknowledgement(e.text);
+  return e.source.split(",").every((s) => ["agent_finished", "landed", "lane_ready"].includes(s))
+    && !/\b(fail(?:s|ed|ing|ures?)?|errors?|warnings?|blocked|denied|approvals?|unsafe|questions?|decisions?|secrets?|permissions?|sign in|action required|timed? out|timeouts?)\b/i.test(e.text)
     && (!e.source.includes("agent_finished") || /\b(agent|fixer) finished in\b/i.test(e.text));
 }
 

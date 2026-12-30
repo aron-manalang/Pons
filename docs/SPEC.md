@@ -2563,7 +2563,11 @@ Both clients collapse a completed event-only turn with no reply
 into one expandable row including its events, tool details, time and cost.
 Missing inputs, unmatched tools, owner messages, errors and actionable
 cards prevent quiet handling. Both clients match tool responses by turn and call ID.
-Failures and actionable cards stay visible. Local follow-ups
+Failures and actionable cards stay visible. An event-only turn with a
+project reply stays visible unless each line of the reply batch is a
+recognized short acknowledgement. A successful turn exit alone cannot
+establish that a project report needs no attention. Warnings, errors and
+timeouts also prevent grouping a completion as quiet. Local follow-ups
 can fill an empty draft without sending it. Desktop suggestions require
 all inputs to the latest turn to be present and from people. They skip
 questions already asked in that turn and stay hidden during open secret
