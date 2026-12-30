@@ -2682,6 +2682,16 @@ containing both binaries. The check creates a temporary repository, home,
 loopback daemon, simulated paired owner and isolated chats. Real enforced MCP
 sessions run against synthetic providers. No model credentials are needed.
 
+With `--restart` the check archives the originating conversation while
+both workers are active. It restarts only the temporary daemon and
+reconnects the paired client. Both worker identities and lane names must
+survive, with one launch per lane, no repeated approval and one result
+each delivered while archived. Restore must retain both results. A second
+restart tests two open decisions with the same local ID. Each receipt
+must survive the restart and fail in the other conversation. Only the
+chosen answer starts a follow-up. The check counts the provider calls.
+The restart and historical denial replay modes are mutually exclusive.
+
 Four additional conversations exercise Ask and Auto with each of Claude
 and Codex. Two read-only project checks must run without approval. Repeating
 a retention proposal must leave one decision card. Declining a worker must

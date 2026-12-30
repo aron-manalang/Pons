@@ -49,7 +49,7 @@ def observe_preview(client, operation, phrase):
     raise TimeoutError("missing streamed preview")
 
 
-def exercise(home, mcp, client, replay, observe):
+def exercise(home, mcp, client, replay, observe, restart):
     def until(predicate):
         end = time.monotonic() + 15
         while time.monotonic() < end:
@@ -176,11 +176,27 @@ def exercise(home, mcp, client, replay, observe):
     until(lambda: not log(c)["status"]["running"])
     running = workers(a)
     assert len(running) == 2 and all(w["running"] for w in running)
+    if restart:
+        identities = {(w["lane"], w["worker_id"]) for w in running}
+        assert len(identities) == 2 and {lane for lane, _ in identities} == {m.stem for m in started}
+        assert client(dict(op="archive", thread_id=a))["result"]["archived"]
+        restart()
+        recovered = thread("snapshot", thread_id=a)
+        assert recovered["archived"] and not recovered["approval_ids"]
+        assert {(w["lane"], w["worker_id"]) for w in recovered["workers"] if w["running"]} == identities
+        assert not workers(b) and not workers(c)
+        assert not thread("snapshot", thread_id=b)["archived"]
     released = time.monotonic()
     (home / "release").touch()
     until(lambda: str(log(a)["entries"]).count("WORKER_RESULT_") >= 2)
     release_to_results_ms = round((time.monotonic() - released) * 1000, 1)
     until(lambda: not log(a)["status"]["running"])
+    if restart:
+        assert thread("snapshot", thread_id=a)["archived"]
+        assert not client(dict(op="restore", thread_id=a))["result"]["archived"]
+        assert not thread("waiting", thread_id=a)["approvals"]
+    assert set(home.glob("*.started")) == set(started)
+    assert all(len(marker.read_text().splitlines()) == 1 for marker in started)
     replies = ["The checkout is present.", "The checkout is still present."]
     for t, expected in [(warmup, replies[:1]), (direct, replies), (b, replies), (a, ["Both workers started."])]:
         view = log(t)
@@ -223,15 +239,25 @@ def exercise(home, mcp, client, replay, observe):
     for _ in range(2):
         assert client(clarify)["result"]["decision"]["state"] == "open"
     assert log(d)["status"]["decisions"] == [card]
-    assert client(resolve)["result"]["decision"]["state"] == "dismissed"
-    assert client(resolve).get("error")
-    assert not log(d)["status"].get("decisions")
-    assert (home / "turns").read_text().splitlines().count("d") == 1
     linked = client(dict(op="create", request_id="linked-retention", repo=root,
                          message="CHECK_D Review retention in this project."))["result"]["thread_id"]
     until(lambda: any(e["kind"] == "turn_end" for e in log(linked)["entries"]))
     second, = log(linked)["status"]["decisions"]
     assert second["id"] == card["id"]
+    assert second["thread_decision"]["receipt"] != resolve["receipt"]
+    if restart:
+        restart()
+        assert log(d)["status"]["decisions"] == [card]
+        assert log(linked)["status"]["decisions"] == [second]
+    # Exercise both directions while both cards are still open.
+    assert client(dict(resolve, thread_id=linked)).get("error")
+    assert client(dict(resolve, receipt=second["thread_decision"]["receipt"])).get("error")
+    assert log(d)["status"]["decisions"] == [card]
+    assert log(linked)["status"]["decisions"] == [second]
+    assert client(resolve)["result"]["decision"]["state"] == "dismissed"
+    assert client(resolve).get("error")
+    assert not log(d)["status"].get("decisions")
+    assert (home / "turns").read_text().splitlines().count("d") == 2
     assert client(dict(resolve, thread_id=linked)).get("error")
     answer = dict(resolve, thread_id=linked, receipt=second["thread_decision"]["receipt"],
                   reply=dict(kind="option", label="30 days"))
@@ -243,6 +269,8 @@ def exercise(home, mcp, client, replay, observe):
     assert sum(e["kind"] == "user" for e in answered["entries"]) == 2
     assert [e["text"] for e in answered["entries"] if e["kind"] == "assistant"][-1] == "Noted."
     assert "My answer" not in str(log(d))
+    decision_turns = (home / "turns").read_text().splitlines().count("d")
+    assert decision_turns == 3
     matrix = permission_matrix(home, root, thread, client, log, workers, until)
     timings = samples["parallel"]
     print(json.dumps(dict(permissions=matrix, ack_ms=timings["ack_ms"], preview_ms=timings["preview_ms"],
@@ -250,7 +278,8 @@ def exercise(home, mcp, client, replay, observe):
                           release_to_results_ms=release_to_results_ms,
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
                           casual_preview_ms=drink["preview_ms"], casual_controller_ms=casual_elapsed,
-                          turns=7, decision_turns=3, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
+                          restarts=2 if restart else 0, turns=7, decision_turns=decision_turns,
+                          first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 
 
 def permission_matrix(home, root, thread, client, log, workers, until, replay=None):
@@ -364,7 +393,7 @@ def first_use(home, client, thread, until):
     return len(sessions)
 
 
-def run(home, binaries, transport=paired, *, replay=None, observer=None):
+def run(home, binaries, transport=paired, *, replay=None, observer=None, restart=False, reconnect=None):
     root = home / "repo"
     root.mkdir()
     tools = home / "bin"
@@ -413,8 +442,31 @@ def run(home, binaries, transport=paired, *, replay=None, observer=None):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     env["PONS_DAEMON"] = "require"
-    daemon = subprocess.Popen([binaries / "ponsd", "--http", f"127.0.0.1:{port}"],
-                              env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def launch():
+        return subprocess.Popen([binaries / "ponsd", "--http", f"127.0.0.1:{port}"],
+                                env=env, cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def cycle():
+        nonlocal daemon
+        daemon.terminate()
+        daemon.wait(timeout=12)
+        daemon = launch()
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            assert daemon.poll() is None, "fixture daemon exited during restart"
+            try:
+                if "result" in paired(port, token, dict(op="list")):
+                    break
+            except OSError:
+                pass
+            time.sleep(.05)
+        else:
+            raise TimeoutError("fixture daemon did not restart")
+        if reconnect:
+            reconnect()
+        assert "result" in transport(port, token, dict(op="list"))
+
+    daemon = launch()
     try:
         for _ in range(100):
             if (home / "socket").exists():
@@ -431,7 +483,7 @@ def run(home, binaries, transport=paired, *, replay=None, observer=None):
                         return observer(port, token, op, phrase)
                     return observe_preview(client, op, phrase)
 
-                exercise(home, mcp, client, replay, observe)
+                exercise(home, mcp, client, replay, observe, cycle if restart else None)
             finally:
                 (home / "release").touch()
                 mcp.stdin.close()
@@ -453,10 +505,13 @@ def run(home, binaries, transport=paired, *, replay=None, observer=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binaries", type=Path)
-    parser.add_argument("--denial-replay", choices=("before", "after"),
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--restart", action="store_true",
+                      help="restart the fixture daemon with archived workers and again with open decisions")
+    mode.add_argument("--denial-replay", choices=("before", "after"),
                         help="run only the matched denial scenario and assert the selected baseline")
     args = parser.parse_args()
     if not __debug__:
         sys.exit("Assertions required")
     with tempfile.TemporaryDirectory(prefix="pons-chat-", dir="/private/tmp") as directory:
-        run(Path(directory), args.binaries.resolve(), replay=args.denial_replay)
+        run(Path(directory), args.binaries.resolve(), replay=args.denial_replay, restart=args.restart)

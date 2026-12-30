@@ -18,7 +18,9 @@ def emit(kind, **fields):
 
 def worker(lane):
     # A unique marker per worker detects a duplicated result masking a lost one.
-    (HOME / (lane + ".started")).touch()
+    # A relaunched worker in the same lane must leave a second record.
+    with (HOME / (lane + ".started")).open("a") as starts:
+        print(os.getpid(), file=starts)
     for _ in range(600):
         if (HOME / "release").exists():
             break
@@ -94,6 +96,8 @@ def turn(row, session, server):
 
     if "My answer: 30 days" in row:
         assert "How long should we keep logs?" in row
+        with (HOME / "turns").open("a") as out:
+            print("d", file=out)
         send("system", subtype="init", model="fixture")
         send("user", uuid=json.loads(row)["uuid"], isReplay=True,
              message={"role": "user", "content": "ack"})
