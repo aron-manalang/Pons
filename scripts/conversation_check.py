@@ -68,7 +68,9 @@ def exercise(home, mcp, client, replay):
 
     a, b = [thread("create", repo=root, request_id=k)["thread_id"] for k in ("a", "b")]
     c = thread("create", request_id="c")["thread_id"]
-    assert len({a, b, c}) == 3
+    direct = thread("create", repo=root, request_id="direct-control")["thread_id"]
+    warmup = thread("create", repo=root, request_id="warmup")["thread_id"]
+    assert len({a, b, c, direct, warmup}) == 5
     # The paired owner can inspect worker limits before a proposal. Reading
     # these details must not create an approval or start a turn.
     def details(t):
@@ -76,9 +78,13 @@ def exercise(home, mcp, client, replay):
 
     assert details(a)["worker_mode"] == "Auto"
     assert "worker_mode" not in details(c)
+    dispatch = {}
     for file in (home / "data/chat").rglob("chat.json"):
         state = json.loads(file.read_text())
-        if state["repo"].endswith((a, b, c)):
+        for t in (a, b, c, direct, warmup):
+            if not state["repo"].endswith(t):
+                continue
+            dispatch[t] = file.with_name("dispatch-timing.json")
             state.update(subscription="claude", backend="claude", approval_mode="ask")
             file.write_text(json.dumps(state))
 
@@ -87,6 +93,41 @@ def exercise(home, mcp, client, replay):
     assert not thread("waiting", thread_id=a)["approvals"]
     assert not list(home.glob("*.started"))
 
+    # Run the same cold question and warm follow-up with and without
+    # competing workers. Each request must produce a fresh dispatch sample.
+    def probe(t, phase, follow_up=False):
+        sample = dispatch[t]
+        sample.unlink(missing_ok=True)
+        tool = home / "snapshot-us"
+        tool.unlink(missing_ok=True)
+        question = "CHECK_B Is it still there?" if follow_up else "CHECK_B Is my checkout present?"
+        phrase = "The checkout is still present." if follow_up else "The checkout is present."
+        start = time.monotonic()
+        sent = client(dict(op="send", thread_id=t, request_id=phase, message=question))
+        ack = time.monotonic()
+        assert "result" in sent, sent
+        until(lambda: log(t)["status"].get("prose_preview", {}).get("text") == phrase)
+        preview = time.monotonic()
+        timing = json.loads(sample.read_text())
+        assert timing["clock"] == "host" and timing["stage"] == "live_stdin"
+        assert timing["event_queue_ms"] is None and timing["owner_queue_ms"] >= 0
+        return dict(ack_ms=round((ack - start) * 1000, 1),
+                    preview_ms=round((preview - start) * 1000, 1),
+                    host_owner_queue_ms=timing["owner_queue_ms"],
+                    host_write_us=timing["write_us"], host_snapshot_us=int(tool.read_text())), start
+
+    def finish(t, probe_result):
+        row, start = probe_result
+        until(lambda: not log(t)["status"]["running"])
+        row["complete_ms"] = round((time.monotonic() - start) * 1000, 1)
+        return row
+
+    # Warm shared startup caches without warming either measured session.
+    finish(warmup, probe(warmup, "warmup-status"))
+    samples = {}
+    samples["direct"] = finish(direct, probe(direct, "direct-status"))
+    samples["direct_follow_up"] = finish(direct, probe(direct, "direct-follow", True))
+    assert not workers(direct)
     thread("send", thread_id=a, request_id="a1", message="CHECK_A Run two independent checks.")
     for index, name in enumerate(("one", "two")):
         card = until(lambda: thread("waiting", thread_id=a)["approvals"])[0]
@@ -104,13 +145,7 @@ def exercise(home, mcp, client, replay):
     until(lambda: "CHECK_A_PROGRESS" in str(log(a)["status"]))
     (home / "go").touch()
     until(lambda: (home / "started-burst").exists())
-    start = time.monotonic()
-    sent = client(dict(op="send", thread_id=b, request_id="b1",
-                       message="CHECK_B Is my checkout present?"))
-    ack = time.monotonic()
-    assert "result" in sent, sent
-    until(lambda: log(b)["status"].get("prose_preview", {}).get("text") == "The checkout is present.")
-    preview = time.monotonic()
+    parallel = probe(b, "parallel-status")
     assert not (home / "ended-burst").exists(), "preview missed the event burst"
     # An unlinked chat must also dispatch while the project is busy.
     assert not log(c)["entries"] and not workers(c)
@@ -120,17 +155,20 @@ def exercise(home, mcp, client, replay):
     until(lambda: log(c)["status"].get("prose_preview", {}).get("text") == "Try mint tea.")
     casual_preview = time.monotonic()
     assert not (home / "ended-burst").exists(), "unlinked chat waited for project activity"
-    until(lambda: not log(b)["status"]["running"])
-    complete = time.monotonic()
+    samples["parallel"] = finish(b, parallel)
+    samples["parallel_follow_up"] = finish(b, probe(b, "parallel-follow", True))
     until(lambda: not log(c)["status"]["running"])
     running = workers(a)
     assert len(running) == 2 and all(w["running"] for w in running)
+    released = time.monotonic()
     (home / "release").touch()
-    until(lambda: not log(a)["status"]["running"])
     until(lambda: str(log(a)["entries"]).count("WORKER_RESULT_") >= 2)
-    for t, expected in [(b, "The checkout is present."), (a, "Both workers started.")]:
+    release_to_results_ms = round((time.monotonic() - released) * 1000, 1)
+    until(lambda: not log(a)["status"]["running"])
+    replies = ["The checkout is present.", "The checkout is still present."]
+    for t, expected in [(warmup, replies[:1]), (direct, replies), (b, replies), (a, ["Both workers started."])]:
         view = log(t)
-        assert [e["text"] for e in view["entries"] if e["kind"] == "assistant"] == [expected]
+        assert [e["text"] for e in view["entries"] if e["kind"] == "assistant"] == expected
         assert "PRIVATE_STDERR" not in str(view)
         assert "CHECK_A_PROGRESS" not in str(view["status"])
         if t == a:
@@ -146,9 +184,9 @@ def exercise(home, mcp, client, replay):
     assert sum(e["kind"] == "turn_start" for e in casual["entries"]) == 1
     assert [e["text"] for e in casual["entries"] if e["kind"] in ("user", "assistant")] == [
         question, "Try mint tea."]
-    assert all("CHECK_C" not in str(log(t)) for t in (a, b))
+    assert all("CHECK_C" not in str(log(t)) for t in (a, b, direct, warmup))
     assert (home / "ended-burst").exists()
-    assert sorted((home / "turns").read_text().splitlines()) == ["a", "b", "c"]
+    assert sorted((home / "turns").read_text().splitlines()) == ["a", "b", "b", "b", "b", "b", "c"]
     sessions = first_use(home, client, thread, until)
     # Exercise the enforced model route, then the paired owner route. A
     # clarification and a dismissal must never start another provider turn.
@@ -190,11 +228,13 @@ def exercise(home, mcp, client, replay):
     assert [e["text"] for e in answered["entries"] if e["kind"] == "assistant"][-1] == "Noted."
     assert "My answer" not in str(log(d))
     matrix = permission_matrix(home, root, thread, client, log, workers, until)
-    timings = [round((t - start) * 1000, 1) for t in (ack, preview, complete)]
-    print(json.dumps(dict(permissions=matrix, ack_ms=timings[0], preview_ms=timings[1], complete_ms=timings[2],
+    timings = samples["parallel"]
+    print(json.dumps(dict(permissions=matrix, ack_ms=timings["ack_ms"], preview_ms=timings["preview_ms"],
+                          complete_ms=timings["complete_ms"], status_samples=samples,
+                          release_to_results_ms=release_to_results_ms,
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
                           casual_preview_ms=round((casual_preview - casual_start) * 1000, 1),
-                          turns=3, decision_turns=3, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
+                          turns=7, decision_turns=3, first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 
 
 def permission_matrix(home, root, thread, client, log, workers, until, replay=None):
@@ -328,7 +368,7 @@ def run(home, binaries, transport=paired, *, replay=None):
                PONS_HOME=str(home / "data"), PONS_SOCKET=str(home / "socket"),
                PONS_DAEMON="off", PONS_SECRET_BACKEND="file:" + str(home / "fake"),
                GIT_CONFIG_NOSYSTEM="1", PONS_APPROVAL_TIMEOUT_SECS="30",
-               PONS_CHAT_IDLE_SECS="2", PONS_CHAT_LIVE="1",
+               PONS_CHAT_IDLE_SECS="2", PONS_CHAT_LIVE="1", PONS_CHAT_TIMING="1",
                PONS_CODEX=str(tools / "codex"), PONS_CLAUDE=str(tools / "claude"))
     pons = binaries / "pons"
 

@@ -173,7 +173,9 @@ def turn(row, session, server):
             # The runner must not inherit the owner's cross-thread view.
             denied = call("tools/call", name="pons_chat_threads", arguments={"op": "list"})
             assert denied["isError"]
+            before = time.monotonic_ns()
             snap = thread(op="snapshot")
+            snapshot_us = (time.monotonic_ns() - before) // 1000
             assert snap["checkout"] == ("not_connected" if casual else "git_marker_present")
             assert snap["worker_status"] == "unknown" and "CHECK_A" not in str(snap)
             size = len(json.dumps(snap).encode())
@@ -183,7 +185,9 @@ def turn(row, session, server):
                 phrase = "Try mint tea."
             else:
                 (HOME / "snapshot-size").write_text(str(size))
-                phrase = "The checkout is present."
+                (HOME / "snapshot-us").write_text(str(snapshot_us))
+                phrase = ("The checkout is still present." if "Is it still there?" in row
+                          else "The checkout is present.")
         send("stream_event", event=dict(type="content_block_start", index=0,
                                         content_block=dict(type="text", text="")))
         send("stream_event", event=dict(type="content_block_delta", index=0,

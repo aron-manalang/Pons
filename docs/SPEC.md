@@ -2653,7 +2653,7 @@ the reply only and convey no approval or evidence of current project state.
 On macOS, build the CLI and daemon together and run
 `python3 scripts/conversation_check.py target/debug` with the directory
 containing both binaries. The check creates a temporary repository, home,
-loopback daemon, simulated paired owner and three chats. Real enforced MCP
+loopback daemon, simulated paired owner and isolated chats. Real enforced MCP
 sessions run against synthetic providers. No model credentials are needed.
 
 Four additional conversations exercise Ask and Auto with each of Claude
@@ -2675,6 +2675,15 @@ approval count changes from two to one. Neither run may start a worker.
 The replay excludes revision checks and decision proposals because the
 older build lacks those operations.
 
+The check primes shared startup caches in a throwaway chat. It then asks
+the same checkout question and follow-up in fresh sessions, first alone
+and then with workers running. The `status_samples` rows separate the
+host queue wait, live stdin write and provider-side MCP snapshot round trip
+from the harness observations. The latter include transport and polling.
+The parallel run also sends a casual question between observing the status
+preview and checking for completion. The completion observation can include
+that wait. Only the private fixture enables host timing for this check.
+
 Two independent workers wait in the first chat while the second requests
 checkout status during a burst of 256 progress events. A third chat with
 no repository must remain idle until asked a casual question. Its preview
@@ -2687,7 +2696,10 @@ preview before the event burst ends, two distinct results delivered once
 to their originating chat and no extra orchestration turns. The emitted
 timings are elapsed milliseconds from submission through acknowledgement,
 first observed daemon preview and completion. The fixture adds a 650 ms
-delay before the final answer. These timings exclude native rendering.
+delay before the final answer. `release_to_results_ms` measures from
+releasing the workers to observing both results in the originating chat,
+including worker shutdown, delivery and polling. These timings exclude
+native rendering.
 
 After timing, the same check replays first use through the paired owner
 API and verifies the resulting logs over MCP. A standalone chat accepts
