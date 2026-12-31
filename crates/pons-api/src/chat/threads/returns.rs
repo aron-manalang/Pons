@@ -183,6 +183,22 @@ pub struct ReturnScheduler {
     pending: VecDeque<String>,
     // Hints from validated running launches in the last round only.
     exits: Vec<PathBuf>,
+    // At most one per conversation in the last round. Never cache answers.
+    busy_chats: Vec<PathBuf>,
+}
+
+// A probe never creates a lock or carries it into the next poll. Missing or
+// unreadable files give no hint and leave recovery to the regular poll.
+fn chat_available(path: &Path) -> Option<bool> {
+    if !fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let lock = OpenOptions::new().write(true).open(path).ok()?;
+    match lock.try_lock() {
+        Ok(()) => Some(true),
+        Err(std::fs::TryLockError::WouldBlock) => Some(false),
+        Err(std::fs::TryLockError::Error(_)) => None,
+    }
 }
 
 impl ReturnScheduler {
@@ -201,16 +217,20 @@ impl ReturnScheduler {
     }
 
     pub fn watching_exits(&self) -> bool {
-        !self.exits.is_empty()
+        !self.exits.is_empty() || !self.busy_chats.is_empty()
     }
 
-    /// An exit marker is just a wakeup. The regular fair poll rechecks
+    /// Exits and unlocked chats are hints. The regular fair poll rechecks
     /// the launch, slot and receipt before it reads any worker output.
     pub fn poll_if_exited(&mut self) {
         if self
             .exits
             .iter()
             .any(|path| fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0))
+            || self
+                .busy_chats
+                .iter()
+                .any(|path| chat_available(path) == Some(true))
         {
             self.poll();
         }
@@ -218,6 +238,7 @@ impl ReturnScheduler {
 
     pub fn poll(&mut self) {
         self.exits.clear();
+        self.busy_chats.clear();
         let Ok(entries) = fs::read_dir(outbox()) else {
             return;
         };
@@ -229,12 +250,16 @@ impl ReturnScheduler {
             }
         }
         for paths in self.next(groups) {
-            let _ = deliver_ready(&paths, &mut self.exits);
+            let _ = deliver_ready(&paths, &mut self.exits, &mut self.busy_chats);
         }
     }
 }
 
-fn deliver_ready(paths: &[PathBuf], exits: &mut Vec<PathBuf>) -> Result<(), String> {
+fn deliver_ready(
+    paths: &[PathBuf],
+    exits: &mut Vec<PathBuf>,
+    busy_chats: &mut Vec<PathBuf>,
+) -> Result<(), String> {
     let (root, repo, _) = owner(&paths[0])?;
     let state = checked_state(&root)?;
     let mut locks = Vec::new();
@@ -262,6 +287,15 @@ fn deliver_ready(paths: &[PathBuf], exits: &mut Vec<PathBuf>) -> Result<(), Stri
         };
         if assigned != root || project != repo || lane != current.lane {
             continue;
+        }
+        if results.is_empty() {
+            // Avoid reading potentially large logs while the owner is busy.
+            // The commit still takes the real lock if this probe races a writer.
+            let chat_lock = chat_dir(&root).join("lock");
+            if chat_available(&chat_lock) == Some(false) {
+                busy_chats.push(chat_lock);
+                return Ok(());
+            }
         }
         locks.push(lock);
         results.push(completion(&current, receipt.identity.clone(), path));
@@ -589,7 +623,36 @@ mod tests {
         observe(&id, &first, lane).unwrap();
         scheduler.poll();
         assert!(scheduler.watching_exits());
+        let lock_path = chat_dir(&root).join("lock");
+        let lock = OpenOptions::new().write(true).open(&lock_path).unwrap();
+        lock.lock().unwrap();
         fs::write(&marker, "0").unwrap();
+        scheduler.poll_if_exited();
+        assert!(scheduler.exits.is_empty());
+        assert_eq!(
+            scheduler.busy_chats.as_slice(),
+            std::slice::from_ref(&lock_path)
+        );
+        assert!(scheduler.watching_exits());
+        // A changed destination must not cause another scan while locked,
+        // and must invalidate the return as soon as the lock is released.
+        observe(&id, &other, lane).unwrap();
+        scheduler.poll_if_exited();
+        assert_eq!(scheduler.busy_chats, [lock_path]);
+        drop(lock);
+        scheduler.poll_if_exited();
+        assert!(!scheduler.watching_exits());
+        assert!(!entries(&other).contains("verified answer"));
+        assert!(!entries(&first).contains("verified answer"));
+        observe(&id, &first, lane).unwrap();
+        let lock = OpenOptions::new()
+            .write(true)
+            .open(chat_dir(&root).join("lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        scheduler.poll();
+        assert!(scheduler.watching_exits());
+        drop(lock);
         scheduler.poll_if_exited();
         assert!(!scheduler.watching_exits());
         assert!(entries(&first).contains("verified answer"));
