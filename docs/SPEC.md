@@ -2812,7 +2812,11 @@ grant access, prove credentials or authorize execution.
 The desktop conversation menu offers **Compare repositories across
 computers** when another computer is paired. The owner supplies a project
 name or GitHub slug and chooses one computer. Only Compare starts the
-lookup. The remote request carries the selector alone. Results are
+lookup. The remote request carries the selector alone. The desktop requires a
+unique, connected peer for probes and conversation operations alike.
+Machine RPC refuses a paired catalog request addressed to this computer,
+including its own node ID. Local catalog requests use local dispatch.
+Results are
 grouped by computer and restricted to its known registry. An incomplete
 lookup stays visible. View activity repeats the selected host’s probe
 before navigating to its project. Closing the comparison, editing the

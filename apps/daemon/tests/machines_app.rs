@@ -150,7 +150,7 @@ async fn mini_is(state: machines::State) {
     panic!("the mini isn't {state:?}");
 }
 
-async fn paired_follow_up(app: &App) {
+async fn paired_follow_up(app: &App, book: &Machine) {
     async fn threads(op: Value) -> Result<Value, String> {
         machines::rpc(
             "nMini",
@@ -159,9 +159,34 @@ async fn paired_follow_up(app: &App) {
         )
         .await
     }
-    let probe = threads(json!({"op":"checkout_probe","message":"Work on project"}))
-        .await
-        .unwrap();
+    // Same path, distinct hosts. Even a stale route naming our own node
+    // must not turn a paired request into a local catalog operation.
+    let local = there(
+        book,
+        "",
+        json!({"method":"chat_threads","params":{"operation":{
+            "op":"checkout_probe","message":"Work on project"
+        }}}),
+    )
+    .await;
+    assert_eq!(local["paths"], json!([app.root]));
+    let lookup = json!({"op":"checkout_probe","selector":local["selector"]});
+    for machine in ["this", "nBook"] {
+        for op in [
+            lookup.clone(),
+            json!({"op":"list"}),
+            json!({"op":"create","request_id":"wrong-host"}),
+        ] {
+            let result = machines::rpc(
+                machine,
+                "",
+                &json!({"method":"chat_threads","params":{"operation":op}}),
+            )
+            .await;
+            assert!(result.is_err(), "paired catalog reached {machine}");
+        }
+    }
+    let probe = threads(lookup).await.unwrap();
     assert_eq!(probe["paths"], json!([app.root]));
     let chat = threads(json!({"op":"create","repo":app.root,"request_id":"peer-test"}))
         .await
@@ -175,6 +200,12 @@ async fn paired_follow_up(app: &App) {
     let receipt = threads(send.clone()).await.unwrap();
     assert_eq!(threads(send).await.unwrap(), receipt);
     let view = threads(json!({"op":"open","thread_id":id})).await.unwrap();
+    let snapshot = threads(json!({"op":"snapshot","thread_id":id}))
+        .await
+        .unwrap();
+    assert_eq!(snapshot["thread_id"], *id);
+    assert!(snapshot["last_seq"].as_u64().unwrap() >= receipt["message_id"].as_u64().unwrap());
+    assert!(snapshot["worker_status"]["partial"].is_boolean());
     let users: Vec<_> = view["log"]["entries"]
         .as_array()
         .unwrap()
@@ -425,7 +456,7 @@ async fn the_app_works_on_the_machine_it_means() {
     book.start(&net, 200).await;
     mini_is(machines::State::Connected).await;
 
-    paired_follow_up(&app).await;
+    paired_follow_up(&app, &book).await;
     chats(&app, &mini).await;
     lanes(&app).await;
 

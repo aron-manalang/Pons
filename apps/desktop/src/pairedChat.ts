@@ -5,6 +5,7 @@ import { acknowledge, requestKey, type Conversation } from "./threadRules.ts";
 import type { ChatLog } from "./api";
 
 export type PeerOperation =
+  | { op: "checkout_probe"; selector: string }
   | { op: "list" }
   | { op: "snapshot"; thread_id: string }
   | { op: "open"; thread_id: string; since?: number }

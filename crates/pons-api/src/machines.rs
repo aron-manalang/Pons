@@ -505,6 +505,11 @@ async fn rpc_within(
     if is_this(&read_cache(), machine) {
         let request =
             serde_json::from_value(request.clone()).map_err(|e| format!("bad request: {e}"))?;
+        // The desktop uses a separate local catalog route. A peer selection
+        // that now names this computer must never open or send to its chats.
+        if matches!(request, crate::Request::ChatThreads { .. }) {
+            return Err("paired conversation requires another computer".into());
+        }
         return crate::dispatch(Path::new(repo), request).await;
     }
     let mut body = json!({ "id": 1, "repo": repo, "method": request["method"] });

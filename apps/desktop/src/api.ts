@@ -1987,9 +1987,8 @@ export const api = {
     return callMachine<unknown>(machine, "machine_pons", { machine, repo: "",
       request: { method: "chat_threads", params: { operation } } });
   },
-  peerCheckoutProbe: (machine: string, selector: string) =>
-    callMachine<unknown>(machine, "machine_pons", { machine, repo: "",
-      request: { method: "chat_threads", params: { operation: { op: "checkout_probe", selector } } } }),
+  peerCheckoutProbe: (machine: string, selector: string): Promise<unknown> =>
+    api.pairedChat(machine, { op: "checkout_probe", selector }),
   originChoices: (message: string) => request<string[]>("", "chat_threads", { operation: { op: "origin_choices", message } }),
   inboxCatalog: () => request<InboxCatalog>("", "chat_threads", { operation: { op: "inbox_catalog" } }),
   threads: () => request<Conversation[]>("", "chat_threads", { operation: { op: "list" } }),
