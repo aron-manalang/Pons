@@ -72,6 +72,48 @@ export function turnActivity(entries: ChatEntry[]) {
 
 export interface Suggestions { seq: number; items: string[] }
 
+// Consume negative statements as a whole so "not blocked by" cannot
+// also match "blocked by". Keep the last outcome for each subject.
+const outcomes = new RegExp([
+  /(?<clear>no failed (?:checks?|tests?|builds?)|(?:no|0|zero) (?:checks?|tests?) failed)/,
+  /(?<passed>(?:checks?|tests?|build) (?:(?:is|are|has|have) )?(?:now )?pass(?:ed|ing|es)?)/,
+  /(?<failed>(?:checks?|tests?|build) (?:is |are |has |have )?fail(?:ed|ing)|failed (?:checks?|tests?|build))/,
+  /(?<recovered>(?:rerun|retry) (?:has )?passed|passed on retry|green now|now pass(?:es|ing)?|no failures)/,
+  /(?<unblocked>not blocked (?:by|on)|no longer blocked|permission (?:was )?granted|no blockers|blocker (?:was )?resolved)/,
+  /(?<blocked>blocked (?:by|on)|waiting for permission|requires approval)/,
+  /(?<options>two options|trade-offs|alternatives are)/,
+  /(?<resolved>resolved|fixed)/,
+].map(pattern => `\\b${pattern.source}\\b`).join("|"), "gi");
+
+function followUpItems(text: string) {
+  const failed = new Set<string>();
+  let blocked = false;
+  let options = false;
+  for (const match of text.matchAll(outcomes)) {
+    const outcome = match.groups!;
+    if (outcome.failed || outcome.passed || outcome.clear) {
+      // A passing build does not clear a failed test.
+      const subject = match[0].toLowerCase().match(/\b(check|test|build)s?\b/)?.[1];
+      if (!subject) continue;
+      if (outcome.failed) failed.add(subject);
+      else failed.delete(subject);
+    } else if (outcome.recovered) failed.clear();
+    else if (outcome.blocked) blocked = true;
+    else if (outcome.unblocked) blocked = false;
+    else if (outcome.options) options = true;
+    else if (outcome.resolved) {
+      failed.clear();
+      blocked = false;
+      options = false;
+    }
+  }
+  const items: string[] = [];
+  if (failed.size) items.push("Show the failed check");
+  if (blocked) items.push("Explain the blocker");
+  if (options) items.push("Compare the options");
+  return items;
+}
+
 /** Only suggest follow-ups to the latest successful owner turn, with no
  * additional model request. Never turn model-supplied text into an action. */
 export function suggestions(entries: ChatEntry[], status: ChatStatus | null): Suggestions | null {
@@ -104,11 +146,8 @@ export function suggestions(entries: ChatEntry[], status: ChatStatus | null): Su
     .replace(/(```|~~~)[\s\S]*?(?:\1|$)/g, "")
     .replace(/`[^`\n]*`/g, "")
     .trim();
-  if (!text || /\b(resolved|fixed|passed on retry|green now|no failed (?:checks?|tests?|builds?)|now pass(?:es|ing)?|all (?:checks|tests) pass(?:ed)?|no (?:failures|blockers|checks? failed|tests? failed)|(?:0|zero) (?:checks?|tests?) failed|no longer blocked)\b/i.test(text)) return null;
-  const items: string[] = [];
-  if (/\b(?:(?:checks?|tests?|build) (?:is |are )?fail(?:ed|ing)|failed (?:checks?|tests?|build))\b/i.test(text)) items.push("Show the failed check");
-  if (/\b(?:blocked (?:by|on)|waiting for permission|requires approval)\b/i.test(text)) items.push("Explain the blocker");
-  if (/\b(?:two options|trade-offs|alternatives are)\b/i.test(text)) items.push("Compare the options");
+  if (!text) return null;
+  const items = followUpItems(text);
   const fresh = items.filter(item => !asked.has(normalize(item)));
   return fresh.length ? { seq: end.seq, items: fresh } : null;
 }

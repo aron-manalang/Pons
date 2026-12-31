@@ -159,3 +159,25 @@ test('an event-only turn cannot bury a warning or a substantive project reply', 
   const routine = { ...event, source: 'chat_reply', text: prefix + 'All done.' };
   assert.equal(turnActivity([routine, start, end]).groups.get(2).quiet, end);
 });
+
+test('a successful rerun retires the failure prompt without hiding remaining choices', () => {
+  const items = result => suggestions([user, start, { ...end, result }], status)?.items ?? [];
+  for (const text of ['Tests failed earlier. The rerun passed.', 'Checks failed. They passed on retry.',
+    'The build failed. The build is now passing.', 'Tests failed. All tests passed.']) {
+    assert.deepEqual(items(text), [], text);
+    assert.deepEqual(items(text + ' There are two options.'), ['Compare the options'], text);
+  }
+  assert.deepEqual(items('Tests passed. The build failed.'), ['Show the failed check']);
+  assert.deepEqual(items('The tests failed. The build passed.'), ['Show the failed check']);
+  assert.deepEqual(items('The build failed. The rerun has not passed.'), ['Show the failed check']);
+});
+
+test('resolved and negative blocker statements do not prompt for an explanation', () => {
+  const items = result => suggestions([user, start, { ...end, result }], status)?.items ?? [];
+  for (const text of ['Not blocked by setup.', 'No longer blocked on access.',
+    'Waiting for permission. Permission granted.', 'Blocked by signing. The blocker was resolved.']) {
+    assert.deepEqual(items(text), [], text);
+    assert.deepEqual(items(text + ' Tests failed.'), ['Show the failed check'], text);
+  }
+  assert.deepEqual(items('Tests failed. All tests passed. Still blocked on access.'), ['Explain the blocker']);
+});
