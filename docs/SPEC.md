@@ -5787,7 +5787,12 @@ they are (no `actor` is added, as for Pons's own tools). Grants, revokes and
 removals apply to runs already going: nothing is decided when a run starts.
 For each session request, including a retry after OAuth refresh, the daemon
 verifies the current repo grant and the connection's original generation,
-endpoint, transport and authentication method. It also drops tool lists
+endpoint, transport and authentication method. A new grant has a distinct
+ID even when it restores the same access. Revoking and granting again or
+switching from project to global access invalidates pending requests.
+Repeating a grant or changing another project's grant leaves them intact.
+Older grants remain valid without an ID until replaced. These IDs convey
+no permission and do not change the OAuth binding. Pons also drops tool lists
 whose access changed while waiting for other servers. These checks leave
 receipts for already submitted calls intact.
 Outside a Pons run (`pons mcp` in someone's own agent config, with no run

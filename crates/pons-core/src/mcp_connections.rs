@@ -39,6 +39,7 @@
 //! that talks to the remote servers, and chats and agents reach their tools
 //! through Pons's own MCP server (see `pons_api::mcp_connections`).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -156,6 +157,11 @@ pub struct Connection {
     /// touch the new one. Not a secret.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub generation: String,
+    /// Active grants only, keyed by canonical repo path or "*" for all
+    /// repos. Missing entries are legacy grants. These non-secret IDs
+    /// never grant access and are independent of the OAuth binding.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub grant_generations: BTreeMap<String, String>,
 }
 
 /// Which connection a sign-in, refresh or deletion is for: its name, and
@@ -217,6 +223,28 @@ impl Connection {
         };
         let repo = canonical(repo);
         self.repos.iter().any(|r| Path::new(r) == repo)
+    }
+
+    /// A repeated grant is a no-op. Revocation followed by a new grant
+    /// must not revive a request already waiting on the remote server.
+    pub fn same_grant(&self, current: &Self, repo: &Path) -> bool {
+        if self.global != current.global {
+            return false;
+        }
+        let path;
+        let key = if self.global {
+            "*"
+        } else {
+            path = canonical(repo);
+            let Some(key) = self.repos.iter().find(|r| Path::new(r) == path) else {
+                return false;
+            };
+            if !current.repos.contains(key) {
+                return false;
+            }
+            key.as_str()
+        };
+        self.grant_generations.get(key) == current.grant_generations.get(key)
     }
 
     /// "all repos", the repo paths, or "no repos".
@@ -413,6 +441,7 @@ pub fn add(name: &str, url: &str, transport: Transport, auth: Auth) -> Result<Co
         created_at: now(),
         oauth: None,
         generation: new_generation()?,
+        grant_generations: BTreeMap::new(),
     };
     file.connections.push(connection.clone());
     write_file(&file)?;
@@ -440,12 +469,17 @@ pub fn grant(name: &str, access: &Access) -> Result<Connection, String> {
     update(name, |c| {
         match access {
             Access::All => {
-                c.global = true;
-                c.repos.clear();
+                if !c.global {
+                    c.grant_generations.clear();
+                    c.grant_generations.insert("*".into(), new_generation()?);
+                    c.global = true;
+                    c.repos.clear();
+                }
             }
             Access::Repo(root) => {
                 let root = canonical(root).to_string_lossy().into_owned();
                 if !c.global && !c.repos.contains(&root) {
+                    c.grant_generations.insert(root.clone(), new_generation()?);
                     c.repos.push(root);
                 }
             }
@@ -466,6 +500,7 @@ pub fn revoke(name: &str, access: &Access) -> Result<Connection, String> {
                         c.access_label()
                     ));
                 }
+                c.grant_generations.clear();
                 c.global = false;
             }
             Access::Repo(root) => {
@@ -481,6 +516,7 @@ pub fn revoke(name: &str, access: &Access) -> Result<Connection, String> {
                         c.access_label()
                     ));
                 }
+                c.grant_generations.remove(&root);
                 c.repos.retain(|r| *r != root);
             }
         }
@@ -967,6 +1003,42 @@ mod tests {
             assert_eq!(remove("docs").unwrap().unwrap().name, "docs");
             assert!(remove("docs").unwrap().is_none());
             assert!(get("docs").is_err());
+        });
+    }
+
+    #[test]
+    fn grant_lifetimes_are_independent_of_other_repos_and_oauth() {
+        with_home(|home| {
+            let a = home.join("a");
+            let b = home.join("b");
+            let repo = Access::Repo(a.clone());
+            let other = Access::Repo(b.clone());
+            let original = add(
+                "docs",
+                "https://example.com/mcp",
+                Transport::Http,
+                Auth::OAuth,
+            )
+            .unwrap();
+            let first = grant("docs", &repo).unwrap();
+            let both = grant("docs", &other).unwrap();
+            assert!(first.same_grant(&both, &a));
+            assert!(!first.same_grant(&both, &b));
+            assert_eq!(both, grant("docs", &repo).unwrap());
+            let revoked = revoke("docs", &repo).unwrap();
+            assert!(!both.same_grant(&revoked, &a));
+            assert_eq!(revoked.grant_generations.len(), 1);
+            let renewed = grant("docs", &repo).unwrap();
+            assert!(!first.same_grant(&renewed, &a));
+            assert!(both.same_grant(&renewed, &b));
+            let global = grant("docs", &Access::All).unwrap();
+            assert!(!renewed.same_grant(&global, &b));
+            assert_eq!(global.grant_generations.len(), 1);
+            assert_eq!(global, grant("docs", &Access::All).unwrap());
+            revoke("docs", &Access::All).unwrap();
+            let fresh = grant("docs", &Access::All).unwrap();
+            assert!(!global.same_grant(&fresh, &a));
+            assert_eq!(original.binding(), fresh.binding());
         });
     }
 

@@ -604,7 +604,10 @@ fn tools_for(root: &Path) -> Result<ConnectionTools, String> {
     // for a connection that was replaced or revoked while we waited.
     let current = store::allowed(Some(root))?;
     for (connection, listed) in listed {
-        if !current.iter().any(|c| same_connection(connection, c)) {
+        if !current
+            .iter()
+            .any(|c| same_connection(connection, c) && connection.same_grant(c, root))
+        {
             continue;
         }
         match listed {
@@ -631,7 +634,7 @@ fn same_connection(start: &Connection, current: &Connection) -> bool {
 
 fn recheck_access(connection: &Connection, root: &Path) -> Result<(), String> {
     let current = store::get(&connection.name)?;
-    if !same_connection(connection, &current) || !current.allowed_in(Some(root)) {
+    if !same_connection(connection, &current) || !connection.same_grant(&current, root) {
         return Err(
             "The MCP connection changed or access was revoked. Review the request again.".into(),
         );
@@ -1256,6 +1259,7 @@ mod tests {
             created_at: 1,
             oauth: None,
             generation: "one".into(),
+            grant_generations: Default::default(),
         };
         let mut current = original.clone();
         current.repos.push("/other".into());
