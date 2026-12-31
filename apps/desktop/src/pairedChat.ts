@@ -1,3 +1,4 @@
+import { decisionNotice } from "./decisionFollowUp.ts";
 import { readWorkers } from "./threadWorkers.ts";
 import { groupWorkerReturns, isWorkerReturn, workerReadWindow } from "../../../packages/pons-client/src/workerNotice.ts";
 import { activityRoute, type CheckoutReport } from "./checkoutCompare.ts";
@@ -52,10 +53,15 @@ export function peerMessages(value: unknown, path: string, id: string) {
     throw new Error("Unexpected paired conversation");
   }
   const removed = new Set(view.log.entries.flatMap(e => e.kind === "message_unsent" ? [e.id] : []));
-  const messages: {kind: "user" | "assistant" | "notice"; text: string; seq: number; ts: number; worker_group?: string}[] = [];
+  const messages: {kind: "user" | "assistant" | "notice" | "decision"; text: string; seq: number; ts: number; worker_group?: string}[] = [];
   for (const e of view.log.entries) {
     if (e.kind === "notice" && typeof e.text === "string" && Number.isSafeInteger(e.ts) && isWorkerReturn(e)) {
       messages.push({kind:e.kind, seq:e.seq, ts:e.ts, text:e.text, worker_group:e.worker_group});
+    } else if (e.kind === "notice" && e.turn == null && e.worker_group == null &&
+        Number.isSafeInteger(e.ts) && typeof e.text === "string" && decisionNotice(e.text)) {
+      // Keep questions separate from worker results and never derive
+      // peer actions or decision authority from transcript text.
+      messages.push({kind:"decision", seq:e.seq, ts:e.ts, text:e.text});
     } else if ((e.kind === "assistant" || (e.kind === "user" && !removed.has(e.seq))) && typeof e.text === "string") {
       messages.push({kind:e.kind, text:e.text, seq:e.seq, ts:e.ts});
     }

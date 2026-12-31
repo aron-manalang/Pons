@@ -227,3 +227,24 @@ test("bursts and delayed peer hints leave paged reads contiguous and the display
   }
   assert.equal(feed.cursor(), 1024);
 });
+
+test("paired decision notes stay in their chat without advancing worker status", () => {
+  const feed = peerWindow("mini", path, row.thread_id);
+  const view = (entries, last_seq) => ({thread:row, log:{entries,status:{last_seq,running:false,queued:0,
+    decisions:[{state:"open"}]}}});
+  const question = {kind:"notice",seq:2,ts:102,text:"Decision 7 · You asked: Which option?"};
+  const first = feed.append(view([{kind:"notice",seq:1,ts:100,text:"Worker oak finished."},question],2));
+  assert.equal(first.resultSeq,1);
+  assert.equal(first.messages[1].kind,"decision");
+  const explanation = {...question,seq:3,text:"Decision 7 · Explanation: Option 2\nStill open."};
+  const next = view([explanation,{...question,seq:4,turn:2},{...question,seq:5,worker_group:"other"},
+    {...question,seq:6,kind:"tool_result"},{...question,seq:7,text:"Private notice"}],7);
+  assert.throws(() => feed.append({...next,thread:{...row,repo:"/other"}}));
+  assert.equal(feed.cursor(),2);
+  const result = feed.append(next);
+  assert.deepEqual(result.messages.map(m => m.seq),[1,2,3]);
+  assert.equal(result.messages[2].text,explanation.text);
+  assert.equal(result.resultSeq,1);
+  assert.equal(result.blocked,true);
+  assert.equal(feed.cursor(),7);
+});

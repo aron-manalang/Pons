@@ -2834,8 +2834,10 @@ does not connect a repository, transfer the draft or launch work.
 checkout. The app rechecks the selection and filters the peer’s authorized
 catalog to independent chats on that path. Opening a row verifies the
 returned thread ID and checkout before showing recent messages and
-worker results. Only recognized worker notices outside provider turns
-are shown as plain text. Grouping uses the same request and adjacency
+worker results. Outside provider turns the dialog shows recognized worker
+returns, decision questions and explanations as plain text. Decision notes
+cannot authorize an answer or advance the worker result sequence. Other
+notices stay hidden. Worker grouping uses the same request and adjacency
 rules as the local transcript, including across incremental reads.
 Hidden events still advance the cursor and interrupt groups. A pending
 worker receipt allows up to 30 extra fast reads while the turn is idle.

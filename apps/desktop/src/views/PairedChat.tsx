@@ -1,3 +1,4 @@
+import { decisionNotice } from "../decisionFollowUp";
 import { workerNotice } from "../../../../packages/pons-client/src/workerNotice.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { activityRoute } from "../checkoutCompare";
@@ -142,6 +143,12 @@ export function PairedChat({ target, name, project, close, online }: {
       {current && <PeerWorkers paused={unavailable} key={JSON.stringify([machine, path, selected])}
         machine={machine} path={path} thread={selected} resultSeq={resultSeq} />}
       {!unavailable && messages?.map(m => {
+        if (m.kind === "decision") {
+          const note = decisionNotice(m.text);
+          return note && <p key={m.seq} className="decision-explanation">
+            <strong>Decision {note.id} · {note.heading}</strong><br />{note.text}
+          </p>;
+        }
         if (m.kind === "notice") {
           const result = workerNotice(m.text);
           return result && <div key={m.seq} className="chat-worker-result">
