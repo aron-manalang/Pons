@@ -91,8 +91,12 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
     c = thread("create", request_id="c")["thread_id"]
     direct = thread("create", repo=root, request_id="direct-control")["thread_id"]
     warmup = thread("create", repo=root, request_id="warmup")["thread_id"]
-    deploy = thread("create", repo=str(home / "release-repo"), request_id="deploy")["thread_id"]
-    assert len({a, b, c, direct, warmup, deploy}) == 6
+    deployments = {
+        provider: thread("create", repo=str(home / "release-repo"), request_id=f"deploy-{provider}")["thread_id"]
+        for provider in ("claude", "codex")
+    }
+    chats = (a, b, c, direct, warmup, *deployments.values())
+    assert len(set(chats)) == len(chats)
     # The paired owner can inspect worker limits before a proposal. Reading
     # these details must not create an approval or start a turn.
     def details(t):
@@ -103,11 +107,12 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
     dispatch = {}
     for file in (home / "data/chat").rglob("chat.json"):
         state = json.loads(file.read_text())
-        for t in (a, b, c, direct, warmup, deploy):
+        for t in chats:
             if not state["repo"].endswith(t):
                 continue
             dispatch[t] = file.with_name("dispatch-timing.json")
-            state.update(subscription="claude", backend="claude", approval_mode="ask")
+            backend = "codex" if t == deployments["codex"] else "claude"
+            state.update(subscription=backend, backend=backend, approval_mode="ask")
             file.write_text(json.dumps(state))
 
     assert details(a)["worker_mode"] == "Ask"
@@ -117,16 +122,21 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
 
     # A synthetic remote receipt is independent of the local checkout.
     # Save a reviewed baseline without granting the runner write access.
-    held = client(dict(op="hold", thread_id=deploy))["result"]
-    baseline = held["saved_revision"]
-    assert baseline and held["release_cursor"]
-    released_hold = client(dict(op="release_reviewed", thread_id=deploy,
-                                cursor=held["release_cursor"]))["result"]
-    assert not released_hold["current"]["held"]
+    holds = {t: client(dict(op="hold", thread_id=t))["result"] for t in deployments.values()}
+    baseline, = {h["saved_revision"] for h in holds.values()}
+    assert baseline
+    for deploy, held in holds.items():
+        other, = (t for t in holds if t != deploy)
+        assert client(dict(op="release_reviewed", thread_id=other, cursor=held["release_cursor"])).get("error")
+        assert details(other)["current"]["held"]
+    for deploy, held in holds.items():
+        released = client(dict(op="release_reviewed", thread_id=deploy, cursor=held["release_cursor"]))
+        assert not released["result"]["current"]["held"]
     (home / "remote-receipt").write_text(json.dumps(dict(revision=baseline, host="remote", running=True)))
 
-    def ask_deploy(index, question):
-        result = client(dict(op="send", thread_id=deploy, request_id=f"deploy-{index}", message=question))
+    def ask_deploy(provider, index, question):
+        deploy = deployments[provider]
+        result = client(dict(op="send", thread_id=deploy, request_id=f"deploy-{provider}-{index}", message=question))
         assert "result" in result, result
         until(lambda: sum(e["kind"] == "turn_end" for e in log(deploy)["entries"]) == index)
         assert not workers(deploy) and not thread("waiting", thread_id=deploy)["approvals"]
@@ -188,7 +198,8 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
     drink = observe(dict(op="send", thread_id=c, request_id="c1", message=question), "Try mint tea.")
     casual_elapsed = round((time.monotonic() - casual_start) * 1000, 1)
     assert not (home / "ended-burst").exists(), "unlinked chat waited for project activity"
-    ask_deploy(1, "Can I close my laptop?")
+    for provider in deployments:
+        ask_deploy(provider, 1, "Can I close my laptop?")
     assert (home / "overlap").exists(), "deployment missed the project burst"
     samples["parallel"] = finish(b, parallel)
     samples["parallel_follow_up"] = finish(b, probe(b, "parallel-follow", True))
@@ -207,19 +218,26 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
         assert {(w["lane"], w["worker_id"]) for w in recovered["workers"] if w["running"]} == identities
         assert not workers(b) and not workers(c)
         assert not thread("snapshot", thread_id=b)["archived"]
-    stale = client(dict(op="release_reviewed", thread_id=deploy, cursor=held["release_cursor"]))
-    assert stale.get("error"), "replayed a stale release"
-    for index, prompt in enumerate(("Why?", "Give me a quick update."), 2):
-        ask_deploy(index, prompt)
-        evidence = details(deploy)
-        assert evidence["saved_revision"] == baseline and evidence["current"]["source_revision"] == head
-        assert {"evidence_changed", "unknown_deployment_base"} <= set(evidence["blockers"])
-        assert evidence["deployment_base"] is None and not evidence["can_resume"]
-    deployment = log(deploy)
-    assert [e["text"] for e in deployment["entries"] if e["kind"] == "assistant"] == [
-        "The fixture reports a remote run.", "The fixture still reports the earlier revision.",
-        "Remote run unchanged. Local checkout changed."]
-    assert all(marker not in str(deployment) for marker in ("CHECK_A", "CHECK_B", "CHECK_C", "WORKER_RESULT_"))
+    for provider, deploy in deployments.items():
+        stale = client(dict(op="release_reviewed", thread_id=deploy, cursor=holds[deploy]["release_cursor"]))
+        assert stale.get("error"), "replayed a stale release"
+        for index, prompt in enumerate(("Why?", "Give me a quick update."), 2):
+            ask_deploy(provider, index, prompt)
+            evidence = details(deploy)
+            assert evidence["saved_revision"] == baseline and evidence["current"]["source_revision"] == head
+            assert {"evidence_changed", "unknown_deployment_base"} <= set(evidence["blockers"])
+            assert evidence["deployment_base"] is None and not evidence["can_resume"]
+        deployment = log(deploy)
+        assert [e["text"] for e in deployment["entries"] if e["kind"] == "assistant"] == [
+            f"The fixture reports a remote run. [{provider}-receipt]", "The fixture still reports the earlier revision.",
+            "Remote run unchanged. Local checkout changed."]
+        assert all(marker not in str(deployment) for marker in ("CHECK_A", "CHECK_B", "CHECK_C", "WORKER_RESULT_"))
+    # Include rehydrated history sent to the app-server after restart.
+    record = (home / "record").read_text()
+    assert "[claude-receipt]" not in record
+    if restart:
+        restored = [json.loads(line) for line in record.splitlines() if "thread/inject_items" in line]
+        assert any("[codex-receipt]" in str(req["params"]["items"]) for req in restored)
     assert len([w for w in workers(a) if w["running"]]) == 2
     released = time.monotonic()
     (home / "release").touch()
@@ -337,7 +355,7 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
                           release_to_results_ms=release_to_results_ms,
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
                           casual_preview_ms=drink["preview_ms"], casual_controller_ms=casual_elapsed,
-                          restarts=2 if restart else 0, turns=7, deployment_turns=3, stale_checks=2,
+                          restarts=2 if restart else 0, turns=7, deployment_turns=6, stale_checks=4,
                           decision_turns=decision_turns, deployment_updates=32,
                           first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 

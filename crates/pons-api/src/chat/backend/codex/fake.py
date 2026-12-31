@@ -351,7 +351,7 @@ for line in sys.stdin:
         reply(req, {'turn': {'id':turn, 'status':'inProgress'}})
         note('turn/started', {'turn': {'id':turn, 'status':'inProgress'}})
         if case == 'permissions':
-            finish(permissions(server, 'codex'))  # injected by conversation_provider.py
+            finish(codex_reply(server, p['input'][0]['text']))  # injected by conversation_provider.py
             continue
         if case == 'guidance':
             finish('Fixture answer.')

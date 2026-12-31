@@ -2755,15 +2755,20 @@ must arrive during the same burst. The check verifies one turn, no project
 events, repository path, workers or approvals in that chat, and reports
 its separate preview latency as `casual_preview_ms`.
 
-During that burst a second disposable repository emits 32 updates while
-the owner asks “Can I close my laptop?” A scripted Claude runner compares a
-synthetic remote receipt to local HEAD via enforced MCP. The fixture advances
-only the local checkout and optionally restarts the daemon. “Why?” and
-“Give me a quick update.” must retain the laptop question and detect the
-mismatch twice. The paired checkpoint keeps the earlier revision, rejects
-a replayed release and reports an unknown deployment base. This exercises
-context and evidence handling without testing a live deployment or judging
-model answers.
+Two conversations share a second disposable repository. The paired owner
+tries each release cursor in the other conversation while both are on hold,
+then releases each with its own cursor. The scripted Claude and Codex
+runners receive “Can I close my laptop?” and compare a synthetic remote
+receipt to local HEAD via enforced MCP. Claude emits 32 progress updates
+during the first repository's burst. The fixture advances only the local
+checkout and optionally restarts the daemon. After restart the Codex
+app-server must receive its own earlier reply without the Claude marker.
+
+“Why?” and “Give me a quick update.” must retain the laptop question and
+detect the revision mismatch in both conversations. Each checkpoint keeps
+the earlier revision, rejects a replayed release and reports an unknown
+deployment base. This exercises context and evidence handling without
+testing a live deployment or judging model answers.
 
 The check rejects
 approval receipts presented in the wrong conversation and a runner request

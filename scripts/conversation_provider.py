@@ -90,6 +90,44 @@ def permissions(server, provider):
         return f"Checked the {subject}. No worker started."
 
 
+QUESTIONS = ("Can I close my laptop?", "Why?", "Give me a quick update.")
+
+
+def deployment_reply(server, row, provider, send=None):
+    other = "claude" if provider == "codex" else "codex"
+    assert f"[{other}-receipt]" not in row
+    deployment, = (q for q in QUESTIONS if q in row)
+    assert all(marker not in row for marker in ("CHECK_A", "CHECK_B", "CHECK_C", "WORKER_RESULT_"))
+    receipt = json.loads((HOME / "remote-receipt").read_text())
+    assert receipt["running"] and receipt["host"] == "remote"
+    with enforced(server) as (_, thread):
+        status = thread(op="project_check", expected_revision=receipt["revision"])
+    assert status["revision"] and not status["changes_allowed"]
+    if deployment == QUESTIONS[0]:
+        assert status["comparison"] == "matches_head"
+        if send:
+            send("system", subtype="task_started", task_id="deployment", tool_use_id="status",
+                 description="Remote fixture status", is_backgrounded=True, task_type="local_bash")
+            for _ in range(32):
+                send("system", subtype="task_updated", task_id="deployment", patch={"status": "running"})
+            if not (HOME / "ended-burst").exists():
+                (HOME / "overlap").touch()
+            send("system", subtype="task_updated", task_id="deployment", patch={"status": "completed"})
+        return f"The fixture reports a remote run. [{provider}-receipt]"
+    assert "laptop_dependency" in row and "before advising sleep" in row
+    assert status["comparison"] == "mismatch"
+    if deployment == QUESTIONS[1]:
+        return "The fixture still reports the earlier revision."
+    assert "Brief" in row
+    return "Remote run unchanged. Local checkout changed."
+
+
+def codex_reply(server, prompt):
+    if "CHECK_POLICY" in prompt:
+        return permissions(server, "codex")
+    return deployment_reply(server, prompt, "codex")
+
+
 def turn(row, session, server):
     def send(kind, **fields):
         emit(kind, session_id=session, parent_tool_use_id=None, **fields)
@@ -105,37 +143,13 @@ def turn(row, session, server):
         send("result", subtype="success", is_error=False, result="Noted.",
              usage={"input_tokens": 1, "output_tokens": 1})
         return
-    questions = ("Can I close my laptop?", "Why?", "Give me a quick update.")
-    deployment = next((q for q in questions if q in row), None)
+    deployment = any(q in row for q in QUESTIONS)
     if deployment or "FIRST_USE" in row or "CHECK_POLICY" in row:
         send("system", subtype="init", model="fixture")
         send("user", uuid=json.loads(row)["uuid"], isReplay=True,
              message={"role": "user", "content": "ack"})
         if deployment:
-            assert all(marker not in row for marker in ("CHECK_A", "CHECK_B", "CHECK_C", "WORKER_RESULT_"))
-            receipt = json.loads((HOME / "remote-receipt").read_text())
-            assert receipt["running"] and receipt["host"] == "remote"
-            with enforced(server) as (_, thread):
-                status = thread(op="project_check", expected_revision=receipt["revision"])
-            assert status["revision"] and not status["changes_allowed"]
-            if deployment == questions[0]:
-                assert status["comparison"] == "matches_head"
-                send("system", subtype="task_started", task_id="deployment", tool_use_id="status",
-                     description="Remote fixture status", is_backgrounded=True, task_type="local_bash")
-                for _ in range(32):
-                    send("system", subtype="task_updated", task_id="deployment", patch={"status": "running"})
-                if not (HOME / "ended-burst").exists():
-                    (HOME / "overlap").touch()
-                send("system", subtype="task_updated", task_id="deployment", patch={"status": "completed"})
-                phrase = "The fixture reports a remote run."
-            else:
-                assert "laptop_dependency" in row and "before advising sleep" in row
-                assert status["comparison"] == "mismatch"
-                if deployment == questions[1]:
-                    phrase = "The fixture still reports the earlier revision."
-                else:
-                    assert "Brief" in row
-                    phrase = "Remote run unchanged. Local checkout changed."
+            phrase = deployment_reply(server, row, "claude", send)
         elif "CHECK_POLICY" in row:
             assert server["args"] == ["mcp", "--enforce", session]
             phrase = permissions(server, "claude")
@@ -241,7 +255,7 @@ if __name__ == "__main__":
             worker(os.environ["PONS_LANE"])
         elif "app-server" in sys.argv:
             import runpy
-            runpy.run_path(str(HOME / "bin/fake.py"), init_globals={"permissions": permissions})
+            runpy.run_path(str(HOME / "bin/fake.py"), init_globals={"codex_reply": codex_reply})
         else:
             session_id = sys.argv[sys.argv.index("--resume" if "--resume" in sys.argv else "--session-id") + 1]
             config = json.loads(sys.argv[sys.argv.index("--mcp-config") + 1])
