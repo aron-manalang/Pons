@@ -2753,7 +2753,19 @@ checkout status during a burst of 256 progress events. A third chat with
 no repository must remain idle until asked a casual question. Its preview
 must arrive during the same burst. The check verifies one turn, no project
 events, repository path, workers or approvals in that chat, and reports
-its separate preview latency as `casual_preview_ms`. The check rejects
+its separate preview latency as `casual_preview_ms`.
+
+During that burst a second disposable repository emits 32 updates while
+the owner asks “Can I close my laptop?” A scripted Claude runner compares a
+synthetic remote receipt to local HEAD via enforced MCP. The fixture advances
+only the local checkout and optionally restarts the daemon. “Why?” and
+“Give me a quick update.” must retain the laptop question and detect the
+mismatch twice. The paired checkpoint keeps the earlier revision, rejects
+a replayed release and reports an unknown deployment base. This exercises
+context and evidence handling without testing a live deployment or judging
+model answers.
+
+The check rejects
 approval receipts presented in the wrong conversation and a runner request
 to list other chats. It verifies a bounded status response, a streamed
 preview before the event burst ends, two distinct results delivered once

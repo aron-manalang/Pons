@@ -105,11 +105,38 @@ def turn(row, session, server):
         send("result", subtype="success", is_error=False, result="Noted.",
              usage={"input_tokens": 1, "output_tokens": 1})
         return
-    if "FIRST_USE" in row or "CHECK_POLICY" in row:
+    questions = ("Can I close my laptop?", "Why?", "Give me a quick update.")
+    deployment = next((q for q in questions if q in row), None)
+    if deployment or "FIRST_USE" in row or "CHECK_POLICY" in row:
         send("system", subtype="init", model="fixture")
         send("user", uuid=json.loads(row)["uuid"], isReplay=True,
              message={"role": "user", "content": "ack"})
-        if "CHECK_POLICY" in row:
+        if deployment:
+            assert all(marker not in row for marker in ("CHECK_A", "CHECK_B", "CHECK_C", "WORKER_RESULT_"))
+            receipt = json.loads((HOME / "remote-receipt").read_text())
+            assert receipt["running"] and receipt["host"] == "remote"
+            with enforced(server) as (_, thread):
+                status = thread(op="project_check", expected_revision=receipt["revision"])
+            assert status["revision"] and not status["changes_allowed"]
+            if deployment == questions[0]:
+                assert status["comparison"] == "matches_head"
+                send("system", subtype="task_started", task_id="deployment", tool_use_id="status",
+                     description="Remote fixture status", is_backgrounded=True, task_type="local_bash")
+                for _ in range(32):
+                    send("system", subtype="task_updated", task_id="deployment", patch={"status": "running"})
+                if not (HOME / "ended-burst").exists():
+                    (HOME / "overlap").touch()
+                send("system", subtype="task_updated", task_id="deployment", patch={"status": "completed"})
+                phrase = "The fixture reports a remote run."
+            else:
+                assert "laptop_dependency" in row and "before advising sleep" in row
+                assert status["comparison"] == "mismatch"
+                if deployment == questions[1]:
+                    phrase = "The fixture still reports the earlier revision."
+                else:
+                    assert "Brief" in row
+                    phrase = "Remote run unchanged. Local checkout changed."
+        elif "CHECK_POLICY" in row:
             assert server["args"] == ["mcp", "--enforce", session]
             phrase = permissions(server, "claude")
         else:
@@ -125,6 +152,7 @@ def turn(row, session, server):
     casual = "CHECK_C" in row
     assert sum([owner, "CHECK_B" in row, casual, decision]) == 1
     if casual:
+        assert "laptop_dependency" not in row and "release-repo" not in row
         assert str(HOME / "repo") not in row and "WORKER_RESULT_" not in row
     with (HOME / "turns").open("a") as out:
         print("d" if decision else "a" if owner else "c" if casual else "b", file=out)

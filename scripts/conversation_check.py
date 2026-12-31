@@ -49,7 +49,7 @@ def observe_preview(client, operation, phrase):
     raise TimeoutError("missing streamed preview")
 
 
-def exercise(home, mcp, client, replay, observe, restart):
+def exercise(home, mcp, client, replay, observe, restart, advance):
     def until(predicate):
         end = time.monotonic() + 15
         while time.monotonic() < end:
@@ -91,7 +91,8 @@ def exercise(home, mcp, client, replay, observe, restart):
     c = thread("create", request_id="c")["thread_id"]
     direct = thread("create", repo=root, request_id="direct-control")["thread_id"]
     warmup = thread("create", repo=root, request_id="warmup")["thread_id"]
-    assert len({a, b, c, direct, warmup}) == 5
+    deploy = thread("create", repo=str(home / "release-repo"), request_id="deploy")["thread_id"]
+    assert len({a, b, c, direct, warmup, deploy}) == 6
     # The paired owner can inspect worker limits before a proposal. Reading
     # these details must not create an approval or start a turn.
     def details(t):
@@ -102,7 +103,7 @@ def exercise(home, mcp, client, replay, observe, restart):
     dispatch = {}
     for file in (home / "data/chat").rglob("chat.json"):
         state = json.loads(file.read_text())
-        for t in (a, b, c, direct, warmup):
+        for t in (a, b, c, direct, warmup, deploy):
             if not state["repo"].endswith(t):
                 continue
             dispatch[t] = file.with_name("dispatch-timing.json")
@@ -113,6 +114,22 @@ def exercise(home, mcp, client, replay, observe, restart):
     assert thread("checkpoint", thread_id=b)["worker_mode"] == "Ask"
     assert not thread("waiting", thread_id=a)["approvals"]
     assert not list(home.glob("*.started"))
+
+    # A synthetic remote receipt is independent of the local checkout.
+    # Save a reviewed baseline without granting the runner write access.
+    held = client(dict(op="hold", thread_id=deploy))["result"]
+    baseline = held["saved_revision"]
+    assert baseline and held["release_cursor"]
+    released_hold = client(dict(op="release_reviewed", thread_id=deploy,
+                                cursor=held["release_cursor"]))["result"]
+    assert not released_hold["current"]["held"]
+    (home / "remote-receipt").write_text(json.dumps(dict(revision=baseline, host="remote", running=True)))
+
+    def ask_deploy(index, question):
+        result = client(dict(op="send", thread_id=deploy, request_id=f"deploy-{index}", message=question))
+        assert "result" in result, result
+        until(lambda: sum(e["kind"] == "turn_end" for e in log(deploy)["entries"]) == index)
+        assert not workers(deploy) and not thread("waiting", thread_id=deploy)["approvals"]
 
     # Run the same cold question and warm follow-up with and without
     # competing workers. Each request must produce a fresh dispatch sample.
@@ -171,11 +188,15 @@ def exercise(home, mcp, client, replay, observe, restart):
     drink = observe(dict(op="send", thread_id=c, request_id="c1", message=question), "Try mint tea.")
     casual_elapsed = round((time.monotonic() - casual_start) * 1000, 1)
     assert not (home / "ended-burst").exists(), "unlinked chat waited for project activity"
+    ask_deploy(1, "Can I close my laptop?")
+    assert (home / "overlap").exists(), "deployment missed the project burst"
     samples["parallel"] = finish(b, parallel)
     samples["parallel_follow_up"] = finish(b, probe(b, "parallel-follow", True))
     until(lambda: not log(c)["status"]["running"])
     running = workers(a)
     assert len(running) == 2 and all(w["running"] for w in running)
+    head = advance()
+    assert head != baseline
     if restart:
         identities = {(w["lane"], w["worker_id"]) for w in running}
         assert len(identities) == 2 and {lane for lane, _ in identities} == {m.stem for m in started}
@@ -186,6 +207,20 @@ def exercise(home, mcp, client, replay, observe, restart):
         assert {(w["lane"], w["worker_id"]) for w in recovered["workers"] if w["running"]} == identities
         assert not workers(b) and not workers(c)
         assert not thread("snapshot", thread_id=b)["archived"]
+    stale = client(dict(op="release_reviewed", thread_id=deploy, cursor=held["release_cursor"]))
+    assert stale.get("error"), "replayed a stale release"
+    for index, prompt in enumerate(("Why?", "Give me a quick update."), 2):
+        ask_deploy(index, prompt)
+        evidence = details(deploy)
+        assert evidence["saved_revision"] == baseline and evidence["current"]["source_revision"] == head
+        assert {"evidence_changed", "unknown_deployment_base"} <= set(evidence["blockers"])
+        assert evidence["deployment_base"] is None and not evidence["can_resume"]
+    deployment = log(deploy)
+    assert [e["text"] for e in deployment["entries"] if e["kind"] == "assistant"] == [
+        "The fixture reports a remote run.", "The fixture still reports the earlier revision.",
+        "Remote run unchanged. Local checkout changed."]
+    assert all(marker not in str(deployment) for marker in ("CHECK_A", "CHECK_B", "CHECK_C", "WORKER_RESULT_"))
+    assert len([w for w in workers(a) if w["running"]]) == 2
     released = time.monotonic()
     (home / "release").touch()
     until(lambda: str(log(a)["entries"]).count("WORKER_RESULT_") >= 2)
@@ -214,6 +249,7 @@ def exercise(home, mcp, client, replay, observe, restart):
             assert "CHECK_A" not in str(view) and "WORKER_RESULT_" not in str(view)
     casual = log(c)
     assert not workers(c) and not thread("waiting", thread_id=c)["approvals"]
+    assert "remote run" not in str(casual) and "release-repo" not in str(casual)
     assert root not in str(casual) and "WORKER_RESULT_" not in str(casual)
     assert not any(e["kind"] == "event" for e in casual["entries"])
     assert sum(e["kind"] == "turn_start" for e in casual["entries"]) == 1
@@ -301,7 +337,8 @@ def exercise(home, mcp, client, replay, observe, restart):
                           release_to_results_ms=release_to_results_ms,
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
                           casual_preview_ms=drink["preview_ms"], casual_controller_ms=casual_elapsed,
-                          restarts=2 if restart else 0, turns=7, decision_turns=decision_turns,
+                          restarts=2 if restart else 0, turns=7, deployment_turns=3, stale_checks=2,
+                          decision_turns=decision_turns, deployment_updates=32,
                           first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 
 
@@ -495,6 +532,16 @@ def run(home, binaries, transport=paired, *, replay=None, observer=None, restart
             "commit", "-q", "-m", "fixture")
     command(pons, "init", "--lanes-dir", "../lanes")
     before = command("git", "rev-parse", "main")
+    release = home / "release-repo"
+    def advance():
+        command("git", "-C", release, "-c", "user.name=Fixture", "-c", "user.email=test@example.com",
+                "commit", "--allow-empty", "-q", "-m", "synthetic revision")
+        return command("git", "-C", release, "rev-parse", "HEAD").decode()
+    if not replay:
+        command("git", "init", "-q", "-b", "main", release)
+        advance()
+        subprocess.run([pons, "init", "--lanes-dir", "../release-lanes"], cwd=release,
+                       env=env, stdout=subprocess.PIPE, check=True, timeout=20)
     with (home / "data/repos.toml").open("a") as registry:
         for index, suffix in enumerate(("north/Atlas", "south/Atlas", "maps/Maps"), 1):
             path = home / suffix
@@ -551,7 +598,7 @@ def run(home, binaries, transport=paired, *, replay=None, observer=None, restart
                         return observer(port, token, op, phrase)
                     return observe_preview(client, op, phrase)
 
-                exercise(home, mcp, client, replay, observe, cycle if restart else None)
+                exercise(home, mcp, client, replay, observe, cycle if restart else None, advance)
             finally:
                 (home / "release").touch()
                 mcp.stdin.close()
