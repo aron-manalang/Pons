@@ -11,10 +11,10 @@ import { api, errorText, type ChatStatus, type Decision } from "../api";
 import type { Conversation } from "../threadRules";
 import type { Go } from "../App";
 import { chatRead, decisionClosed, decisionKey, newestDecision, NO_DECISIONS, type ChatDecisionsState, type DecisionsByChat } from "../decisionRules";
-import { askDecision, decisionBinding, draftKey, readQuestion, saveQuestion } from "../decisionFollowUp";
+import { askDecision, inboxDecisions, decisionBinding, draftKey, readQuestion, saveQuestion } from "../decisionFollowUp";
 import { DecisionIcon, FoldIcon } from "../icons";
 import { isGeneral } from "../machineRoute";
-import { confirmDialog, Empty, ErrorBox } from "../ui";
+import { confirmDialog, Empty, ErrorBox, usePoll } from "../ui";
 import { justMoved, moved, useWaiting, waitingCount } from "../waiting";
 import { decisionsCount } from "../waitingRules";
 import { TopBar } from "./LaneView";
@@ -297,6 +297,21 @@ function CatalogConflict({ reload }: { reload: () => Promise<void> }) {
   );
 }
 
+function InboxCards({ row, open, done }: {
+  row: Conversation; open: () => void; done: () => void;
+}) {
+  const cards = usePoll(() => inboxDecisions(row, api.threadOpen), [row.thread_id, row.repo], 5000);
+  if (cards.error) return <ErrorBox error={cards.error} />;
+  if (cards.loading) return <div role="status">Checking decisions…</div>;
+  if (!cards.data?.length) return <div className="muted small-text">Open the chat to review other requests.</div>;
+  return <div className="decisions-panel">
+    {cards.data.map(card => (
+      <DecisionItem key={card.thread_decision!.receipt} repo={`@thread:${row.thread_id}`}
+        threadId={row.thread_id} decision={card} onAsked={open} onDone={done} />
+    ))}
+  </div>;
+}
+
 /** The Decisions page: what waits for the owner, then every chat's open decisions. */
 export function DecisionsPage({ chats, byChat, onDone, go, blocked, conflict, catalogUnavailable, reloadCatalog }: {
   reloadCatalog: () => Promise<void>;
@@ -308,6 +323,7 @@ export function DecisionsPage({ chats, byChat, onDone, go, blocked, conflict, ca
   onDone: (repo: string, decision: Decision) => void;
   go: Go;
 }) {
+  const [review, setReview] = useState<string>();
   const open = chats.filter((c) => byChat[c.repo]?.decisions.length);
   const waiting = useWaiting();
   // Either poll can fail to read a project.
@@ -325,13 +341,27 @@ export function DecisionsPage({ chats, byChat, onDone, go, blocked, conflict, ca
           {blocked.length > 0 && (
             <section>
               <h3>Chats waiting for you</h3>
-              {blocked.map(t => (
-                <div key={t.thread_id} className="row">
-                  <span className="grow">{t.title}</span>
-                  {t.archived && <span className="muted small-text">Archived</span>}
-                  <button type="button" className="btn ghost small" onClick={() => go({ kind: "thread", id: t.thread_id })}>Open chat</button>
-                </div>
-              ))}
+              {blocked.map(t => {
+                const open = () => go({ kind: "thread", id: t.thread_id });
+                const available = !catalogUnavailable && t.has_decisions === true && !t.archived &&
+                  t.held === false && t.legacy_route == null && Number.isSafeInteger(t.last_seq);
+                const expanded = available && review === t.thread_id;
+                return <div className="inbox-thread" key={JSON.stringify([t.thread_id, t.repo])}>
+                  <div className="row">
+                    <span className="grow">{t.title}</span>
+                    {t.archived && <span className="muted small-text">Archived</span>}
+                    {available && <button type="button" className="btn small" aria-expanded={expanded}
+                      onClick={() => setReview(expanded ? undefined : t.thread_id)}>
+                      {expanded ? "Hide decisions" : "Review decisions"}
+                    </button>}
+                    <button type="button" className="btn ghost small" onClick={open}>Open chat</button>
+                  </div>
+                  {expanded && <InboxCards row={t} open={open} done={() => {
+                    setReview(current => current === t.thread_id ? undefined : current);
+                    void reloadCatalog();
+                  }} />}
+                </div>;
+              })}
             </section>
           )}
           <WaitingList go={go} page />

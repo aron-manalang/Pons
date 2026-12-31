@@ -240,6 +240,22 @@ mod tests {
             .unwrap()["log"]["status"]["decisions"][0]["thread_decision"]["receipt"]
                 .clone()
         };
+        let catalog = serve(Operation::InboxCatalog {}).unwrap();
+        let rows = catalog["threads"].as_array().unwrap();
+        for id in [&a, &b] {
+            assert!(
+                rows.iter()
+                    .any(|r| r["thread_id"] == id.as_str() && r["has_decisions"] == true)
+            );
+        }
+        assert!(!catalog.to_string().contains("Retention?"));
+        assert!(!catalog.to_string().contains("receipt"));
+        assert!(
+            !serve(Operation::List {})
+                .unwrap()
+                .to_string()
+                .contains("has_decisions")
+        );
         let receipt = shown(&a);
         assert_ne!(receipt, shown(&b));
         let op = |id: &str, shown: &Value, reply| Operation::ResolveDecision {

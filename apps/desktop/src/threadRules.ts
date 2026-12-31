@@ -11,6 +11,7 @@ export interface Conversation {
   archived: boolean;
   running?: boolean;
   blocked?: boolean;
+  has_decisions?: boolean;
   held?: boolean | null;
   last_seq?: number;
 }

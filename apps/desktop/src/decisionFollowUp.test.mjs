@@ -94,3 +94,25 @@ test("clarification links only target an open card that existed on the owning th
   assert.equal(decisionTarget([{...card, state: 'answered'}], 7, 101, 'a'), undefined);
   assert.equal(decisionTarget([{...card, state: 'withdrawn'}], 7, 101, 'a'), undefined);
 });
+
+test('Inbox loads only the selected thread status and requires a current card binding', async () => {
+  const { inboxDecisions } = await import('./decisionFollowUp.ts');
+  const row = { thread_id:'a', repo:null, held:false, archived:false, blocked:true, has_decisions:true, last_seq:12 };
+  const card = { ...decision, thread_decision:{thread_id:'a',receipt:'a'.repeat(64)} };
+  const read = (patch={}, decisions=[card], last_seq=12) => async (id, since) => {
+    assert.deepEqual([id,since],['a',12]);
+    return {thread:{...row,...patch},log:{status:{decisions,last_seq}}};
+  };
+  assert.deepEqual(await inboxDecisions(row,read()),[card]);
+  for (const patch of [{archived:true},{held:true},{held:null},{legacy_route:'/old'},{blocked:false},{has_decisions:undefined},{last_seq:undefined}]) {
+    assert.deepEqual(await inboxDecisions({...row,...patch},assert.fail),[]);
+  }
+  for (const patch of [{thread_id:'b'},{repo:'/new'},{held:true},{archived:true},{legacy_route:'/old'}]) {
+    await assert.rejects(inboxDecisions(row,read(patch)),/changed/);
+  }
+  await assert.rejects(inboxDecisions(row,read({},[card],11)),/changed/);
+  await assert.rejects(inboxDecisions(row,read({},[card,card])),/Refresh/);
+  for (const patch of [{state:'answered'},{thread_decision:{...card.thread_decision,thread_id:'b'}},{thread_decision:null}]) {
+    assert.deepEqual(await inboxDecisions(row,read({},[{...card,...patch}])),[]);
+  }
+});

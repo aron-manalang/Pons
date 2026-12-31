@@ -294,7 +294,13 @@ impl Record {
         }
     }
 
-    fn summary(&self, base: &Path, waiting: &WaitingRoots, owner: bool) -> Value {
+    fn summary(
+        &self,
+        base: &Path,
+        waiting: &WaitingRoots,
+        owner: bool,
+        inbox_catalog: bool,
+    ) -> Value {
         let mut v = json!(self.thread);
         if self.legacy_root.is_some() {
             v["legacy_route"] = json!(self.thread.repo.as_deref().unwrap_or(general::GENERAL_ID));
@@ -316,10 +322,14 @@ impl Record {
         }
         v["last_seq"] = json!(state.last_seq);
         v["running"] = json!(state.running.is_some() || !state.queue.is_empty());
+        let has_decisions = !decisions::open(&state).is_empty();
+        // Offer inline review only in the owner Inbox. Do not load card
+        // bodies or receipts into the catalog or the ordinary peer list.
+        if inbox_catalog && self.legacy_root.is_none() && has_decisions {
+            v["has_decisions"] = json!(true);
+        }
         v["blocked"] = json!(
-            !approvals::pending(&state).is_empty()
-                || !decisions::open(&state).is_empty()
-                || waiting.contains(&root)
+            !approvals::pending(&state).is_empty() || has_decisions || waiting.contains(&root)
         );
         v
     }
@@ -812,7 +822,7 @@ pub fn dispatch(
                 }
                 allowed(r)
             })
-            .map(|r| r.summary(&base, &waiting, owner))
+            .map(|r| r.summary(&base, &waiting, owner, inbox_catalog))
             .collect::<Vec<_>>();
         return Ok(if inbox_catalog {
             json!({"threads":threads,"ownership_conflict":conflict})

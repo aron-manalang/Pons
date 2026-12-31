@@ -1,5 +1,5 @@
-import type { Decision } from "./api";
-import { acknowledge, requestKey } from "./threadRules.ts";
+import type { ChatLog, Decision } from "./api";
+import { acknowledge, requestKey, type Conversation } from "./threadRules.ts";
 
 export type DecisionResponse = { expected_rev: number } & (
   | { clarify: string; request_id: string; option?: never; text?: never }
@@ -49,6 +49,22 @@ export function decisionBinding(threadId: string, card: Decision) {
   const binding = card.thread_decision;
   if (threadId && binding?.thread_id === threadId && card.state === "open" &&
       Number.isSafeInteger(card.id) && card.id > 0 && /^[a-f0-9]{64}$/.test(binding.receipt)) return binding;
+}
+
+// Inbox reads only the selected thread and keeps no transcript entries.
+// An Inbox row can become stale while a hold, archive or reconnect runs.
+export async function inboxDecisions(row: Conversation,
+  open: (id: string, since?: number) => Promise<{thread: Conversation; log: ChatLog}>) {
+  const since = row.last_seq;
+  if (!row.blocked || row.has_decisions !== true || row.legacy_route != null || row.held !== false || row.archived ||
+      since === undefined || !Number.isSafeInteger(since) || since < 0) return [];
+  const {thread, log} = await open(row.thread_id, since);
+  if (thread.thread_id !== row.thread_id || thread.repo !== row.repo || thread.legacy_route != null ||
+      thread.archived || thread.held !== false || !Number.isSafeInteger(log.status.last_seq) ||
+      log.status.last_seq < since) throw new Error("This chat changed. Reopen it to review.");
+  const cards = log.status.decisions ?? [];
+  if (new Set(cards.map(d => d.id)).size !== cards.length) throw new Error("Refresh this chat to review its decisions.");
+  return cards.filter(d => decisionBinding(row.thread_id, d));
 }
 
 // A notice is plain text, never authority to open a different thread's card.

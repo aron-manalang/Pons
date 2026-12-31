@@ -9085,6 +9085,11 @@ ownership warning suppresses the empty state. Each blocked independent
 chat contributes one Inbox row keyed by its ID, including archived chats.
 Earlier routes keep their existing project or history controls. Opening
 a row conveys no approval and does not restore an archived chat.
+The owner catalog flags independent chats with open decisions using
+`has_decisions`. Review decisions loads the selected chat from its latest
+known sequence. Only current cards bound to that chat can be answered.
+Asking opens the owning chat. Explain simply preserves its draft. Held
+and archived chats retain the Open chat link without inline controls.
 Independent chats show open decisions from their own status by the composer.
 Expanding the list shows the card IDs, choices, consequences and recommendation
 as plain text. On paired owner phones the same controls use only cards issued by the
