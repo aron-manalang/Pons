@@ -3149,6 +3149,10 @@ responses omit it. Observation time alone can differ.
 A reset or session handoff invalidates earlier save and release cursors
 even if the evidence is identical. The hold and saved checkpoint survive.
 Read the checkpoint again to review the new session before acting.
+After checkout probes, a save or release takes a shared chat lock from
+the canonical state read through publication. A concurrent writer makes
+the request fail immediately without changing evidence or clearing a hold.
+Reading a checkpoint and placing a hold remain available during a write.
 For held threads with changed evidence, the desktop can explicitly save
 a checkpoint using observe_reviewed in CLI and MCP. Its observe_cursor
 binds the current facts, hold generation, previous checkpoint and presence

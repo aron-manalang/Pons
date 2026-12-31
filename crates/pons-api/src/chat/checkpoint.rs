@@ -145,7 +145,8 @@ pub(super) fn cached_ci(repo: &Path, sha: &str) -> Option<(trunk::Health, i64)> 
 fn current(
     root: &Path,
     repo: Option<&str>,
-    verify_checkout: bool,
+    source_revision: Option<String>,
+    ci: Option<(trunk::Health, i64)>,
 ) -> Result<(u64, Snapshot), String> {
     // read_state() defaults on errors, which could incorrectly erase a hold
     // or report no pending decisions. Require a complete canonical snapshot.
@@ -154,10 +155,6 @@ fn current(
     if Path::new(&state.repo) != root {
         return Err("conversation ownership mismatch".into());
     }
-    let source_revision = repo.filter(|_| verify_checkout).and_then(head);
-    let ci = repo
-        .zip(source_revision.as_deref())
-        .and_then(|(repo, sha)| cached_ci(Path::new(repo), sha));
     let scope = digest(&state.repo);
     if state.landing_receipts.iter().any(|r| !r.valid(&scope)) {
         return Err("invalid landing evidence, preserve for recovery".into());
@@ -317,8 +314,8 @@ pub(super) fn project(
     action: Action<'_>,
 ) -> Result<Value, String> {
     let dir = chat_dir(root);
-    // A lock separate from chat.json keeps catalog reads and turn delivery
-    // independent. Read-only requests never replace pending recovery data.
+    // Serialize checkpoint changes independently of chat delivery. Read-only
+    // requests never replace pending recovery data.
     let _guard = if matches!(action, Action::Read) {
         None
     } else {
@@ -348,7 +345,33 @@ pub(super) fn project(
     if issue.is_some() && matches!(action, Action::Release(_)) {
         return Err("hold retained: verify the connected GitHub target".into());
     }
-    let (session, mut now) = current(root, repo, issue.is_none())?;
+    let source_revision = repo.filter(|_| issue.is_none()).and_then(head);
+    let ci = repo
+        .zip(source_revision.as_deref())
+        .and_then(|(repo, sha)| cached_ci(Path::new(repo), sha));
+    if issue.is_none() && target_issue().is_some() {
+        return Err("GitHub target changed during checkpoint verification".into());
+    }
+    // Probe Git outside the chat lock. From the canonical state read through
+    // publication, exclude updates to the session, decisions and approvals.
+    // Never wait on a writer while holding the catalog and checkpoint locks.
+    // An emergency hold and passive inspection must remain available.
+    let chat_guard = match action {
+        Action::Read | Action::Hold => None,
+        Action::Observe | Action::ObserveReviewed(_) | Action::Release(_) => {
+            let lock = fs::File::options()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(dir.join("lock"))
+                .map_err(|_| "chat lock unavailable")?;
+            lock.try_lock_shared()
+                .map_err(|_| "chat is updating: refresh the checkpoint")?;
+            Some(lock)
+        }
+    };
+    let (session, mut now) = current(root, repo, source_revision, ci)?;
     let prior = previous(&dir, &now)?;
     let interrupted = exists(&dir.join(PENDING))?;
     let mismatch = issue.is_some() || prior.as_ref().is_some_and(|old| {
@@ -455,9 +478,6 @@ pub(super) fn project(
     }
     let reviewed_save = matches!(action, Action::ObserveReviewed(_));
     let refresh = can_refresh && (reviewed_save || matches!(action, Action::Observe));
-    if issue.is_none() && target_issue().is_some() {
-        return Err("GitHub target changed during checkpoint verification".into());
-    }
     if refresh && (interrupted || mismatch || reviewed_save && prior.is_some()) {
         let backup = dir.join(format!("checkpoint-recovery-{}", super::new_session_id()));
         fs::create_dir(&backup).map_err(|_| "cannot preserve checkpoint history")?;
@@ -481,6 +501,7 @@ pub(super) fn project(
             fs::remove_file(dir.join(HOLD)).map_err(|_| "hold retained: could not clear marker")?;
         }
     }
+    drop(chat_guard);
     let saved = if persist { Some(&now) } else { prior.as_ref() };
     let cursor = if !reviewed_save
         && now.held
@@ -582,6 +603,62 @@ mod tests {
         assert_eq!(recent_ci(&report, &sha, 1001), None);
         report.checked_at = None;
         assert_eq!(recent_ci(&report, &sha, 1001), None);
+    }
+
+    #[test]
+    fn busy_conversation_keeps_hold_and_rejects_stale_release() {
+        let root = conversation("busy-release");
+        let dir = chat_dir(&root);
+        let writer = fs::File::options()
+            .write(true)
+            .open(dir.join("lock"))
+            .unwrap();
+        writer.lock().unwrap();
+        // An owner can always stop new operations and inspect the hold.
+        hold(&root, None).unwrap();
+        let review = read(&root, None).unwrap();
+        let cursor = review["release_cursor"].as_str().unwrap();
+        let original = fs::read(dir.join(FILE)).unwrap();
+        let generation_before = generation(&root).unwrap();
+        assert!(release_reviewed(&root, None, cursor).is_err());
+        assert!(release_hold(&root, None).is_err());
+        assert!(held(&root).unwrap());
+        assert_eq!(generation(&root).unwrap(), generation_before);
+        assert_eq!(fs::read(dir.join(FILE)).unwrap(), original);
+        drop(writer);
+        let fresh = read(&root, None).unwrap();
+        release_reviewed(&root, None, fresh["release_cursor"].as_str().unwrap()).unwrap();
+        assert!(!held(&root).unwrap());
+    }
+
+    #[test]
+    fn busy_conversation_preserves_interrupted_checkpoint() {
+        let root = conversation("busy-save");
+        hold(&root, None).unwrap();
+        let dir = chat_dir(&root);
+        let original = fs::read(dir.join(FILE)).unwrap();
+        fs::write(dir.join(PENDING), b"partial").unwrap();
+        let review = read(&root, None).unwrap();
+        let save = || {
+            project(
+                &root,
+                None,
+                None,
+                Action::ObserveReviewed(review["observe_cursor"].as_str().unwrap()),
+            )
+        };
+        let writer = fs::File::options()
+            .write(true)
+            .open(dir.join("lock"))
+            .unwrap();
+        writer.lock().unwrap();
+        assert!(save().is_err());
+        assert!(observe(&root, None).is_err());
+        assert_eq!(fs::read(dir.join(PENDING)).unwrap(), b"partial");
+        assert_eq!(fs::read(dir.join(FILE)).unwrap(), original);
+        drop(writer);
+        assert!(save().unwrap()["release_cursor"].is_null());
+        assert!(held(&root).unwrap());
     }
 
     #[test]
