@@ -428,13 +428,20 @@ fn running_task(
     let id = n.title.strip_prefix("Task ")?.split_once(' ')?.0;
     let task = tasks.get(id)?;
     if task.id != id
-        || task.status != crate::tasks::TaskStatus::Running
         || task.lane != n.lane
-        || task.reason.is_some()
         || task.goal.lines().next().unwrap_or_default() != n.body
     {
         return None;
     }
+    let (transition, cursor) = running_transition(task)?;
+    (n.title == format!("Task {id} {transition}")).then_some(cursor)
+}
+
+fn running_transition(task: &crate::tasks::Task) -> Option<(&'static str, String)> {
+    if task.status != crate::tasks::TaskStatus::Running || task.reason.is_some() {
+        return None;
+    }
+    let id = &task.id;
     // Match the exact notification shape in pons_core::notify::derive.
     // In particular a delayed failure for a previous attempt stays actionable.
     let transition = match task.step.as_deref()? {
@@ -444,20 +451,20 @@ fn running_task(
         "reviewer" => "reviewer running",
         _ => return None,
     };
-    if n.title != format!("Task {id} {transition}") {
-        return None;
-    }
     let run = task
         .step_runs
         .last()
         .map(|s| s.run_id.as_str())
         .or_else(|| task.attempts.last()?.run_id.as_deref())
         .unwrap_or_default();
-    Some(format!(
-        "{id}:{}:{}:{}:{transition}:{run}",
-        task.created_at,
-        task.updated_at,
-        task.attempt()
+    Some((
+        transition,
+        format!(
+            "{id}:{}:{}:{}:{transition}:{run}",
+            task.created_at,
+            task.updated_at,
+            task.attempt()
+        ),
     ))
 }
 
@@ -501,22 +508,20 @@ fn record_progress(root: &Path, events: &mut Vec<Notification>) -> Result<(), St
     // A replay of already committed entries needs no write. If there is
     // unfinished transcript work, let update repair it before deduplicating.
     let state = super::read_state(&chat_dir(root), root);
-    if state.unflushed.is_empty()
-        && updates
-            .iter()
-            .all(|(id, _)| state.task_progress.contains(id))
-    {
-        return Ok(());
+    fn known(state: &super::ChatState) -> BTreeSet<&String> {
+        state.task_progress.iter().collect()
+    }
+    if state.unflushed.is_empty() {
+        let recent = known(&state);
+        if updates.iter().all(|(id, _)| recent.contains(id)) {
+            return Ok(());
+        }
     }
     update(root, |chat| {
+        let recent = known(&chat.state);
+        updates.retain(|(cursor, _)| !recent.contains(cursor));
         for (cursor, text) in updates {
-            if chat.state.task_progress.contains(&cursor) {
-                continue;
-            }
             chat.state.task_progress.push_back(cursor);
-            while chat.state.task_progress.len() > RECENT_TASKS {
-                chat.state.task_progress.pop_front();
-            }
             chat.push(
                 None,
                 None,
@@ -525,6 +530,18 @@ fn record_progress(root: &Path, events: &mut Vec<Notification>) -> Result<(), St
                     text,
                 },
             );
+        }
+        // Never evict the start of a live batch while recording its tail.
+        // Above the history budget retain only the current transition of
+        // each running task from the same verified project snapshot.
+        let history = &mut chat.state.task_progress;
+        if history.len() > RECENT_TASKS {
+            let live: BTreeSet<_> = tasks
+                .values()
+                .filter_map(running_transition)
+                .map(|(_, cursor)| cursor)
+                .collect();
+            history.retain(|cursor| live.contains(cursor));
         }
         Ok(())
     })?;
@@ -1168,6 +1185,41 @@ mod tests {
                 )
                 .count(),
             128
+        );
+        // A wide project can have more live tasks than the recent history.
+        // Reconnect with a partial replay first, then the full snapshot.
+        let width = RECENT_TASKS + 64;
+        for i in rows.len() + 1..=width {
+            let mut task = rows[0].clone();
+            task["id"] = json!(format!("t{i}"));
+            rows.push(task);
+            let mut event = batch[0].clone();
+            event.title = format!("Task t{i} reviewer running");
+            batch.push(event);
+        }
+        save(&rows);
+        assert!(deliver(&root, &batch, &[]).unwrap().is_none());
+        chat::open(&root, None).unwrap();
+        let activity = || {
+            chat::read_entries(&chat_dir(&root))
+                .iter()
+                .filter(|entry| matches!(&entry.entry, ChatEntryKind::Event {source, ..} if source == TASK_PROGRESS))
+                .count()
+        };
+        assert_eq!(activity(), width);
+        assert!(deliver(&root, &batch[..64], &[]).unwrap().is_none());
+        assert!(deliver(&root, &batch, &[]).unwrap().is_none());
+        assert_eq!(activity(), width);
+        rows[0]["step_runs"] =
+            json!([{"run_id":"next","started_at":101,"lane":"x","role":"reviewer"}]);
+        save(&rows);
+        assert!(deliver(&root, &batch, &[]).unwrap().is_none());
+        assert_eq!(activity(), width + 1);
+        assert_eq!(
+            chat::read_state(&chat_dir(&root), &root)
+                .task_progress
+                .len(),
+            width
         );
         rows[0]["status"] = json!("failed");
         save(&rows);

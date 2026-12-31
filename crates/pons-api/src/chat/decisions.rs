@@ -1641,7 +1641,8 @@ mod tests {
         let b = root("focus-b");
         let d = add(&a, &[ask("Keep logs?")], None).unwrap().remove(0);
         let other = add(&b, &[ask("Change font?")], None).unwrap().remove(0);
-        assert_eq!((d.id, d.rev), (other.id, other.rev));
+        // IDs are local, but each revision follows its own creation clock.
+        assert_eq!(d.id, other.id);
         let query = |key: &str, message: &str| DecisionAnswer {
             id: d.id,
             clarify: Some(message.into()),
@@ -1671,7 +1672,14 @@ mod tests {
         })
         .unwrap();
         let undo = query("undo", "Can I undo that?");
-        answer(&b, &undo).unwrap();
+        answer(
+            &b,
+            &DecisionAnswer {
+                expected_rev: Some(other.rev),
+                ..undo.clone()
+            },
+        )
+        .unwrap();
         answer(&a, &undo).unwrap();
         let last = |root: &Path| match &read_entries(&chat_dir(root)).last().unwrap().entry {
             ChatEntryKind::Notice { text } => text.clone(),
