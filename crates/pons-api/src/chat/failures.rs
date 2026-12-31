@@ -906,6 +906,7 @@ fn delivery(watcher: Watcher, alert: &Alert) -> Delivery {
     let text = render(alert, &|t| redact(&repo, t));
     match watcher {
         Watcher::General { session } => Delivery::General(WatchEvent {
+            completion_key: None,
             session,
             repo: alert.failure.source.repo.clone(),
             kind: KIND.to_owned(),

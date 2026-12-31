@@ -1061,6 +1061,8 @@ pub fn overview(root: &Path) -> Result<Overview, String> {
 /// sent) for the general chat.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WatchEvent {
+    /// Local receipt only. Remote notifications carry no run identity.
+    pub(crate) completion_key: Option<String>,
     /// The general session that requested this event. Batching must not
     /// carry a late reply or watch event into another session.
     pub session: u64,
@@ -1098,6 +1100,7 @@ pub fn notification_event(n: &Notification) -> Option<WatchEvent> {
         return None;
     }
     Some(WatchEvent {
+        completion_key: super::events::completion_key(n),
         session: state.session_number(),
         repo: n.repo.clone(),
         kind: n.kind.as_str().to_owned(),
@@ -1128,6 +1131,7 @@ pub fn daemon_event(event: &Value) -> Option<WatchEvent> {
                 "asks the owner to allow"
             };
             Some(WatchEvent {
+                completion_key: None,
                 session: state.session_number(),
                 repo: repo.to_owned(),
                 kind: "chat_approval".into(),
@@ -1176,6 +1180,7 @@ pub fn daemon_event(event: &Value) -> Option<WatchEvent> {
                 _ => "is done".to_owned(),
             };
             Some(WatchEvent {
+                completion_key: None,
                 session: state.session_number(),
                 repo: repo.to_owned(),
                 kind: "exit".into(),
@@ -1200,6 +1205,7 @@ fn reply_event(
             _ => format!("(no answer text; read it with pons_chat_log repo={repo})"),
         });
     WatchEvent {
+        completion_key: None,
         session,
         repo,
         kind: "chat_reply".into(),
@@ -1272,6 +1278,11 @@ pub fn deliver(events: &[WatchEvent]) -> Result<Option<(PathBuf, ChatSent)>, Str
             e.kind != super::failures::KIND || (settings.enabled && settings.failures.enabled)
         })
         .filter(|e| e.session == state.session_number())
+        .filter(|e| {
+            e.completion_key
+                .as_ref()
+                .is_none_or(|k| !state.recent_completions.contains(k))
+        })
         .filter(|e| e.kind == "chat_reply" || !watching(&state, &e.repo).is_empty())
         .collect();
     if events.is_empty() || super::events::chain_paused(&root)? {
@@ -1291,9 +1302,44 @@ pub fn deliver(events: &[WatchEvent]) -> Result<Option<(PathBuf, ChatSent)>, Str
             .map(|(r, _, _)| r.name)
             .unwrap_or_else(|| repo.display().to_string())
     };
+    // Resolve project names outside the lock, then recheck the session and
+    // watches against the same state that receives the message.
+    let mut batch: Vec<_> = events
+        .into_iter()
+        .map(|e| (e, key(&e.repo), name(&e.repo)))
+        .collect();
+    let (sent, _) = super::update(&root, |chat| {
+        let state = &mut chat.state;
+        batch.retain(|(e, path, _)| {
+            e.session == state.session_number()
+                && (e.kind == "chat_reply"
+                    || state
+                        .watches
+                        .iter()
+                        .any(|w| w.repos.iter().any(|r| r.path == *path)))
+        });
+        super::events::filter_replays(state, &mut batch, |(e, _, _)| e.completion_key.clone());
+        if batch.is_empty() {
+            return Ok(None);
+        }
+        let options = watch_message(state, &batch);
+        let from = super::events::EVENT_SENDER;
+        super::selection::select(chat, &root, &options, from)?;
+        super::send_in(chat, &options, from, Vec::new()).map(Some)
+    })?;
+    Ok(sent.map(|(id, queued)| {
+        let status = super::status(&root);
+        (root, ChatSent { id, queued, status })
+    }))
+}
+
+fn watch_message(
+    state: &super::ChatState,
+    events: &[(&WatchEvent, String, String)],
+) -> ChatSendOptions {
     let mut text = String::from("From the projects you're watching:");
-    for e in &events {
-        text.push_str(&format!("\n- {}: {}", name(&e.repo), e.text));
+    for (e, _, name) in events {
+        text.push_str(&format!("\n- {}: {}", name, e.text));
     }
     let involved: Vec<&Watch> = state
         .watches
@@ -1301,7 +1347,7 @@ pub fn deliver(events: &[WatchEvent]) -> Result<Option<(PathBuf, ChatSent)>, Str
         .filter(|w| {
             events
                 .iter()
-                .any(|e| w.repos.iter().any(|r| key(&e.repo) == r.path))
+                .any(|(_, path, _)| w.repos.iter().any(|r| *path == r.path))
         })
         .collect();
     if !involved.is_empty() {
@@ -1315,17 +1361,13 @@ pub fn deliver(events: &[WatchEvent]) -> Result<Option<(PathBuf, ChatSent)>, Str
             ));
         }
     }
-    let kinds: BTreeSet<&str> = events.iter().map(|e| e.kind.as_str()).collect();
-    let sent = super::send(
-        &root,
-        &ChatSendOptions {
-            text,
-            from: Some(super::events::EVENT_SENDER.to_owned()),
-            event: Some(kinds.into_iter().collect::<Vec<_>>().join(",")),
-            ..Default::default()
-        },
-    )?;
-    Ok(Some((root, sent)))
+    let kinds: BTreeSet<&str> = events.iter().map(|(e, _, _)| e.kind.as_str()).collect();
+    ChatSendOptions {
+        text,
+        from: Some(super::events::EVENT_SENDER.to_owned()),
+        event: Some(kinds.into_iter().collect::<Vec<_>>().join(",")),
+        ..Default::default()
+    }
 }
 
 #[cfg(test)]
@@ -1347,6 +1389,67 @@ mod tests {
         assert_eq!(resolve(&sub), Some(ws.clone()));
         let text = briefing(&ws).text;
         assert!(text.contains("Registered repos"), "{text}");
+    }
+
+    #[test]
+    fn watch_replay_preserves_approvals_and_distinct_runs() {
+        let _general = crate::chat::tests::general_lock();
+        let home = crate::chat::tests::temp_home();
+        let repo = home.join("watch-replay");
+        std::fs::create_dir_all(&repo).unwrap();
+        let repo = canonical(&repo);
+        crate::chat::tests::register(&repo, "watch-replay");
+        let ws = ensure().unwrap();
+        crate::chat::open(&ws, None).unwrap();
+        let w = watch(
+            &ws,
+            &["watch-replay".into()],
+            "track results",
+            Some("human:me"),
+        )
+        .unwrap();
+        let result = Notification {
+            completion_id: Some("local-a".into()),
+            kind: NotifyKind::AgentFinished,
+            repo: repo.to_string_lossy().into_owned(),
+            repo_name: "watch-replay".into(),
+            lane: Some("fix".into()),
+            title: "worker returned".into(),
+            body: String::new(),
+        };
+        let first = notification_event(&result).unwrap();
+        let (_, sent) = deliver(&[first.clone(), first.clone()]).unwrap().unwrap();
+        let message = sent.status.queue.iter().find(|m| m.id == sent.id).unwrap();
+        assert_eq!(message.text.matches("worker returned").count(), 1);
+        assert!(!message.text.contains("local-a"));
+        assert!(deliver(std::slice::from_ref(&first)).unwrap().is_none());
+        let approval = notification_event(&Notification {
+            kind: NotifyKind::ApprovalNeeded,
+            title: "approve?".into(),
+            ..result.clone()
+        })
+        .unwrap();
+        let next = notification_event(&Notification {
+            completion_id: Some("local-b".into()),
+            ..result.clone()
+        })
+        .unwrap();
+        let (_, sent) = deliver(&[first, approval, next]).unwrap().unwrap();
+        let message = sent.status.queue.iter().find(|m| m.id == sent.id).unwrap();
+        assert_eq!(message.text.matches("worker returned").count(), 1);
+        assert!(message.text.contains("approve?"));
+        let anonymous = notification_event(&Notification {
+            completion_id: None,
+            ..result
+        })
+        .unwrap();
+        assert!(
+            deliver(&[anonymous.clone(), anonymous.clone()])
+                .unwrap()
+                .is_some()
+        );
+        unwatch(&ws, Some(w.id), &[], false).unwrap();
+        assert!(deliver(&[anonymous]).unwrap().is_none());
     }
 
     /// Watches (L112): nothing reaches the general chat from an unwatched

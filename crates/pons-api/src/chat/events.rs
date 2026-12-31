@@ -527,6 +527,37 @@ fn record_progress(root: &Path, events: &mut Vec<Notification>) -> Result<(), St
     Ok(())
 }
 
+pub(super) fn completion_key(n: &Notification) -> Option<String> {
+    let id = n.completion_id.as_deref().filter(|id| !id.is_empty())?;
+    if n.kind != NotifyKind::AgentFinished || n.lane.as_deref().is_none_or(str::is_empty) {
+        return None;
+    }
+    Some(super::threads::fingerprint(
+        &serde_json::json!([n.repo, n.lane, id]).to_string(),
+    ))
+}
+
+/// Record receipts inside the same update as delivery. Trim only after the
+/// full batch so even a large batch cannot evict its own early receipts.
+pub(super) fn filter_replays<T>(
+    state: &mut super::ChatState,
+    events: &mut Vec<T>,
+    key: impl Fn(&T) -> Option<String>,
+) {
+    let recent = &mut state.recent_completions;
+    events.retain(|event| {
+        let Some(key) = key(event) else { return true };
+        if recent.contains(&key) {
+            return false;
+        }
+        recent.push_back(key);
+        true
+    });
+    while recent.len() > 256 {
+        recent.pop_front();
+    }
+}
+
 /// Hand a batch of events, and failure alerts from the repo's agents
 /// (#244, lines from [`failures::render`]), to the chat as one `event`
 /// message. Nothing happens when the chat no longer wants them, or (with a
@@ -562,25 +593,7 @@ pub fn deliver(
     let (sent, _) = update(root, |chat| {
         // Keep replay detection and the transcript/queue write under one lock.
         // Workers can reuse a lane, title and exit code across distinct runs.
-        let recent = &mut chat.state.recent_completions;
-        events.retain(|n| {
-            let Some(id) = n.completion_id.as_deref().filter(|id| !id.is_empty()) else {
-                return true;
-            };
-            if n.kind != NotifyKind::AgentFinished || n.lane.as_deref().is_none_or(str::is_empty) {
-                return true;
-            }
-            let key =
-                super::threads::fingerprint(&serde_json::json!([n.repo, n.lane, id]).to_string());
-            if recent.contains(&key) {
-                return false;
-            }
-            recent.push_back(key);
-            true
-        });
-        while recent.len() > 256 {
-            recent.pop_front();
-        }
+        filter_replays(&mut chat.state, &mut events, completion_key);
         if events.is_empty() && alerts.is_empty() {
             return Ok(None);
         }
