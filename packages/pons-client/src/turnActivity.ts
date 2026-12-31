@@ -1,7 +1,21 @@
-import type { ChatEntry as ClientEntry } from "./types";
+import type { ChatEntry as ClientEntry, TaskEnd } from "./types";
 
 // Desktop has additional action cards. They always prevent quiet handling.
 type ChatEntry = ClientEntry | { kind: "connector_sign_in"; seq: number; turn?: number };
+
+// A provider summary may only name the command. Use the recorded outcome
+// even when the enclosing turn succeeded, and never expose raw command input.
+export function taskOutcome(task: Pick<TaskEnd, "status" | "exit_code" | "text">) {
+  const code = task.exit_code;
+  const interrupted = task.status === "stopped" || task.status === "killed";
+  const failed = task.status === "failed" || (code != null && code !== 0);
+  const status = interrupted ? task.status : failed ? "failed" : task.status === "completed" ? "completed" : "ended";
+  const label = `Background command ${status}`;
+  const exit = code != null && code !== 0 ? ` (exit ${code})` : "";
+  const summary = task.text.trim();
+  const detail = summary && summary !== `Background command ${task.status}` ? ` · ${summary}` : "";
+  return { text: label + exit + detail, strong: status !== "completed" };
+}
 
 // A provider may put the same failure in both fields. Keep diagnostics
 // out of assistant Markdown and preserve distinct details as plain text.

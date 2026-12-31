@@ -675,6 +675,16 @@ interface ChatEntryBase {
   turn?: number;
   line?: number;
 }
+export interface TaskEnd {
+  kind: "task_end";
+  task_id: string;
+  tool_use_id?: string;
+  command: string;
+  status: string;
+  exit_code?: number | null;
+  text: string;
+}
+
 export type ChatEntry = ChatEntryBase &
   (
     | { kind: "user"; text: string; from: string; attachments?: ChatAttachment[] }
@@ -683,6 +693,7 @@ export type ChatEntry = ChatEntryBase &
     | { kind: "assistant"; text: string }
     | { kind: "tool_call"; id: string; name: string; input: unknown }
     | { kind: "tool_result"; id: string; name?: string | null; is_error: boolean; text: string; truncated: boolean }
+    | TaskEnd
     | { kind: "stderr"; text: string }
     | {
         kind: "turn_end";

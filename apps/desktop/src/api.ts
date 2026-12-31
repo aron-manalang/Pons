@@ -1,3 +1,4 @@
+import type { TaskEnd } from "../../../packages/pons-client/src/types";
 import { describeEvidence, type ThreadEvidence } from "../../../packages/pons-client/src/threadEvidence.ts";
 import { answerThread } from "./threadAnswers";
 import { resolveThreadDecision, type DecisionResponse } from "./decisionFollowUp";
@@ -1714,6 +1715,7 @@ export type ChatEntry = ChatEntryBase & (
   | { kind: "assistant"; text: string }
   | { kind: "tool_call"; id: string; name: string; input: unknown }
   | { kind: "tool_result"; id: string; name?: string | null; is_error: boolean; text: string; truncated: boolean }
+  | TaskEnd
   | { kind: "stderr"; text: string }
   | {
     kind: "turn_end"; exit_code: number | null; stopped: boolean; error?: string | null; duration_ms: number;

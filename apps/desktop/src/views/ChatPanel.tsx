@@ -1,4 +1,4 @@
-import { turnOutcome } from "../../../../packages/pons-client/src/turnActivity.ts";
+import { taskOutcome, turnOutcome } from "../../../../packages/pons-client/src/turnActivity.ts";
 import { readingOffset, readingPosition, type ReadingPosition } from "../readingPosition";
 import { previewTurn, replyKeys } from "../threadPolling";
 import { groupWorkerReturns, workerNotice } from "../../../../packages/pons-client/src/workerNotice.ts";
@@ -919,6 +919,12 @@ function EntryRow(props: {
     case "tool_result":
       // A result whose call isn't in view (cut off by the history limit).
       return <ToolRow repo={repo} go={go} name={e.name ?? "tool"} input={undefined} result={e} live={false} />;
+    case "task_end": {
+      const outcome = taskOutcome(e);
+      return outcome.strong
+        ? <div className="chat-worker-result selectable"><strong>{outcome.text}</strong></div>
+        : <div className="chat-notice selectable">{outcome.text}</div>;
+    }
     case "notice": {
       const result = workerNotice(e.text);
       if (result) return <div className="chat-worker-result">

@@ -52,7 +52,7 @@ import { ActivityIndicator, FlatList, Image, KeyboardAvoidingView, Modal, Platfo
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { draftText, type ThreadMemory } from "../lib/threadMemory";
 import { choose, confirm } from "../lib/confirm";
-import { callKey, turnOutcome } from "../../../packages/pons-client/src/turnActivity.ts";
+import { callKey, taskOutcome, turnOutcome } from "../../../packages/pons-client/src/turnActivity.ts";
 import { transcriptActivity, activity, brief, eventSummary, stepSummary, taskProgress, type Activity } from "../lib/chatActivity";
 import { mono, space, useTheme } from "../lib/theme";
 import { Markdown, type CodeActions } from "./Markdown";
@@ -180,6 +180,9 @@ export function chatItems(entries: ChatEntry[], pending: ChatApproval[], agent =
       }
       case "event":
         if (!folded.has(e.seq) && !taskProgress(e)) out.push({ key, kind: "event", text: e.text, source: e.source });
+        break;
+      case "task_end":
+        out.push({ key, kind: "line", ...taskOutcome(e) });
         break;
       case "notice": {
         const followUp = /^Decision (\d+) · (?:You asked|Explanation): /.exec(e.text);
