@@ -6714,6 +6714,14 @@ fn actor_or_user(actor: Option<String>) -> Result<String> {
 
 /// Messages from a run must remain agent-authored: a later decision mark
 /// uses this identity as evidence that the owner actually replied.
+fn chat_send_actor(actor: Option<String>) -> Result<String> {
+    let from = chat_message_actor(actor)?;
+    if pons_api::chat::approvals::in_run() && pons_api::chat::general::is_general_agent(&from) {
+        pons_api::chat::general::check_runner_send().map_err(anyhow::Error::msg)?;
+    }
+    Ok(from)
+}
+
 fn chat_message_actor(actor: Option<String>) -> Result<String> {
     // Run context is sufficient even if its actor was omitted or says human.
     if let Some(own) = pons_api::chat::approvals::run_actor() {
@@ -8315,7 +8323,7 @@ async fn chat_command(cwd: &Path, out: &Output, command: ChatCommand) -> Result<
             attach,
             actor,
         } => {
-            let from = chat_message_actor(actor)?;
+            let from = chat_send_actor(actor)?;
             let sent: pons_api::ChatSent = call(
                 cwd,
                 Request::ChatSend {
@@ -9113,7 +9121,7 @@ async fn general_command(out: &Output, command: GeneralCommand) -> Result<()> {
             actor,
         } => {
             refuse_elsewhere([repo.as_str()])?;
-            let from = chat_message_actor(actor)?;
+            let from = chat_send_actor(actor)?;
             let sent: GeneralSent = call(
                 &dir,
                 Request::GeneralSend {

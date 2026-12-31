@@ -2489,24 +2489,48 @@ fn only_the_general_chat_names_another_machines_project() {
         }
     }
 
-    // An idle General server must refuse peer reads before daemon dispatch.
+    // An idle General server must refuse peer reads and sends before daemon dispatch.
     let (mut child, mut mcp) = start_mcp(&env, &[("PONS_CHAT", &workspace)]);
-    for (tool, args) in &calls[..2] {
+    for (tool, args) in &calls[..3] {
         let (err, text) = mcp.call_tool(tool, args.clone());
         assert!(
             err && text.contains("active General turn"),
             "{tool}: {text}"
         );
     }
-    for (tool, args) in &calls[2..3] {
-        let (is_error, text) = mcp.call_tool(tool, args.clone());
-        assert!(is_error, "{tool}: {text}");
-        assert!(text.contains("background service"), "{tool}: {text}");
-    }
     // A dormant server cannot enumerate the owner's projects.
     let (is_error, text) = mcp.call_tool("pons_general_status", json!({}));
     assert!(is_error && text.contains("active General turn"), "{text}");
     child.kill().unwrap();
+}
+
+fn start_general_turn(env: &Env) {
+    std::fs::write(env.out.join("hold-turn"), "").unwrap();
+    let sent = env
+        .command()
+        .env("FAKE_SLOW_SECS", "0")
+        .env("FAKE_STEP_SECS", "0.01")
+        .args(["chat", "--general", "send", "SLOW watch this project"])
+        .output()
+        .unwrap();
+    assert!(sent.status.success(), "{sent:?}");
+    wait_general_turn(env, true);
+}
+
+fn wait_general_turn(env: &Env, running: bool) {
+    for _ in 0..120 {
+        let status = env.json(&["chat", "--general", "status"]);
+        if status["running"] == running && status["queued"] == 0 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("timed out waiting for General running={running}");
+}
+
+fn finish_general_turn(env: &Env) {
+    std::fs::remove_file(env.out.join("hold-turn")).unwrap();
+    wait_general_turn(env, false);
 }
 
 /// The general chat messages an unwatched project's chat only with the
@@ -2537,6 +2561,7 @@ fn the_general_chat_messages_an_unwatched_project_only_with_the_owners_yes() {
     };
     for mode in ["ask", "auto", "full"] {
         env.ok(&["chat", "--general", "mode", mode]);
+        start_general_turn(&env);
         let text = format!("unwatched in {mode}");
         let out = from_general(&text);
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -2565,6 +2590,7 @@ fn the_general_chat_messages_an_unwatched_project_only_with_the_owners_yes() {
         assert!(!is_error, "{mode}: {said}");
         child.kill().unwrap();
         assert!(got(&text) && got(&format!("{text} (mcp)")), "{mode}");
+        finish_general_turn(&env);
         let id = w["id"].to_string();
         env.ok(&["general", "unwatch", "--id", &id]);
     }
@@ -2594,6 +2620,7 @@ fn the_general_chats_ordinary_chat_send_is_checked_too() {
             .chain(env.json(&["chat", "status"])["queue"].as_array().unwrap())
             .any(|e| e["text"].as_str().is_some_and(|t| t.contains(text)))
     };
+    start_general_turn(&env);
     let runs = [
         vec![("PONS_CHAT", workspace.as_str())],
         vec![
@@ -2604,7 +2631,6 @@ fn the_general_chats_ordinary_chat_send_is_checked_too() {
             ("PONS_CHAT", workspace.as_str()),
             ("PONS_ACTOR", "agent:someone-else"),
         ],
-        vec![("PONS_ACTOR", "agent:general-chat")],
     ];
     for (i, vars) in runs.iter().enumerate() {
         for spoof in [false, true] {
@@ -2637,11 +2663,11 @@ fn the_general_chats_ordinary_chat_send_is_checked_too() {
             args["actor"] = actor.into();
         }
         let (is_error, said) = mcp.call_tool("pons_chat_send", args);
-        assert!(is_error && said.contains("isn't watched"), "{said}");
+        assert!(is_error && said.contains("active General turn"), "{said}");
     }
     assert!(!got("unwatched mcp"), "nothing was queued");
 
-    // Watched: they go.
+    // A watch is usable by the live General chat, never by an actor name alone.
     let w = env.json(&["general", "watch", &root, "-m", "x"]);
     let out = env
         .command()
@@ -2658,9 +2684,48 @@ fn the_general_chats_ordinary_chat_send_is_checked_too() {
         "pons_chat_send",
         json!({ "repo": root, "message": "watched mcp" }),
     );
-    assert!(!is_error, "{said}");
+    assert!(is_error && said.contains("active General turn"), "{said}");
     child.kill().unwrap();
-    assert!(got("watched cli") && got("watched mcp"));
+    assert!(got("watched cli") && !got("watched mcp"));
+    for vars in [
+        vec![("PONS_ACTOR", "agent:general-chat")],
+        vec![
+            ("PONS_ACTOR", "agent:general-chat"),
+            ("PONS_CHAT", &workspace),
+            ("PONS_LANE", "fix"),
+        ],
+    ] {
+        let out = env
+            .command()
+            .envs(vars)
+            .args(["chat", "send", "unbound", "--actor", "human:owner"])
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("active General turn"),
+            "{out:?}"
+        );
+        assert!(!got("unbound"));
+    }
+    finish_general_turn(&env);
+    for args in [
+        vec!["chat", "send", "idle ordinary"],
+        vec!["general", "send", &root, "idle general"],
+    ] {
+        let out = env
+            .command()
+            .env("PONS_CHAT", &workspace)
+            .args(&args)
+            .output()
+            .unwrap();
+        assert!(
+            !out.status.success()
+                && String::from_utf8_lossy(&out.stderr).contains("active General turn"),
+            "{out:?}"
+        );
+        assert!(!got(args.last().unwrap()));
+    }
     env.ok(&["general", "unwatch", "--id", &w["id"].to_string()]);
     // The owner's own always go.
     env.ok(&["chat", "send", "from the owner"]);
@@ -2852,6 +2917,7 @@ fn agent_messages_cannot_become_owner_answers() {
             );
         }
     }
+    start_general_turn(&env);
     // The general chat's messages: the repo is watched, so they go without
     // asking (an unwatched one needs the owner's yes to each).
     env.ok(&["general", "watch", &root, "-m", "x"]);
@@ -2900,6 +2966,7 @@ fn agent_messages_cannot_become_owner_answers() {
     assert!(!err, "{text}");
     child.kill().unwrap();
 
+    finish_general_turn(&env);
     env.wait_until("agent messages read", |s| {
         s["running"] == false && s["queued"] == 0
     });
@@ -3713,26 +3780,8 @@ fn a_watch_cannot_reactivate_history_or_inherit_a_human_actor() {
 #[test]
 fn an_active_general_watch_stays_agent_authored() {
     let env = Env::new();
-    let gate = env.out.join("hold-turn");
-    std::fs::write(&gate, "").unwrap();
-    let sent = env
-        .command()
-        .env("FAKE_SLOW_SECS", "0")
-        .args(["chat", "--general", "send", "SLOW watch this project"])
-        .output()
-        .unwrap();
-    assert!(sent.status.success(), "{sent:?}");
-    let wait = |running: bool| {
-        for _ in 0..120 {
-            let status = env.json(&["chat", "--general", "status"]);
-            if status["running"] == running && status["queued"] == 0 {
-                return status;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        panic!("timed out waiting for General running={running}");
-    };
-    let live = wait(true);
+    start_general_turn(&env);
+    let live = env.json(&["chat", "--general", "status"]);
     let (mut child, mut mcp) = start_mcp(
         &env,
         &[
@@ -3755,11 +3804,16 @@ fn an_active_general_watch_stays_agent_authored() {
     assert!(!err, "{text}");
     assert_eq!(env.json(&["general", "watches"]), json!([]));
     let (err, text) = mcp.call_tool("pons_general_watch", request.clone());
-    std::fs::remove_file(gate).unwrap();
+
     assert!(!err, "{text}");
     let watch: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(watch["by"], "agent:general-chat");
-    wait(false);
+    finish_general_turn(&env);
+    let (err, text) = mcp.call_tool(
+        "pons_general_send",
+        json!({"repo":env.root,"message":"idle send"}),
+    );
+    assert!(err && text.contains("active General turn"), "{text}");
     for tool in ["pons_general_status", "pons_general_watches"] {
         let (err, text) = mcp.call_tool(tool, json!({}));
         assert!(err && !text.contains("report failures"), "{text}");

@@ -8895,6 +8895,13 @@ the peer. Discard the reply if the session or turn changed during the
 read. This restriction also applies on the local daemon socket. Existing
 watch delivery, pending replies and paired owner reads use separate routes.
 
+Before dispatching a legacy General message through either the ordinary
+or General-specific send command, CLI and MCP check that a runner is
+launched from the General workspace with a live turn and no operation
+hold. A watch or an agent name alone cannot authorize an idle runner.
+Explicit owner sends retain their existing behavior. The receiving
+daemon still checks watches and message-specific permissions.
+
 A runner can add or remove a legacy watch only during an active General
 turn. This includes stopping by ID, by project or all at once. An idle
 runner cannot remove a watch left running across daemon restart. Stopping

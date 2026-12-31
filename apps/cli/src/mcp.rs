@@ -4282,10 +4282,10 @@ Only for apps acting for a human; refused for the main chat and agents."
         if let Some(refused) = Self::refuse_in_chat("pons_chat_send") {
             return Ok(refused);
         }
-        let from = Some(
-            crate::chat_message_actor(args.actor)
-                .map_err(|e| McpError::invalid_params(e.to_string(), None))?,
-        );
+        let from = match crate::chat_send_actor(args.actor) {
+            Ok(from) => Some(from),
+            Err(e) => return Self::reply::<()>(Err(e.to_string())),
+        };
         let base = self.repo(args.repo.clone());
         let attachments = attachment_inputs(&base, &args.attachments);
         self.run(
@@ -4988,15 +4988,16 @@ a human's click; refused for chats and agents."
         if let Some(refused) = Self::refuse_elsewhere([args.repo.as_str()]) {
             return Ok(refused);
         }
+        let from = match crate::chat_send_actor(Some("agent:general-chat".into())) {
+            Ok(from) => from,
+            Err(e) => return Self::reply::<()>(Err(e.to_string())),
+        };
         self.run(
             Self::general_repo(),
             Request::GeneralSend {
                 repo: args.repo,
                 text: args.message,
-                from: Some(
-                    crate::chat_message_actor(Some("agent:general-chat".into()))
-                        .map_err(|e| McpError::invalid_params(e.to_string(), None))?,
-                ),
+                from: Some(from),
             },
         )
         .await

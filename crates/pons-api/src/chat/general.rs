@@ -389,6 +389,19 @@ pub fn overview_turn() -> Option<(String, u64)> {
     Some((turn.session_id.clone(), turn.turn))
 }
 
+/// A runner may use General's send privileges only from the live workspace.
+/// This admission check does not consume a grant or replace target authorization.
+pub fn check_runner_send() -> Result<(), String> {
+    if crate::machines::elsewhere::general_run()
+        && let Some((root, state)) = state()
+        && live_turn(&root, &state).is_some()
+    {
+        super::checkpoint::dispatch_generation(&root)?;
+        return Ok(());
+    }
+    Err("Sending as General from a run requires an active General turn.".into())
+}
+
 fn live_turn<'a>(root: &Path, state: &'a super::ChatState) -> Option<&'a super::RunningTurn> {
     state.running.as_ref().filter(|turn| {
         state.repo == super::root_string(root)
