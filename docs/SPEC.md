@@ -2512,6 +2512,13 @@ on the blocking pool. It awaits each batch before polling again, preserving
 poll order and deadlines. A project waiting for its chat lock leaves the
 async executor available for input in other conversations.
 
+Among project batches due in the same pass, handle approval requests,
+failed checks, failed landing queues, red trunk and agent failure alerts
+first. Within each group, use the oldest batch first and the project path
+to break ties. Keep every project’s events in arrival order and drain the
+entire due set before considering new arrivals. This does not preempt
+delivery already in progress or change the legacy watch window.
+
 A running task transition that matches its local task, stage, repository,
 lane and notification body becomes a task_progress activity entry.
 Each delivery reads one project task snapshot for all such transitions.

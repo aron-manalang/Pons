@@ -339,6 +339,35 @@ mod scheduling {
         };
         let mut chats = crate::chat_events::Batcher::from_env();
         chats.add(std::slice::from_ref(&root), &vec![event; 256], now_ms());
+        // These projects become due after the burst, with a normal
+        // transition and an urgent one in the same batch for each.
+        let mut urgent = Vec::new();
+        for kind in [
+            NotifyKind::ApprovalNeeded,
+            NotifyKind::ChecksFailed,
+            NotifyKind::QueueFailed,
+            NotifyKind::TrunkRed,
+        ] {
+            let path = root.with_file_name(kind.as_str());
+            std::fs::create_dir(&path).unwrap();
+            chat::open(&path, None).unwrap();
+            let first = Notification {
+                completion_id: None,
+                kind: NotifyKind::Landed,
+                repo: path.to_string_lossy().into_owned(),
+                repo_name: kind.as_str().into(),
+                lane: Some("fix".into()),
+                title: "First".into(),
+                body: String::new(),
+            };
+            let second = Notification {
+                kind,
+                title: format!("Second {kind}"),
+                ..first.clone()
+            };
+            chats.add(std::slice::from_ref(&path), &[first, second], now_ms());
+            urgent.push((path, kind));
+        }
         assert!(chats.deadline().is_some());
         let daemon = crate::Daemon {
             repos: Default::default(),
@@ -348,7 +377,7 @@ mod scheduling {
             shutting_down: std::sync::Arc::new(true.into()),
             shells: Default::default(),
         };
-        // A project writer holds its lock until the unrelated request is
+        // Hold the progress writer until the owner and urgent batches are
         // acknowledged. The timeout breaks a regression without hanging CI.
         let lock = std::fs::File::create(dir.join("lock")).unwrap();
         lock.lock().unwrap();
@@ -362,6 +391,7 @@ mod scheduling {
         let delivery = flush_notifications(chats, &daemon, move |_| {
             started.send(Instant::now()).unwrap();
         });
+        let verify = urgent.clone();
         let owner = async {
             let start = ready.await.unwrap();
             let sent = tokio::task::spawn_blocking(move || {
@@ -377,16 +407,39 @@ mod scheduling {
             })
             .await
             .unwrap();
-            let _ = done.send(());
+
             eprintln!("owner ack us {}", start.elapsed().as_micros());
             assert_eq!(sent.status.queue.len(), 1);
             assert_eq!(sent.status.queue[0].text, "Hello");
+            tokio::task::spawn_blocking(move || {
+                for (path, kind) in &urgent {
+                    while chat::status(path).queue.is_empty() {
+                        assert!(start.elapsed() < Duration::from_secs(5), "missing {kind}");
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                }
+                eprintln!("urgent ack us {}", start.elapsed().as_micros());
+                let _ = done.send(());
+            })
+            .await
+            .unwrap();
         };
         let (chats, ()) = tokio::join!(biased; delivery, owner);
         assert!(chats.deadline().is_none());
         let log = chat::log(&root, None, None, None, None);
         assert!(log.status.queue.is_empty());
         assert_eq!(log.entries.len(), 1);
-        assert!(writer.join().unwrap(), "owner waited for project lock");
+        for (path, kind) in verify {
+            let queue = chat::status(&path).queue;
+            assert_eq!(queue.len(), 1);
+            assert_eq!(
+                queue[0].text,
+                format!("2 things happened:\n- First\n- Second {kind}")
+            );
+        }
+        assert!(
+            writer.join().unwrap(),
+            "urgent work waited for project lock"
+        );
     }
 }

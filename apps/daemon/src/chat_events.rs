@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use pons_api::chat::events;
 use pons_api::chat::failures::{self, Alerts, Delivery};
 use pons_api::chat::general::{self, WatchEvent};
-use pons_core::notify::Notification;
+use pons_core::notify::{Notification, NotifyKind};
 
 use crate::{Daemon, log};
 
@@ -49,6 +49,19 @@ struct Batch {
 }
 
 impl Batch {
+    fn urgent(&self) -> bool {
+        !self.alerts.is_empty()
+            || self.events.iter().any(|(event, _)| {
+                matches!(
+                    event.kind,
+                    NotifyKind::ApprovalNeeded
+                        | NotifyKind::ChecksFailed
+                        | NotifyKind::QueueFailed
+                        | NotifyKind::TrunkRed
+                )
+            })
+    }
+
     fn new() -> Self {
         Self {
             unsaved: false,
@@ -356,6 +369,19 @@ impl Batcher {
             .min()
     }
 
+    // Classify each due project once, without inspecting titles or user text.
+    // Drain the whole snapshot so later arrivals cannot starve older batches.
+    fn due_projects(&self, now: Instant) -> impl Iterator<Item = PathBuf> + use<> {
+        let mut due: Vec<_> = self
+            .pending
+            .iter()
+            .filter(|(_, batch)| batch.since + self.window <= now)
+            .map(|(root, batch)| (!batch.urgent(), batch.since, root.clone()))
+            .collect();
+        due.sort_unstable();
+        due.into_iter().map(|(_, _, root)| root)
+    }
+
     /// Send every batch that's due to its chat.
     pub fn flush_due(&mut self, daemon: &Daemon) {
         let now = Instant::now();
@@ -378,13 +404,7 @@ impl Batcher {
                 Err(e) => log(&format!("chat: watch events for the general chat: {e}")),
             }
         }
-        let due: Vec<PathBuf> = self
-            .pending
-            .iter()
-            .filter(|(_, b)| b.since + self.window <= now)
-            .map(|(root, _)| root.clone())
-            .collect();
-        for root in due {
+        for root in self.due_projects(now) {
             let Some(mut batch) = self.pending.remove(&root) else {
                 continue;
             };
@@ -425,5 +445,36 @@ impl Batcher {
                 completions::clear(&root);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_alerts_first_then_age_and_path_without_early_delivery() {
+        let mut chats = Batcher::from_env();
+        chats.window = Duration::from_secs(1);
+        let start = Instant::now();
+        for (root, offset, alert) in [
+            ("old", 0, false),
+            ("b", 1, false),
+            ("a", 1, false),
+            ("failure", 2, true),
+            ("future", 3, true),
+        ] {
+            let mut batch = Batch::new();
+            batch.since = start + Duration::from_secs(offset);
+            if alert {
+                batch.alerts.push("command failed".into());
+            }
+            chats.pending.insert(root.into(), batch);
+        }
+        let due = chats.due_projects(start + Duration::from_secs(3));
+        assert_eq!(
+            due.collect::<Vec<_>>(),
+            ["failure", "old", "a", "b"].map(PathBuf::from)
+        );
     }
 }
