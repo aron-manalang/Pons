@@ -2850,6 +2850,9 @@ owner daemon checks the existing connection, authorization, selector and
 any pinned GitHub origin under the conversation lock. A missing or stale
 target cannot reconnect the conversation. The receipt binds the exact
 path, selector and message. Retries return the original message ID.
+Paired replies echo the thread ID and retry key. The desktop accepts
+older message-ID-only responses, but if either additional field appears,
+both must match the pending reply before the draft can be cleared.
 Older daemons reject the unknown selector field. Never retry as a plain
 send or on another computer. The desktop keeps an unconfirmed draft in
 the open reply box and refreshes the conversation after acknowledgement.

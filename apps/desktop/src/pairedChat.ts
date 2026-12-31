@@ -151,7 +151,12 @@ export async function replyOnPeer(
   }
   return deliver(target, message, row.thread_id, probe, active, async request_id => {
     const receipt = await send({op: "send", thread_id: row.thread_id, repo: target.path,
-      selector: target.report.selector, message, request_id}) as {message_id: number};
+      selector: target.report.selector, message, request_id}) as {message_id: number; thread_id?: string; request_id?: string};
+    // Older paired daemons return only the message sequence.
+    if (receipt && typeof receipt === "object" && ("thread_id" in receipt || "request_id" in receipt) &&
+        (receipt.thread_id !== row.thread_id || receipt.request_id !== request_id)) {
+      throw new Error("Unexpected receipt");
+    }
     if (!Number.isSafeInteger(receipt?.message_id) || receipt.message_id < 1) throw new Error("Invalid receipt");
     return receipt.message_id;
   });

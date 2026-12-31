@@ -188,9 +188,16 @@ async fn paired_follow_up(app: &App, book: &Machine) {
     }
     let probe = threads(lookup).await.unwrap();
     assert_eq!(probe["paths"], json!([app.root]));
-    let chat = threads(json!({"op":"create","repo":app.root,"request_id":"peer-test"}))
-        .await
-        .unwrap();
+    let create = json!({"op":"create","repo":app.root,"request_id":"peer-test",
+        "message":"Work on project: paired opening"});
+    let chat = threads(create.clone()).await.unwrap();
+    assert_eq!(
+        threads(create.clone()).await.unwrap()["thread_id"],
+        chat["thread_id"]
+    );
+    let mut changed = create;
+    changed["message"] = json!("different opening");
+    assert!(threads(changed).await.is_err());
     let id = &chat["thread_id"];
     let send = json!({"op":"send","thread_id":id,"repo":app.root,"selector":probe["selector"],
         "request_id":"paired-1","message":"paired follow-up"});
@@ -198,7 +205,12 @@ async fn paired_follow_up(app: &App, book: &Machine) {
     wrong["repo"] = json!("/unregistered");
     assert!(threads(wrong).await.is_err());
     let receipt = threads(send.clone()).await.unwrap();
-    assert_eq!(threads(send).await.unwrap(), receipt);
+    assert_eq!(receipt["thread_id"], *id);
+    assert_eq!(receipt["request_id"], send["request_id"]);
+    assert_eq!(threads(send.clone()).await.unwrap(), receipt);
+    let mut changed = send;
+    changed["message"] = json!("different reply");
+    assert!(threads(changed).await.is_err());
     let view = threads(json!({"op":"open","thread_id":id})).await.unwrap();
     let snapshot = threads(json!({"op":"snapshot","thread_id":id}))
         .await
@@ -212,9 +224,11 @@ async fn paired_follow_up(app: &App, book: &Machine) {
         .iter()
         .filter(|e| e["kind"] == "user")
         .collect();
-    assert_eq!(users.len(), 1);
-    assert_eq!(users[0]["from"], "human:macbook");
-    assert_eq!(users[0]["seq"], receipt["message_id"]);
+    assert_eq!(users.len(), 2);
+    assert!(users.iter().all(|e| e["from"] == "human:macbook"));
+    assert_eq!(users[0]["text"], "Work on project: paired opening");
+    assert_eq!(users[1]["text"], "paired follow-up");
+    assert_eq!(users[1]["seq"], receipt["message_id"]);
 }
 
 async fn chats(app: &App, mini: &Machine) {

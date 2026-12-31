@@ -1211,6 +1211,11 @@ pub fn dispatch(
             }
             drop(lock);
             start(&root);
+            if selector.is_some() {
+                return Ok(
+                    json!({"message_id":id,"thread_id":records[index].thread.thread_id,"request_id":request_id}),
+                );
+            }
             return Ok(json!({"message_id":id}));
         }
         Operation::Stop { .. } => {

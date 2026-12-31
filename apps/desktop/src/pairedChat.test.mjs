@@ -155,3 +155,17 @@ test("paired worker reads require matching checkout and chat and expose only ver
     await assert.rejects(peerWorkers({...view,...change}, path, row.thread_id, 5));
   }
 });
+
+test("paired replies reject crossed or partial receipts without losing the retry key", async () => {
+  const keys = [];
+  const reply = fields => replyOnPeer(peer,row,"Next",async () => report,async op => {
+    keys.push(op.request_id);
+    return {message_id:3, ...fields(op)};
+  },()=>true);
+  await assert.rejects(reply(op => ({thread_id:"another", request_id:op.request_id})), /receipt/);
+  await assert.rejects(reply(op => ({thread_id:op.thread_id, request_id:"earlier"})), /receipt/);
+  await assert.rejects(reply(op => ({request_id:op.request_id})), /receipt/);
+  await assert.rejects(reply(op => ({thread_id:op.thread_id})), /receipt/);
+  assert.equal(await reply(op => ({thread_id:op.thread_id, request_id:op.request_id})),3);
+  assert.equal(new Set(keys).size,1);
+});
