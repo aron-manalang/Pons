@@ -3000,8 +3000,10 @@ marker only wakes a fresh return poll. The regular timer remains the
 fallback for missed exits, new launches and stale routes. No extra timer
 runs when there are no watched workers.
 Each poll checks up to eight conversations in round-robin order. New
-arrivals join behind waiting conversations. A busy slot is skipped until
-a later pass. Each delegated launch records an opaque group derived from
+arrivals join behind waiting conversations. If a worker slot or the
+receiving chat is locked, the poll keeps the pending return for a later
+pass and continues with other conversations. Reusing a lane still waits
+for delivery before moving the old log. Each delegated launch records an opaque group derived from
 the conversation, session, turn and latest acknowledged input at proposal
 time. The group is only a display hint. Authorization and delivery still
 use individual receipts. A poll combines adjacent ready results from the

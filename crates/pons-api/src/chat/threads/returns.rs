@@ -97,7 +97,8 @@ pub(crate) fn deliver(run: &agents::AgentRun) -> Result<(), String> {
     if !owns(&checked_state(&root)?) {
         return Err("worker receipt unavailable".into());
     }
-    commit(&root, &[completion(run, key, path)])
+    // Lane reuse must finish delivery before moving the old worker log.
+    commit(&root, &[completion(run, key, path)], ChatLock::Wait)
 }
 
 struct Completion {
@@ -131,8 +132,8 @@ fn completion(run: &agents::AgentRun, identity: String, path: PathBuf) -> Comple
 
 // Hold all selected slots through this one durable update. Replay can
 // remove leftover files without repeating any already committed answers.
-fn commit(root: &Path, results: &[Completion]) -> Result<(), String> {
-    update(root, |chat| {
+fn commit(root: &Path, results: &[Completion], mode: ChatLock) -> Result<(), String> {
+    update_with_lock(root, mode, |chat| {
         if chat.state.repo != root_string(root) {
             return Err("worker owner changed".into());
         }
@@ -266,7 +267,9 @@ fn deliver_ready(paths: &[PathBuf], exits: &mut Vec<PathBuf>) -> Result<(), Stri
         results.push(completion(&current, receipt.identity.clone(), path));
     }
     if !results.is_empty() {
-        commit(&root, &results)?;
+        // One busy conversation must not stall every other return. Keep
+        // its outbox files for the next fair poll and release the slots.
+        commit(&root, &results, ChatLock::Try)?;
     }
     Ok(())
 }
@@ -274,6 +277,53 @@ fn deliver_ready(paths: &[PathBuf], exits: &mut Vec<PathBuf>) -> Result<(), Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_chat_keeps_the_return_for_a_later_poll() {
+        let _guard = super::super::super::tests::general_lock();
+        let root = super::super::super::tests::temp_home().join(new_session_id());
+        fs::create_dir_all(&root).unwrap();
+        let results = [Completion {
+            identity: new_session_id(),
+            path: root.join("pending"),
+            text: "worker answer".into(),
+            success: true,
+        }];
+        fs::write(&results[0].path, "").unwrap();
+        update(&root, |chat| {
+            chat.state.worker_receipts.push(WorkerReceipt {
+                group: None,
+                lane: "fixture".into(),
+                identity: results[0].identity.clone(),
+                delivered: false,
+            });
+            Ok(())
+        })
+        .unwrap();
+        let dir = chat_dir(&root);
+        let lock = OpenOptions::new()
+            .write(true)
+            .open(dir.join("lock"))
+            .unwrap();
+        lock.lock().unwrap();
+        // Bound the test even if a regression changes this to a blocking lock.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let _ = rx.recv_timeout(std::time::Duration::from_secs(3));
+                drop(lock);
+            });
+            assert!(commit(&root, &results, ChatLock::Try).is_err());
+            assert!(results[0].path.exists());
+            assert!(!checked_state(&root).unwrap().worker_receipts[0].delivered);
+            assert!(read_entries(&dir).is_empty());
+            tx.send(()).unwrap();
+        });
+        commit(&root, &results, ChatLock::Try).unwrap();
+        assert!(!results[0].path.exists());
+        assert!(checked_state(&root).unwrap().worker_receipts[0].delivered);
+        assert_eq!(read_entries(&dir).len(), 1);
+    }
 
     #[test]
     fn a_mixed_summary_preserves_answers_and_excludes_replayed_results() {
@@ -306,7 +356,7 @@ mod tests {
             for result in &results {
                 fs::write(&result.path, "").unwrap();
             }
-            commit(&root, &results).unwrap();
+            commit(&root, &results, ChatLock::Try).unwrap();
         }
         let entries = read_entries(&chat_dir(&root));
         assert_eq!(entries.len(), 1);
@@ -350,7 +400,7 @@ mod tests {
             for item in &results {
                 fs::write(&item.path, "").unwrap();
             }
-            commit(&root, &results).unwrap();
+            commit(&root, &results, ChatLock::Try).unwrap();
         }
         let entries = read_entries(&chat_dir(&root));
         let rows: Vec<_> = entries

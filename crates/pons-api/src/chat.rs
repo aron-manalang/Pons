@@ -1008,6 +1008,20 @@ fn update<T>(
     root: &Path,
     f: impl FnOnce(&mut Chat) -> Result<T, String>,
 ) -> Result<(T, Vec<ChatEntry>), String> {
+    update_with_lock(root, ChatLock::Wait, f)
+}
+
+#[derive(Clone, Copy)]
+enum ChatLock {
+    Wait,
+    Try,
+}
+
+fn update_with_lock<T>(
+    root: &Path,
+    mode: ChatLock,
+    f: impl FnOnce(&mut Chat) -> Result<T, String>,
+) -> Result<(T, Vec<ChatEntry>), String> {
     let dir = chat_dir(root);
     std::fs::create_dir_all(dir.join("turns"))
         .map_err(|e| format!("creating {}: {e}", dir.display()))?;
@@ -1017,7 +1031,10 @@ fn update<T>(
         .write(true)
         .open(dir.join("lock"))
         .map_err(|e| format!("opening chat lock: {e}"))?;
-    lock.lock().map_err(|e| format!("locking chat: {e}"))?;
+    match mode {
+        ChatLock::Wait => lock.lock().map_err(|e| format!("locking chat: {e}"))?,
+        ChatLock::Try => lock.try_lock().map_err(|e| format!("locking chat: {e}"))?,
+    }
     let mut state = read_state(&dir, root);
     recover_unflushed(&dir, &mut state)?;
     let prior_seq = state.last_seq;
