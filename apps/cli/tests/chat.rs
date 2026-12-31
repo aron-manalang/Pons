@@ -3883,7 +3883,8 @@ fn general_lands_a_projects_review_after_the_owner_answers() {
     let lane = env.root.parent().unwrap().join("lanes/work");
     std::fs::create_dir_all(lane.join("safe")).unwrap();
     std::fs::write(lane.join("safe/file"), "review me\n").unwrap();
-    // Existing watches retain their original approval and landing workflow.
+    // A watch alone cannot start a landing. Its active turn can still
+    // request the original owner review.
     env.ok(&[
         "general",
         "watch",
@@ -3897,6 +3898,15 @@ fn general_lands_a_projects_review_after_the_owner_answers() {
         &env,
         &[("PONS_CHAT", root), ("PONS_APPROVAL_TIMEOUT_SECS", "15")],
     );
+    let args = json!({"repo":env.root,"lane":"work","test":true});
+    let (err, text) = mcp.call_tool("pons_land", args.clone());
+    assert!(err && text.contains("active General turn"), "{text}");
+    assert_eq!(
+        prompt(&mut mcp, "mcp__pons__pons_land", args)["behavior"],
+        "deny"
+    );
+    assert_eq!(env.json(&["chat", "--general", "approvals"]), json!([]));
+    start_general_turn(&env);
     std::thread::scope(|s| {
         s.spawn(|| {
             for _ in 0..200 {
@@ -3905,6 +3915,7 @@ fn general_lands_a_projects_review_after_the_owner_answers() {
                     assert_eq!(a["category"], "protected_paths");
                     assert_eq!(a["lane"], "work");
                     env.ok(&["chat", "--general", "answer", &a["id"].to_string(), "allow"]);
+                    finish_general_turn(&env);
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(50));

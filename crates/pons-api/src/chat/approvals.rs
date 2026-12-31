@@ -1685,9 +1685,10 @@ fn protected_generation(root: &Path) -> Result<Option<String>, String> {
         return Err("Protected work requires the original chat workspace.".into());
     }
     let generation = super::checkpoint::dispatch_generation(root)?;
-    let state = super::read_state(&super::chat_dir(root), root);
-    if state.repo != super::root_string(root) || super::status_of(&state).history_only {
-        return Err("General is settled history. Start protected work in a new chat.".into());
+    // Watches and pending cards keep the owner's controls available. Neither
+    // gives an idle runner permission to start another protected operation.
+    if super::general::overview_turn().is_none() {
+        return Err("Protected work requires an active General turn. For settled history, start a new chat.".into());
     }
     Ok(generation)
 }

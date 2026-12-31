@@ -8975,9 +8975,12 @@ A runner left attached to settled General history cannot initiate a
 protected MCP operation such as landing, pushing or publishing, even
 when it names a different project. The permission callback and the
 landing guard apply the same check before creating an approval. Only the
-original launch workspace can supply evidence of ongoing work. Existing
-watches keep the usual policy and owner approval checks. Settling the
-last pending card does not cancel an admitted landing.
+original launch workspace can supply evidence of an active General turn.
+Watches, queued messages and pending reviews keep their owner controls
+but cannot admit new protected work from an idle runner. A live turn
+still needs the usual policy and owner checks. Ending a turn cancels
+unanswered cards. An already approved landing retains its checks on
+the original hold generation and reviewed change.
 
 The CLI checks the same rules as MCP before a run can land a lane, set
 or task, undo a landing, add or run a queue, queue an exit, push trunk or
