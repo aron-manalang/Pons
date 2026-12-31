@@ -254,6 +254,25 @@ fn check_focus(root: &Path) {
         initial.contains("MacMini") && initial.contains("Brief") && !initial.contains("MacBook"),
         "{initial}"
     );
+    let sleep = submit("Can I close my laptop?", None);
+    assert!(
+        sleep.contains("Deployment") && sleep.contains("MacMini"),
+        "{sleep}"
+    );
+    submit("Unrelated MacBook check", Some("agent_finished"));
+    update(root, |chat| archive_session(chat, "handoff", None)).unwrap();
+    for question in ["Why?", "Give me a quick update."] {
+        let answer = submit(question, None);
+        assert!(
+            answer.contains("Deployment")
+                && answer.contains("MacMini")
+                && answer.contains("laptop_dependency")
+                && answer.contains("Brief")
+                && !answer.contains("MacBook")
+                && !answer.contains("PRIVATE_MARKER"),
+            "{answer}"
+        );
+    }
     submit(
         "Use the MacBook, not the Mac Mini. Walk me through it.",
         None,
@@ -271,6 +290,7 @@ fn check_focus(root: &Path) {
         assert!(why.contains(hint), "{why}");
     }
     assert!(!why.contains("MacMini") && !why.contains("PRIVATE_MARKER"));
+    assert!(!why.contains("laptop_dependency"));
     let quick = submit("Quick update?", None);
     assert!(
         quick.contains("Brief") && !quick.contains("StepByStep"),

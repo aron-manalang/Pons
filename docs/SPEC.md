@@ -2696,7 +2696,10 @@ text enters those cues. A contrast such as “MacBook instead of Mac Mini”
 retains the positive device as a mention. A rejection alone supplies no
 device. Asking for more detail after a quick update clears the brevity
 hint for that reply and later follow-ups, without assuming the owner wants
-a walkthrough. These hints survive a handoff and clear on reset. Cues guide
+a walkthrough. After a deployment or placement discussion, “Can I close
+my laptop?” keeps the previous proposal and asks the provider to verify
+where work runs and whether it needs the laptop. The question itself
+selects no device. These hints survive a handoff and clear on reset. Cues guide
 the reply only and convey no approval or evidence of current project state.
 
 ### Combined conversation check (#300)

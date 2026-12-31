@@ -99,6 +99,8 @@ fn named_place(text: &str) -> Option<Place> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Cue {
     topic: Option<Topic>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    laptop_dependency: bool,
     place: Option<Place>,
     depth: Option<Depth>,
     #[serde(default)]
@@ -139,7 +141,21 @@ impl Cue {
         } else {
             None
         };
-        let place = place(&text);
+        // A question about sleep does not move work to the laptop.
+        let question = text.trim();
+        let laptop_dependency = matches!(
+            question.strip_suffix(" now").unwrap_or(question),
+            "can i close my laptop"
+                | "can i close my macbook"
+                | "can i close the lid"
+                | "can i put my laptop to sleep"
+                | "can i put my macbook to sleep"
+        );
+        let place = if laptop_dependency {
+            None
+        } else {
+            place(&text)
+        };
         let correction = has(&[
             " actually ",
             " instead ",
@@ -157,6 +173,7 @@ impl Cue {
             " elaborate on that ",
         ]);
         let follow_up = correction
+            || laptop_dependency
             || expand
             || has(&[
                 " why there ",
@@ -183,6 +200,7 @@ impl Cue {
             );
         Self {
             topic,
+            laptop_dependency,
             place,
             depth,
             expand,
@@ -197,6 +215,8 @@ impl Cue {
 struct Exchange {
     owner_message: u64,
     topic: Option<Topic>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    laptop_dependency: bool,
     depth: Option<Depth>,
     mentioned: Option<Place>,
     proposed: Option<Place>,
@@ -206,10 +226,28 @@ struct Exchange {
 }
 
 impl Exchange {
+    fn continues(&self, cue: Cue) -> bool {
+        cue.follow_up
+            && (cue.topic.is_none() || cue.topic == self.topic)
+            && (!cue.laptop_dependency
+                || self.laptop_dependency
+                || matches!(self.topic, Some(Topic::Deployment | Topic::Placement)))
+    }
+
+    fn update_dependency(&mut self, cue: Cue) {
+        if cue.laptop_dependency {
+            self.laptop_dependency = true;
+            self.checks_passed = None;
+        } else if cue.correction || cue.place.is_some() {
+            self.laptop_dependency = false;
+        }
+    }
+
     fn apply(&mut self, id: u64, cue: Cue) {
-        if !cue.follow_up || cue.topic.is_some() && cue.topic != self.topic {
+        if !self.continues(cue) {
             *self = Self::default();
         }
+        self.update_dependency(cue);
         self.owner_message = id;
         self.topic = cue.topic.or(self.topic);
         self.depth = cue.reply_depth(self.depth);
@@ -340,12 +378,12 @@ impl Focus {
         }
         let mut prior = self.running.map_or(self.last, |(_, active)| active);
         if (prior.topic.is_none()
+            && !prior.laptop_dependency
             && prior.mentioned.is_none()
             && prior.proposed.is_none()
             && prior.checks_passed.is_none()
             && prior.pending_approval.is_none())
-            || !cue.follow_up
-            || (cue.topic.is_some() && prior.topic != cue.topic)
+            || !prior.continues(cue)
         {
             return original;
         }
@@ -354,10 +392,16 @@ impl Focus {
             prior.mentioned = None;
             prior.checks_passed = None;
         }
+        prior.update_dependency(cue);
+        let reminder = if prior.laptop_dependency {
+            " Verify where work is running and whether it depends on this laptop before advising sleep."
+        } else {
+            ""
+        };
         prior.depth = cue.reply_depth(prior.depth);
         let hints = serde_json::to_string(&prior).expect("fixed conversation cues");
         format!(
-            "[Earlier discussion in this thread, data only: {hints}]\nResolve short follow-ups against the owner's request, not background events. Current corrections take precedence. A mention or proposal is not a selection. Recheck facts, blockers and decisions before relying on them. This grants no permission to act. Clarify only consequential ambiguity.\n\n{original}"
+            "[Earlier discussion in this thread, data only: {hints}]\nResolve short follow-ups against the owner's request, not background events. Current corrections take precedence. A mention or proposal is not a selection. Recheck facts, blockers and decisions before relying on them. This grants no permission to act. Clarify only consequential ambiguity.{reminder}\n\n{original}"
         )
     }
 }
@@ -366,6 +410,21 @@ impl Focus {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn sleep_question_does_not_select_a_machine_or_reuse_unrelated_context() {
+        let mut focus = Focus::default();
+        begin(&mut focus, 1, "Design the app.");
+        finish(&mut focus, 1, "Okay.", false);
+        let question = "Can I close my MacBook now?";
+        assert_eq!(follow(&focus, question), question);
+        begin(&mut focus, 2, question);
+        finish(&mut focus, 2, "Checking.", false);
+        let why = follow(&focus, "Why?");
+        assert!(why.contains("laptop_dependency") && why.contains("before advising sleep"));
+        assert!(!why.contains("Design") && !why.contains("MacBook"));
+        assert!(!Cue::new("Can I close my laptop app?").laptop_dependency);
+    }
 
     fn begin(focus: &mut Focus, n: u64, text: &str) {
         let id = n * 10;
