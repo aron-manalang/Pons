@@ -1,9 +1,9 @@
-import { decisionNotice } from "./decisionFollowUp.ts";
+import { decisionBinding, decisionNotice } from "./decisionFollowUp.ts";
 import { readWorkers } from "./threadWorkers.ts";
 import { groupWorkerReturns, isWorkerReturn, workerReadWindow } from "../../../packages/pons-client/src/workerNotice.ts";
 import { activityRoute, type CheckoutReport } from "./checkoutCompare.ts";
 import { acknowledge, requestKey, type Conversation } from "./threadRules.ts";
-import type { ChatLog, MachineEvent } from "./api";
+import type { ChatLog, Decision, MachineEvent } from "./api";
 
 export type PeerOperation =
   | { op: "checkout_probe"; selector: string }
@@ -69,12 +69,38 @@ export function peerMessages(value: unknown, path: string, id: string) {
   return messages;
 }
 
+// A peer can inspect a bound question. Never retain the receipt or
+// answer metadata in the display model.
+function peerDecisions(cards: Decision[], id: string) {
+  if (!Array.isArray(cards) || cards.some(card => !card)) return [];
+  const ids = new Set<number>();
+  const duplicate = new Set<number>();
+  for (const card of cards) {
+    if (ids.has(card.id)) duplicate.add(card.id);
+    ids.add(card.id);
+  }
+  return cards.flatMap(card => {
+    if (duplicate.has(card.id) || !decisionBinding(id, card) ||
+        !Number.isSafeInteger(card.created_at) || typeof card.question !== "string" ||
+        !Array.isArray(card.options) || !card.options.length ||
+        card.options.some(o => typeof o?.label !== "string")) return [];
+    const optional = (s?: string) => typeof s === "string" ? s : undefined;
+    const options = card.options.map(o => ({label:o.label, description:optional(o.description)}));
+    const recommended = options.find(o => o.label === card.recommended)?.label;
+    return [{ id:card.id, created_at:card.created_at, question:card.question,
+      context:optional(card.context), options, recommended, reason:recommended ? optional(card.reason) : undefined }];
+  });
+}
+
+export type PeerDecision = ReturnType<typeof peerDecisions>[number];
+
 // Keep just the visible text and a cursor over *all* raw entries. Status
 // can lead the transcript while the daemon flushes a committed batch.
 export function peerWindow(machine: string, path: string, id: string) {
   let cursor: number | undefined;
   const workerRead = workerReadWindow();
   let waiting = false;
+  let hasCards = false;
   let resultSeq = 0;
   let hinted = 0;
   let visible: ReturnType<typeof peerMessages> = [];
@@ -91,6 +117,8 @@ export function peerWindow(machine: string, path: string, id: string) {
     },
     behind: () => hinted > (cursor ?? 0),
     waiting: () => waiting,
+    // Dismissing a decision can change status without a transcript entry.
+    needsStatus: (row: Conversation) => hasCards || !!row.blocked,
     operation: () => ({ op: "open" as const, thread_id: id, ...(cursor !== undefined && { since: cursor }) }),
     append(value: unknown) {
       const incoming = peerMessages(value, path, id);
@@ -121,9 +149,11 @@ export function peerWindow(machine: string, path: string, id: string) {
       waiting = workerRead(log.status);
       // Keep individual notices for the next poll. Grouping the previous
       // display again would lose the last raw sequence and timestamp.
-      return { resultSeq, messages: groupWorkerReturns(visible), archived: thread.archived, held: thread.held,
+      const cards = thread.archived || thread.held !== false ? [] : peerDecisions(log.status.decisions ?? [], id);
+      hasCards = cards.length > 0;
+      return { cards, resultSeq, messages: groupWorkerReturns(visible), archived: thread.archived, held: thread.held,
         running: log.status.running || log.status.queued > 0 || cursor < tail,
-        blocked: !!log.status.approvals?.length || !!log.status.decisions?.some(d => d.state === "open") };
+        blocked: !!log.status.approvals?.length || !!log.status.decisions?.some(d => !d || d.state === "open") };
     },
   };
 }

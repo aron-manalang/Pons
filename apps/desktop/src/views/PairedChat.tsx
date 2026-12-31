@@ -3,7 +3,7 @@ import { workerNotice } from "../../../../packages/pons-client/src/workerNotice.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { activityRoute } from "../checkoutCompare";
 import { api, onEvent, type MachineEvent } from "../api";
-import { peerWorkers, peerCatalog, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination } from "../pairedChat";
+import { peerWorkers, peerCatalog, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination, type PeerDecision } from "../pairedChat";
 import type { Conversation } from "../threadRules";
 
 export function PairedChat({ target, name, project, close, online }: {
@@ -20,6 +20,7 @@ export function PairedChat({ target, name, project, close, online }: {
   const [revision, refresh] = useState(0);
   const [selected, select] = useState<string>();
   const [messages, show] = useState<ReturnType<typeof peerMessages>>();
+  const [cards, setCards] = useState<PeerDecision[]>([]);
   const [resultSeq, setResultSeq] = useState(0);
   const {machine, path} = target;
   useLayoutEffect(() => {
@@ -70,13 +71,14 @@ export function PairedChat({ target, name, project, close, online }: {
           const row = catalog.find(r => r.thread_id === selected);
           if (!row) throw new Error("Missing conversation");
           // An idle catalog with the same last sequence needs no transcript read.
-          const unchanged = checkCatalog && !windowForChat.waiting() && !row.running && row.last_seq !== undefined &&
+          const unchanged = checkCatalog && !windowForChat.needsStatus(row) && !windowForChat.waiting() && !row.running && row.last_seq !== undefined &&
             row.last_seq === windowForChat.cursor();
           let current = row;
           if (!unchanged) {
             const value = await api.pairedChat(machine, windowForChat.operation());
             if (cancelled) return;
             const next = windowForChat.append(value);
+            setCards(next.cards);
             setResultSeq(next.resultSeq);
             show(next.messages);
             current = {...row, running:next.running, archived:next.archived,
@@ -138,15 +140,36 @@ export function PairedChat({ target, name, project, close, online }: {
     {error && <div role="alert">{error}</div>}
     {unavailable && <div role="status">Waiting to reconnect to {name}. Sending is paused.</div>}
     {selected ? <>
-      <button className="btn ghost small" onClick={() => { select(undefined); update(undefined); show(undefined); fail(""); }}>Back to chats</button>
+      <button className="btn ghost small" onClick={() => { select(undefined); update(undefined); show(undefined); setCards([]); fail(""); }}>Back to chats</button>
       <h3>{!unavailable && current?.title}</h3>
       {current && <PeerWorkers paused={unavailable} key={JSON.stringify([machine, path, selected])}
         machine={machine} path={path} thread={selected} resultSeq={resultSeq} />}
+      {!unavailable && current && !current.held && cards.map(card => (
+        <details className="peer-decision selectable" key={card.id} data-decision={card.id}>
+          <summary>Decision {card.id} · {card.question}</summary>
+          <div className="muted small-text">Read only · Answer on {name}</div>
+          {card.context && <p>{card.context}</p>}
+          <ol>{card.options.map((option, index) => (
+            <li key={index}><strong>{option.label}</strong>{option.description && <> — {option.description}</>}</li>
+          ))}</ol>
+          {card.recommended && <p>Recommended: <strong>{card.recommended}</strong>{card.reason && <> — {card.reason}</>}</p>}
+        </details>
+      ))}
       {!unavailable && messages?.map(m => {
         if (m.kind === "decision") {
           const note = decisionNotice(m.text);
+          const target = note && current && !current.held &&
+            cards.find(card => card.id === note.id && card.created_at <= m.ts);
           return note && <p key={m.seq} className="decision-explanation">
-            <strong>Decision {note.id} · {note.heading}</strong><br />{note.text}
+            <strong>Decision {note.id} · {note.heading}</strong>
+            {target && <button type="button" className="btn small ghost" onClick={() => {
+              const panel = dialog.current?.querySelector<HTMLDetailsElement>(`details[data-decision="${target.id}"]`);
+              if (!panel) return;
+              panel.open = true;
+              panel.querySelector("summary")?.focus();
+              panel.scrollIntoView({block:"nearest"});
+            }}>View decision {target.id}</button>}
+            <br />{note.text}
           </p>;
         }
         if (m.kind === "notice") {

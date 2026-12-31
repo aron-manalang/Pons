@@ -2836,8 +2836,13 @@ catalog to independent chats on that path. Opening a row verifies the
 returned thread ID and checkout before showing recent messages and
 worker results. Outside provider turns the dialog shows recognized worker
 returns, decision questions and explanations as plain text. Decision notes
-cannot authorize an answer or advance the worker result sequence. Other
-notices stay hidden. Worker grouping uses the same request and adjacency
+cannot authorize an answer or advance the worker result sequence.
+A note can focus a read-only card when the host supplies a unique open
+decision bound to this chat and the card predates or matches the note.
+The card shows the source computer, options and recommendation. The
+dialog rechecks status even without new transcript entries while a card
+is displayed or the catalog reports a block. Closing a decision removes
+the links and leaves its history visible. Other notices stay hidden. Worker grouping uses the same request and adjacency
 rules as the local transcript, including across incremental reads.
 Hidden events still advance the cursor and interrupt groups. A pending
 worker receipt allows up to 30 extra fast reads while the turn is idle.

@@ -248,3 +248,28 @@ test("paired decision notes stay in their chat without advancing worker status",
   assert.equal(result.blocked,true);
   assert.equal(feed.cursor(),7);
 });
+
+test("paired cards require a unique thread binding and disappear on a status-only dismissal", () => {
+  const feed = peerWindow("mini",path,row.thread_id);
+  const read = (decisions, thread = row) => feed.append({thread,log:{entries:[],status:{
+    last_seq:0,running:false,queued:0,decisions}}});
+  const card = {id:1,created_at:123,state:"open",question:"Keep logs?",context:"Support",
+    options:[{label:"Yes",description:"Keep"},{label:"No"}],recommended:"Yes",reason:"Audit",
+    thread_decision:{thread_id:row.thread_id,receipt:"a".repeat(64)},closed_by:"secret"};
+  assert.equal(feed.needsStatus(row),false);
+  assert.equal(feed.needsStatus({...row,blocked:true}),true);
+  const [preview] = read([card]).cards;
+  assert.equal(preview.options[0].description,"Keep");
+  assert.equal(preview.recommended,"Yes");
+  assert.equal(preview.reason,"Audit");
+  assert.equal("thread_decision" in preview,false);
+  assert.equal("closed_by" in preview,false);
+  assert.equal(feed.needsStatus(row),true);
+  assert.deepEqual(read([]).cards,[]);
+  assert.equal(feed.needsStatus(row),false);
+  assert.deepEqual(read([card,card]).cards,[]);
+  assert.deepEqual(read([{...card,thread_decision:{...card.thread_decision,thread_id:"other"}}]).cards,[]);
+  assert.deepEqual(read([{...card,state:"answered"}]).cards,[]);
+  for (const held of [true,null,undefined]) assert.deepEqual(read([card],{...row,held}).cards,[]);
+  assert.deepEqual(read([card],{...row,archived:true}).cards,[]);
+});
