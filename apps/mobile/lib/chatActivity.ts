@@ -1,3 +1,4 @@
+import { routineEvent } from "../../../packages/pons-client/src/turnActivity.ts";
 export { taskProgress, transcriptActivity } from "../../../packages/pons-client/src/turnActivity.ts";
 import type { ChatEntry } from "@pons/client";
 
@@ -60,17 +61,23 @@ export function activity(name: string, input: unknown, result?: { is_error: bool
 
 export function eventSummary(text: string, source: string) {
   const marker = "\n\nThe owner's instructions:\n";
-  const at = text.indexOf(marker);
+  const watched = text.startsWith("From the projects you're watching:");
+  const at = watched ? text.lastIndexOf(marker) : -1;
   const body = at < 0 ? text : text.slice(0, at);
   const instructions = at < 0 ? "" : text.slice(at + marker.length);
-  const watched = body.startsWith("From the projects you're watching:");
   const clean = body.replace(/^From the projects you're watching:\s*/, "").trim();
   const lines = clean.split("\n").filter(line => line.trim());
   const line = brief(clean).replace(/\bagent_finished\b/g, "Agent finished").replace(/\bagent_started\b/g, "Agent started")
     .replace(/its main chat answered your message \d+: /, "");
   const updates = lines.filter(l => l.startsWith("- ")).length;
-  const title = source === "exit" ? "Queued exit" : watched ? (updates > 1 ? updates + " project updates" : "Project update") : source.replace(/_/g, " ");
-  return { title, line, details: lines.length > 1 || line !== clean ? clean : "", instructions };
+  const title = watched ? (updates > 1 ? updates + " project updates" : "Project update")
+    : source.includes(",") ? "Project updates"
+    : source === "exit" ? "Queued exit"
+    : source === "agent_finished" ? "Worker update"
+    : source.replace(/_/g, " ");
+  // A successful first line says nothing about later failures or requests.
+  const inline = routineEvent({ source, text: body }) ? undefined : clean;
+  return { title, line, inline, details: lines.length > 1 || line !== clean ? clean : "", instructions };
 }
 
 export function chatReport(log: {

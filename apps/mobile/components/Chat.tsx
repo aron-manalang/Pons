@@ -543,7 +543,17 @@ function EventRow({ text, source }: { text: string; source: string }) {
   const summary = event.title + " · " + event.line;
   return (
     <View style={[s.event, { borderColor: t.border }]}>
-      {event.details || event.instructions || summary.length > 120 ? (
+      {event.inline ? (
+        <>
+          <Text style={{ color: t.text2, fontSize: 13, fontWeight: "600" }}>{event.title}</Text>
+          <Text selectable style={{ color: t.text, fontSize: 15, lineHeight: 21 }}>{event.inline}</Text>
+          {!!event.instructions && (
+            <Disclosure title="Your instructions">
+              <Text selectable style={{ color: t.text2 }}>{event.instructions}</Text>
+            </Disclosure>
+          )}
+        </>
+      ) : event.details || event.instructions || summary.length > 120 ? (
         <Disclosure title={summary} strong={/fail|error/i.test(text)}>
           <Text selectable style={{ color: t.text2 }}>{event.details || event.line}</Text>
           {!!event.instructions && <Text selectable style={{ color: t.text2 }}>Your instructions{"\n"}{event.instructions}</Text>}

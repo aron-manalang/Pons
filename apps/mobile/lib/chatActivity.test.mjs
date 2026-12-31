@@ -101,3 +101,19 @@ test('project blockers and mixed warning batches stay visible on replay', () => 
   const ack = { ...event, source: 'chat_reply', text: 'The project answered your message: All done' };
   assert.deepEqual([...transcriptActivity([ack, start, end]).folded], [1]);
 });
+
+test('the phone shows the entire mixed batch before any tap', () => {
+  const batch = '2 things happened:\n- Agent finished in build: claude finished\n- Fixer failed in web: tester: codex exited with 2';
+  assert.equal(eventSummary(batch, 'agent_finished').title, 'Worker update');
+  assert.equal(eventSummary(batch, 'agent_finished').inline, batch);
+  const reply = '- api: its main chat answered your message 21: Done.\n- web: its main chat answered your message 22: Unlock signing before release.';
+  const marker = "\n\nThe owner's instructions:\n";
+  const watched = eventSummary("From the projects you're watching:\n" + reply + marker + 'Watch web', 'chat_reply');
+  assert.equal(watched.inline, reply);
+  assert.equal(watched.instructions, 'Watch web');
+  const project = 'Build output' + marker + 'Checks failed in web';
+  assert.equal(eventSummary(project, 'checks_failed').inline, project);
+  assert.equal(eventSummary(project, 'checks_failed').instructions, '');
+  assert.equal(eventSummary('Agent finished in web: claude finished', 'agent_finished').inline, undefined);
+  assert.equal(eventSummary('The project answered your message: All done', 'chat_reply').inline, undefined);
+});

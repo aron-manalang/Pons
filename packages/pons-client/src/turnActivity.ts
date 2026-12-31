@@ -32,7 +32,7 @@ function acknowledgement(text: string): boolean {
 
 // agent_finished also covers nonzero exits. Only fold known successes.
 // Unknown kinds, mixed batches and requests for attention stay in place.
-function routine(e: { source: string; text: string }): boolean {
+export function routineEvent(e: { source: string; text: string }): boolean {
   if (e.source === "chat_reply") return acknowledgement(e.text);
   return e.source.split(",").every((s) => ["agent_finished", "landed", "lane_ready"].includes(s))
     && !/\b(fail(?:s|ed|ing|ures?)?|errors?|warnings?|blocked|denied|approvals?|unsafe|questions?|decisions?|secrets?|permissions?|sign in|action required|timed? out|timeouts?)\b/i.test(e.text)
@@ -60,7 +60,7 @@ export function transcriptActivity(entries: ChatEntry[]) {
   const quiet = new Map<number, EventEntry[]>();
   const folded = new Set<number>();
   for (const e of entries) {
-    if (e.kind === "event" && routine(e)) events.set(e.seq, e);
+    if (e.kind === "event" && routineEvent(e)) events.set(e.seq, e);
     if (e.kind === "tool_result") results.set(callKey(e), e);
     if (e.kind === "tool_call") calls.add(callKey(e));
     const turn = e.turn;
