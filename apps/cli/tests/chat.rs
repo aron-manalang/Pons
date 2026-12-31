@@ -3180,12 +3180,32 @@ fn general_marks_a_projects_decision_the_owner_answered_there() {
         json!({ "decisions": [{ "question": "Rename Y?", "options": [{ "label": "Yes" }, { "label": "No" }] }] }),
     );
     assert!(!is_error, "{text}");
-    env.ok(&["chat", "send", "--general", "Yes, pay for X", "--wait"]);
-    let (is_error, text) = mcp.call_tool(
-        "pons_decision_mark",
-        json!({ "repo": root, "id": 1, "answer": "Yes" }),
-    );
+    // The next turn can reuse this provider process, including its slow-tool delay.
+    let sent = env
+        .command()
+        .env("FAKE_SLOW_SECS", "0")
+        .args([
+            "--json",
+            "chat",
+            "send",
+            "--general",
+            "Yes, pay for X",
+            "--wait",
+        ])
+        .output()
+        .unwrap();
+    assert!(sent.status.success(), "{sent:?}");
+    let said: Value = serde_json::from_slice(&sent.stdout).unwrap();
+    assert!(said["id"].is_u64(), "{said}");
+    let args = json!({ "repo": root, "id": 1, "answer": "Yes", "message": said["id"] });
+    let before = env.json(&["chat", "decisions"]);
+    let (is_error, text) = mcp.call_tool("pons_decision_mark", args.clone());
+    assert!(is_error && text.contains("active General turn"), "{text}");
+    assert_eq!(env.json(&["chat", "decisions"]), before);
+    start_general_turn(&env);
+    let (is_error, text) = mcp.call_tool("pons_decision_mark", args);
     assert!(!is_error, "{text}");
+    finish_general_turn(&env);
     child.kill().unwrap();
 
     let own = env.json(&["chat", "--general", "decisions"]);

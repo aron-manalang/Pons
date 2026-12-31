@@ -808,10 +808,23 @@ pub fn mark_in_general(
     let general_root = general::lookup(Path::new(general::GENERAL_ID))
         .filter(|p| p.is_dir())
         .ok_or("no earlier conversation contains an owner answer")?;
-    let watched = general::is_watched(&root.to_string_lossy());
+    mark_from_turn(&general_root, root, id, &answer, message, by, via)
+}
+
+fn mark_from_turn(
+    general_root: &Path,
+    root: &Path,
+    id: u64,
+    answer: &str,
+    message: Option<u64>,
+    by: Option<&str>,
+    via: Option<Via>,
+) -> Result<Decision, String> {
+    use super::general;
+    let admission = general::decision_turn(general_root, root)?;
     let (decision, _) = update(root, |chat| {
         let d = open_mut(&mut chat.state, id)?;
-        let said = said_in_general(&general_root, d.created_at);
+        let said = said_in_general(general_root, d.created_at);
         let (seq, from) = match message {
             Some(m) => said.into_iter().find(|(seq, _)| *seq == m).ok_or_else(|| {
                 format!(
@@ -824,9 +837,15 @@ pub fn mark_in_general(
                 )
             })?,
         };
-        let choice = match pick(d, &answer) {
+        if general::decision_turn(general_root, root)? != admission {
+            return Err(
+                "The General turn, hold or watch changed before delivering the answer.".into(),
+            );
+        }
+        let (_, watched) = admission;
+        let choice = match pick(d, answer) {
             Ok(label) => label,
-            Err(_) if watched => answer.clone(),
+            Err(_) if watched => answer.to_owned(),
             Err(why) => {
                 return Err(format!(
                     "the general chat doesn't watch this project, so it marks only one of the decision's options here ({why}); for other words, tell the project's chat with pons_general_send"
@@ -1760,7 +1779,33 @@ mod tests {
     #[test]
     fn general_marks_a_projects_decision_answered_there() {
         let project = root("decisions-in-general");
-        let general = crate::chat::general::ensure().unwrap();
+        let general = root("decision-source");
+        let mark_in_general = |project: &Path, id, answer: &str, message, by: Option<&str>, via| {
+            mark_from_turn(&general, project, id, answer, message, by, via)
+        };
+        update(&general, |chat| {
+            chat.state.session_id = Some("s".into());
+            chat.state.running = Some(super::super::RunningTurn {
+                backend: crate::chat::ChatBackend::Claude,
+                turn: 1,
+                pid: 0,
+                started_at: now_ms(),
+                messages: Vec::new(),
+                session_id: "s".into(),
+                resumed: false,
+                model: None,
+                effort: None,
+                stop_requested: false,
+                spawn_error: None,
+                task: "working".into(),
+                live: Some(1),
+                first_line: 0,
+                stop_at: None,
+                sandboxed: false,
+            });
+            Ok(())
+        })
+        .unwrap();
         let mcp = || Some(Via::said(ClientKind::Mcp));
         let by = Some("agent:general-chat");
         // Said in General before the decision was asked: not its answer.
@@ -1777,6 +1822,12 @@ mod tests {
         assert_eq!(list(&project, false).len(), 2, "nothing changed");
 
         let yes = say(&general, "Yes, pay for X", "human:me");
+        crate::chat::checkpoint::hold(&general, None).unwrap();
+        let err = mark_in_general(&project, 1, "yes", Some(yes), by, mcp()).unwrap_err();
+        assert!(err.contains("on hold"), "{err}");
+        assert_eq!(list(&project, false).len(), 2);
+        assert!(status(&project).queue.is_empty());
+        crate::chat::checkpoint::release_hold(&general, None).unwrap();
         let d = mark_in_general(&project, 1, "yes", Some(yes), by, mcp()).unwrap();
         assert_eq!(d.state, DecisionState::Answered);
         assert_eq!(d.answer.as_deref(), Some("Yes"));

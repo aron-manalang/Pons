@@ -355,14 +355,14 @@ fn person() -> String {
     pons_core::Actor::human(pons_platform::user_name()).to_string()
 }
 
-type WatchTurn = (String, u64, Option<String>);
+pub(super) type OperationTurn = (String, u64, Option<String>);
 
-fn watch_caller(root: &Path, by: &str) -> Result<Option<WatchTurn>, String> {
+fn watch_caller(root: &Path, by: &str) -> Result<Option<OperationTurn>, String> {
     let caller = by.parse::<pons_core::Actor>().map_err(|e| e.to_string())?;
     Ok(if caller.kind == pons_core::ActorKind::Human {
         None
     } else if caller.name == GENERAL_AGENT && root.is_dir() {
-        Some(watch_turn(root, &read_state(&chat_dir(root), root))?)
+        Some(operation_turn(root, &read_state(&chat_dir(root), root))?)
     } else {
         return Err("Only the owner or an active General turn can change watches.".into());
     })
@@ -371,10 +371,10 @@ fn watch_caller(root: &Path, by: &str) -> Result<Option<WatchTurn>, String> {
 fn recheck_watch(
     root: &Path,
     state: &super::ChatState,
-    turn: Option<WatchTurn>,
+    turn: Option<OperationTurn>,
 ) -> Result<(), String> {
     if let Some(expected) = turn
-        && watch_turn(root, state)? != expected
+        && operation_turn(root, state)? != expected
     {
         return Err("The General turn or operation hold changed before updating watches.".into());
     }
@@ -414,11 +414,19 @@ fn live_turn<'a>(root: &Path, state: &'a super::ChatState) -> Option<&'a super::
     })
 }
 
+/// A decision answer starts work in the project. Bind the authority to
+/// one turn and hold generation, including while waiting for the project lock.
+pub(super) fn decision_turn(root: &Path, project: &Path) -> Result<(OperationTurn, bool), String> {
+    let state = read_state(&chat_dir(root), root);
+    let turn = operation_turn(root, &state)?;
+    let watched = !watching(&state, &project.to_string_lossy()).is_empty();
+    Ok((turn, watched))
+}
+
 /// An existing watch or pending reply does not authorize a dormant
 /// runner to extend its reach. Bind resolution to the current live turn.
-fn watch_turn(root: &Path, state: &super::ChatState) -> Result<WatchTurn, String> {
-    let turn = live_turn(root, state)
-        .ok_or("Changing a watch requires an active General turn or an explicit owner request.")?;
+fn operation_turn(root: &Path, state: &super::ChatState) -> Result<OperationTurn, String> {
+    let turn = live_turn(root, state).ok_or("This operation requires an active General turn.")?;
     Ok((
         turn.session_id.clone(),
         turn.turn,

@@ -5124,7 +5124,9 @@ what needs deciding in their answer). `crates/pons-api/src/chat/decisions.rs`.
   projects' open decisions (`pons_general_status`), so the owner answers
   them there too. General marks such an answer with `pons_decision_mark
   repo=<project>` (`chat_decision_mark {..., in_general: true}`, sent to the
-  project): the evidence is a person's message in General's transcript
+  project). Delivery requires an active General turn with operations enabled.
+  Pons rechecks the turn, hold generation and watch after acquiring the
+  project lock. The evidence is a person's message in General's transcript
   (current session) that General has read, sent at or after the decision was
   recorded (`message` is its seq there; default the latest). The decision
   records it as `answered_in: {chat: "@general", message, from}` (`message`
