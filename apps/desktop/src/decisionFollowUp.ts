@@ -51,6 +51,12 @@ export function decisionBinding(threadId: string, card: Decision) {
       Number.isSafeInteger(card.id) && card.id > 0 && /^[a-f0-9]{64}$/.test(binding.receipt)) return binding;
 }
 
+// A notice is plain text, never authority to open a different thread's card.
+export function decisionTarget(cards: Decision[], id: number, at: number, threadId?: string) {
+  return cards.find(card => card.id === id && card.state === "open" && card.created_at <= at &&
+    (threadId === undefined || decisionBinding(threadId, card)));
+}
+
 type Reply = { kind: "dismiss" } | { kind: "text"; text: string } |
   { kind: "option"; label: string } | { kind: "clarify"; question: string; request_id: string };
 type Resolve = { op: "resolve_decision"; thread_id: string; id: number; receipt: string; reply: Reply };

@@ -43,7 +43,11 @@ function DecisionItem({ repo, decision: d, onDone, onAsked, focus, threadId }: {
     return () => { active.current = false; };
   }, []);
   useLayoutEffect(() => {
-    if (focus?.id === d.id) field.current?.focus();
+    if (focus?.id !== d.id || !field.current) return;
+    // A closed disclosure cannot receive focus. Open only this card's panel.
+    const panel = field.current.closest<HTMLDetailsElement>("details.thread-decisions");
+    if (panel) panel.open = true;
+    field.current.focus();
   }, [focus, d.id]);
   const edit = (value: string) => {
     setOther(value);
@@ -127,14 +131,16 @@ function DecisionItem({ repo, decision: d, onDone, onAsked, focus, threadId }: {
 
 // A project can have the same numeric decision ID. Keep this view separate
 // from project actions even when an older host omits the binding.
-export function ThreadDecisions({ decisions, thread, onDone }: {
+export function ThreadDecisions({ decisions, thread, onDone, focus }: {
+  focus?: { id: number };
   decisions: Decision[]; thread: { id: string; answered(): void }; onDone: OnDone;
 }) {
+  const panel = useRef<HTMLDetailsElement>(null);
   const pending = decisions.filter(d => d.state === "open");
   const latest = newestDecision(pending);
   if (!latest) return null;
   return (
-    <details className="decisions thread-decisions">
+    <details ref={panel} className="decisions thread-decisions">
       <summary className="decisions-toggle small-text">
         <span className="decisions-count">Decisions · {pending.length}</span>
         <span className="decisions-preview">— {latest.question}</span>
@@ -142,7 +148,10 @@ export function ThreadDecisions({ decisions, thread, onDone }: {
       <div className="decisions-panel selectable">
         {pending.map(d => decisionBinding(thread.id, d) ? (
           <DecisionItem key={d.thread_decision!.receipt} repo={`@thread:${thread.id}`} threadId={thread.id}
-            decision={d} onDone={onDone} onAsked={thread.answered} />
+            decision={d} focus={focus} onDone={onDone} onAsked={() => {
+              if (panel.current) panel.current.open = false;
+              thread.answered();
+            }} />
         ) : (
           <section className="decision" key={decisionKey(d)} aria-label={`Decision ${d.id}`}>
             <span className="small-text muted">Read only. Answers and dismissals are unavailable in this chat.</span>

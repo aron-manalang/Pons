@@ -25,7 +25,7 @@ import { describeTool, toolName, type ActionLink } from "./chatActions";
 import { UserMessage, type ReadAttachment } from "./ChatAttachments";
 import { Composer, type ComposerHandle } from "./ChatComposer";
 import { useAgentOptions } from "./ModelPicker";
-import { decisionNotice } from "../decisionFollowUp";
+import { decisionNotice, decisionTarget } from "../decisionFollowUp";
 import { ChatDecisions, ThreadDecisions } from "./Decisions";
 import { ApprovalCard, QuestionCard, requestEntry, type AnswerEntry } from "./ApprovalCards";
 import { callKey, suggestions, turnActivity, type Activity } from "../chatTurns";
@@ -359,14 +359,14 @@ export function ChatPanel<S extends ChatStatus>(props: ChatPanelProps<S>) {
       project={kind === "main" && !isGeneral(repo) && !isRemote(repo) ? repo : undefined} entries={entries} unsent={unsentHere}>
       <div className="chat">
         {header?.({ status, setError, clear: () => setEntries([]) })}
-        <Transcript readingKey={draftKey} preview={preview} focusDecision={kind === "main" ? focusDecision : undefined} repo={repo} go={go} entries={entries} status={status} loaded={loaded} empty={machine && !status ? null : empty} historyHint={historyHint}
+        <Transcript readingKey={draftKey} preview={preview} focusDecision={kind === "main" || kind === "thread" ? focusDecision : undefined} repo={repo} go={go} entries={entries} status={status} loaded={loaded} empty={machine && !status ? null : empty} historyHint={historyHint}
           away={!!away} actions={codeActions} source={source} setError={setError} unsentHere={unsentHere}
           takeBack={locked || away ? undefined : takeBack} onStop={() => void stop(false)} />
         <div className="chat-bottom">
           <div className="chat-column">
             {isGeneral(repo) && status && !status.history_only && <WaitingList go={go} chat={repo} />}
             {kind === "thread" && source.thread && (
-              <ThreadDecisions key={source.thread.id} thread={source.thread} decisions={status?.decisions ?? []}
+              <ThreadDecisions focus={focusedDecision} key={source.thread.id} thread={source.thread} decisions={status?.decisions ?? []}
                 onDone={done => {
                   setShown(s => closeDecisionStatus(s, done));
                   source.thread?.answered();
@@ -619,7 +619,7 @@ function Transcript(props: {
     if (e.kind === "notice") {
       const notice = decisionNotice(e.text);
       if (notice) {
-        const open = status?.decisions?.some((d) => d.id === notice.id && d.state === "open" && d.created_at <= e.ts);
+        const open = decisionTarget(status?.decisions ?? [], notice.id, e.ts, source.thread?.id);
         rows.push(
           <div key={e.seq} className="decision-explanation selectable">
             <div className="row small-text muted">

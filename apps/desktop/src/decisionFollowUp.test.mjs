@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { askDecision, decisionNotice, draftKey, readQuestion, saveQuestion } from './decisionFollowUp.ts';
+import { askDecision, decisionNotice, decisionTarget, draftKey, readQuestion, saveQuestion } from './decisionFollowUp.ts';
 
 const decision = { id: 7, created_at: 100, state: 'open', rev: 5 };
 const remote = '@machine:mini:/work';
@@ -82,4 +82,15 @@ test('independent replies stay on the displayed card and never fall through to a
     { kind: 'text', text: '15 days' }, { kind: 'dismiss' },
   ].map(reply => ({ op: 'resolve_decision', thread_id: 'a', id: 7, receipt, reply })));
   await assert.rejects(resolveThreadDecision(async op => ({ ...await reply(op), thread_id: 'b' }), 'a', card, choice));
+});
+
+test("clarification links only target an open card that existed on the owning thread", () => {
+  const card = { ...decision, thread_decision: { thread_id: 'a', receipt: '1'.repeat(64) } };
+  assert.equal(decisionTarget([card], 7, 100, 'a'), card);
+  assert.equal(decisionTarget([decision], 7, 100), decision);
+  assert.equal(decisionTarget([card], 7, 99, 'a'), undefined);
+  assert.equal(decisionTarget([card], 7, 101, 'b'), undefined);
+  assert.equal(decisionTarget([decision], 7, 101, 'a'), undefined);
+  assert.equal(decisionTarget([{...card, state: 'answered'}], 7, 101, 'a'), undefined);
+  assert.equal(decisionTarget([{...card, state: 'withdrawn'}], 7, 101, 'a'), undefined);
 });
