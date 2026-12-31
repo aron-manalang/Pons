@@ -1693,6 +1693,29 @@ fn protected_generation(root: &Path) -> Result<Option<String>, String> {
     Ok(generation)
 }
 
+/// The daemon initializes an external connection after the launcher checks
+/// approval. A hold can change while it waits for the server to respond.
+pub(crate) enum ConnectionGuard {
+    Project(DispatchHold),
+    General(super::general::ConnectionAction),
+}
+
+impl ConnectionGuard {
+    pub(crate) fn begin(root: &Path, turn: Option<(String, u64)>) -> Result<Self, String> {
+        match turn {
+            Some(turn) => super::general::ConnectionAction::begin(root, turn).map(Self::General),
+            None => DispatchHold::capture(root).map(Self::Project),
+        }
+    }
+
+    pub(crate) fn verify(self, root: &Path) -> Result<(), String> {
+        match self {
+            Self::Project(hold) => hold.recheck(),
+            Self::General(action) => action.verify(root),
+        }
+    }
+}
+
 impl DispatchHold {
     pub async fn during<F: std::future::Future>(self, operation: F) -> F::Output {
         CALL_HOLD.scope(self, operation).await
@@ -2549,6 +2572,21 @@ pub fn prompt_reply(allow: bool, input: &Value, message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_connection_cannot_outlive_a_hold_during_setup() {
+        use crate::chat::{self, checkpoint};
+        let root = chat::tests::temp_home().join("project-connection");
+        std::fs::create_dir_all(&root).unwrap();
+        chat::open(&root, None).unwrap();
+        let begin = || ConnectionGuard::begin(&root, None);
+        let pending = begin().unwrap();
+        checkpoint::hold(&root, None).unwrap();
+        assert!(begin().is_err());
+        checkpoint::release_hold(&root, None).unwrap();
+        assert!(pending.verify(&root).unwrap_err().contains("hold"));
+        begin().unwrap().verify(&root).unwrap();
+    }
 
     #[test]
     fn landing_claim_is_exact_expiring_and_single_use() {

@@ -694,9 +694,7 @@ fn call_for(
     arguments: Value,
     turn: Option<GeneralTurn>,
 ) -> Result<Value, String> {
-    let action = turn
-        .map(|expected| crate::chat::general::ConnectionAction::begin(root, expected))
-        .transpose()?;
+    let guard = crate::chat::approvals::ConnectionGuard::begin(root, turn)?;
     let (name, remote) = split_tool(tool)
         .ok_or_else(|| format!("{tool:?} isn't an MCP connection's tool (<connection>__<tool>)"))?;
     let connection = store::get(name)?;
@@ -712,11 +710,8 @@ fn call_for(
         _ => return Err(format!("{tool}'s arguments must be an object")),
     };
     let mut session = Session::open(&connection, CALL_TIMEOUT)?;
-    // Initialization may outlive the turn. Stop before submitting the
-    // action, but keep the actual receipt once it has been submitted.
-    if let Some(action) = action
-        && let Err(error) = action.verify(root)
-    {
+    // Recheck after initialization. Keep receipts for submitted actions.
+    if let Err(error) = guard.verify(root) {
         session.close();
         return Err(error);
     }

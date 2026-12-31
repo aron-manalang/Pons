@@ -2564,6 +2564,10 @@ The permission prompt checks the same hold before asking and after an
 allow. A one-use approval passed from the prompt to a sandbox door is
 bound to that hold generation. Placing and releasing a hold invalidates
 both pending calls and previously issued one-use grants.
+For external connection calls the daemon checks the project hold before
+opening the connection and checks the same generation immediately before
+sending `tools/call`. A release during initialization requires a new call.
+Tool discovery remains available during the hold.
 Local status reads remain available. This check does not cancel work
 already dispatched or grant authority to a worker.
 
