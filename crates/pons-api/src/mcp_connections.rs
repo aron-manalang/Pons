@@ -291,7 +291,7 @@ fn check(name: &str) -> Result<ConnectionCheck, String> {
             checked_at,
         });
     }
-    let error = match list_tools(&connection) {
+    let error = match list_tools(&connection, None) {
         Ok(listed) => {
             return Ok(ConnectionCheck {
                 check: "ok".into(),
@@ -584,7 +584,7 @@ fn tools_for(root: &Path) -> Result<ConnectionTools, String> {
     let listed: Vec<(&Connection, Result<ConnectionTools, String>)> = std::thread::scope(|scope| {
         let running: Vec<_> = connections
             .iter()
-            .map(|c| (c, scope.spawn(move || list_tools(c))))
+            .map(|c| (c, scope.spawn(move || list_tools(c, Some(root)))))
             .collect();
         running
             .into_iter()
@@ -600,7 +600,13 @@ fn tools_for(root: &Path) -> Result<ConnectionTools, String> {
         errors: expired,
         ..Default::default()
     };
+    // Another server can stall the whole batch. Never publish a catalog
+    // for a connection that was replaced or revoked while we waited.
+    let current = store::allowed(Some(root))?;
     for (connection, listed) in listed {
+        if !current.iter().any(|c| same_connection(connection, c)) {
+            continue;
+        }
         match listed {
             Ok(listed) => {
                 out.tools.extend(listed.tools);
@@ -615,8 +621,28 @@ fn tools_for(root: &Path) -> Result<ConnectionTools, String> {
     Ok(out)
 }
 
-fn list_tools(connection: &Connection) -> Result<ConnectionTools, String> {
-    let mut session = Session::open(connection, LIST_TIMEOUT)?;
+fn same_connection(start: &Connection, current: &Connection) -> bool {
+    start.name == current.name
+        && start.generation == current.generation
+        && start.url == current.url
+        && start.auth == current.auth
+        && start.transport == current.transport
+}
+
+fn recheck_access(connection: &Connection, root: &Path) -> Result<(), String> {
+    let current = store::get(&connection.name)?;
+    if !same_connection(connection, &current) || !current.allowed_in(Some(root)) {
+        return Err(
+            "The MCP connection changed or access was revoked. Review the request again.".into(),
+        );
+    }
+    Ok(())
+}
+
+fn list_tools(connection: &Connection, root: Option<&Path>) -> Result<ConnectionTools, String> {
+    // The owner's explicit connection check does not require a project grant.
+    let check = || root.map_or(Ok(()), |root| recheck_access(connection, root));
+    let mut session = Session::open(connection, LIST_TIMEOUT, &check)?;
     let mut out = ConnectionTools::default();
     let mut cursor: Option<String> = None;
     for _ in 0..MAX_PAGES {
@@ -709,12 +735,11 @@ fn call_for(
         Value::Object(_) => arguments,
         _ => return Err(format!("{tool}'s arguments must be an object")),
     };
-    let mut session = Session::open(&connection, CALL_TIMEOUT)?;
-    // Recheck after initialization. Keep receipts for submitted actions.
-    if let Err(error) = guard.verify(root) {
-        session.close();
-        return Err(error);
-    }
+    let check = || {
+        recheck_access(&connection, root)?;
+        guard.verify(root)
+    };
+    let mut session = Session::open(&connection, CALL_TIMEOUT, &check)?;
     let result = session.request(
         "tools/call",
         json!({ "name": remote, "arguments": arguments }),
@@ -935,6 +960,7 @@ pub(crate) fn transport_why(error: &ureq::Error) -> &'static str {
 /// One MCP session with a connection's server, over Streamable HTTP: open
 /// it, make requests, close it. Only `ponsd` makes one.
 struct Session<'a> {
+    check: &'a dyn Fn() -> Result<(), String>,
     connection: &'a Connection,
     agent: ureq::Agent,
     authorization: store::Authorization,
@@ -946,7 +972,11 @@ struct Session<'a> {
 }
 
 impl<'a> Session<'a> {
-    fn open(connection: &'a Connection, timeout: Duration) -> Result<Self, String> {
+    fn open(
+        connection: &'a Connection,
+        timeout: Duration,
+        check: &'a dyn Fn() -> Result<(), String>,
+    ) -> Result<Self, String> {
         let authorization = crate::mcp_oauth::authorization(connection)?.ok_or_else(|| {
             format!(
                 "nobody has signed in to the MCP connection {name} yet (the owner signs in with `pons mcp-connection sign-in {name}`)",
@@ -962,6 +992,7 @@ impl<'a> Session<'a> {
             .build()
             .into();
         let mut session = Self {
+            check,
             connection,
             agent,
             authorization,
@@ -983,7 +1014,10 @@ impl<'a> Session<'a> {
                 .unwrap_or(PROTOCOL_VERSION)
                 .to_owned(),
         );
-        session.notify("notifications/initialized")?;
+        if let Err(error) = session.notify("notifications/initialized") {
+            session.close();
+            return Err(error);
+        }
         Ok(session)
     }
 
@@ -1008,6 +1042,9 @@ impl<'a> Session<'a> {
     }
 
     fn post(&self, body: &Value) -> Result<ureq::http::Response<ureq::Body>, String> {
+        // Applies to every page and the retry after an OAuth refresh.
+        // Already submitted actions keep their original receipt.
+        (self.check)()?;
         let mut request = self
             .agent
             .post(&self.connection.url)
@@ -1206,6 +1243,32 @@ pub(crate) fn session_connections(repo: &Path) -> Result<Vec<Connection>, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connection_identity_survives_unrelated_grants_but_not_replacement() {
+        let original = Connection {
+            name: "fixture".into(),
+            url: "https://example.invalid/mcp".into(),
+            transport: Transport::Http,
+            auth: Auth::Secret("FIXTURE_KEY".into()),
+            global: false,
+            repos: vec!["/project".into()],
+            created_at: 1,
+            oauth: None,
+            generation: "one".into(),
+        };
+        let mut current = original.clone();
+        current.repos.push("/other".into());
+        assert!(same_connection(&original, &current));
+        current.generation = "two".into();
+        assert!(!same_connection(&original, &current));
+        current = original.clone();
+        current.url.push_str("/changed");
+        assert!(!same_connection(&original, &current));
+        current = original.clone();
+        current.auth = Auth::OAuth;
+        assert!(!same_connection(&original, &current));
+    }
 
     #[test]
     fn session_tool_names_split_at_the_first_double_underscore() {

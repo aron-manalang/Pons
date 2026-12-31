@@ -402,7 +402,7 @@ impl ConnectionAction {
         Ok(Self(turn))
     }
 
-    pub(crate) fn verify(self, root: &Path) -> Result<(), String> {
+    pub(crate) fn verify(&self, root: &Path) -> Result<(), String> {
         if operation_turn(root, &read_state(&chat_dir(root), root))? != self.0 {
             return Err(
                 "General turn changed or an owner hold interrupted the MCP connection".into(),

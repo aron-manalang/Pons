@@ -1708,7 +1708,7 @@ impl ConnectionGuard {
         }
     }
 
-    pub(crate) fn verify(self, root: &Path) -> Result<(), String> {
+    pub(crate) fn verify(&self, root: &Path) -> Result<(), String> {
         match self {
             Self::Project(hold) => hold.recheck(),
             Self::General(action) => action.verify(root),

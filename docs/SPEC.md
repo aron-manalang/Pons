@@ -5785,6 +5785,11 @@ JSON-RPC error comes back as a tool error saying only "the MCP connection
 NAME returned error CODE". The run's arguments are passed as
 they are (no `actor` is added, as for Pons's own tools). Grants, revokes and
 removals apply to runs already going: nothing is decided when a run starts.
+For each session request, including a retry after OAuth refresh, the daemon
+verifies the current repo grant and the connection's original generation,
+endpoint, transport and authentication method. It also drops tool lists
+whose access changed while waiting for other servers. These checks leave
+receipts for already submitted calls intact.
 Outside a Pons run (`pons mcp` in someone's own agent config, with no run
 variables) no connection tools are offered.
 
