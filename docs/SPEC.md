@@ -8950,6 +8950,11 @@ workspace before dispatch and the same session and turn before returning
 results, including after peer reads. A watch alone grants no overview
 access to an idle runner. Historical transcripts remain readable.
 
+For local project chat reads from General, the launching client checks
+the active session and turn before the request and again on reply, including
+long polls. This applies to CLI and MCP using either the daemon or in-process
+execution. The owner and General's own history remain accessible.
+
 For the legacy General-only remote project log and status route, both
 MCP and the host daemon require a live General turn before looking up
 the peer. Discard the reply if the session or turn changed during the

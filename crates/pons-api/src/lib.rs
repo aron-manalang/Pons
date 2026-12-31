@@ -3063,6 +3063,35 @@ pub fn socket_path() -> PathBuf {
     pons_platform::local::default_address(&home.join(".pons"))
 }
 
+// Only the launching process knows the runner identity. Check here for
+// both local transports, including direct Client callers. An idle legacy
+// workspace may still read its own history.
+struct ProjectChatRead(Option<(String, u64)>);
+
+impl ProjectChatRead {
+    fn begin(repo: &Path, request: &Request) -> Result<Self, String> {
+        if !(request.is_chat() || matches!(request, Request::ChatBriefing))
+            || request.is_write()
+            || !machines::elsewhere::general_run()
+            || chat::general::lookup(repo).is_some()
+        {
+            return Ok(Self(None));
+        }
+        let turn = chat::general::overview_turn()
+            .ok_or("Reading a project chat from General requires an active General turn.")?;
+        Ok(Self(Some(turn)))
+    }
+
+    fn verify(self) -> Result<(), String> {
+        if let Some(turn) = self.0
+            && chat::general::overview_turn() != Some(turn)
+        {
+            return Err("The General turn changed during the project read.".into());
+        }
+        Ok(())
+    }
+}
+
 /// How `dispatch` chooses between the daemon and running in-process,
 /// from `$PONS_DAEMON`: `auto` (default), `require` or `off`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3130,8 +3159,10 @@ impl Client {
     }
 
     pub async fn call(&mut self, repo: &Path, request: Request) -> Result<Value, String> {
+        let read = ProjectChatRead::begin(repo, &request)?;
         let guarded_removal = matches!(request, Request::LaneRemoveFinished { .. });
         let (id, reply) = self.roundtrip(repo, request).await?;
+        read.verify()?;
         if is_unreadable_request(reply.id, reply.error.as_deref()) {
             // Ask what it is on the same connection, so the error can name
             // both versions. A daemon that can't even answer `ping` stays
@@ -3218,6 +3249,7 @@ pub async fn run_local(repo: PathBuf, mut request: Request) -> Result<Value, Str
     } else {
         repo
     };
+    let read = ProjectChatRead::begin(&repo, &request)?;
     // No ponsd between: the client is this process.
     request.arrived_locally(Some(std::process::id()));
     let handle = std::thread::spawn(move || {
@@ -3253,7 +3285,9 @@ pub async fn run_local(repo: PathBuf, mut request: Request) -> Result<Value, Str
     std::thread::spawn(move || {
         let _ = tx.send(handle.join());
     });
-    match rx.await {
+    let reply = rx.await;
+    read.verify()?;
+    match reply {
         Ok(Ok(result)) => result,
         Ok(Err(_)) => Err("pons engine thread panicked".into()),
         Err(_) => Err("pons engine thread vanished".into()),

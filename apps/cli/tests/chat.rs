@@ -2847,6 +2847,7 @@ fn the_general_chat_cannot_answer_a_projects_approvals() {
     }
     // Nor do the decision tools, whoever uses them: approvals aren't
     // decisions (the person's own server, and the general chat's).
+    start_general_turn(&env);
     for vars in [vec![], vec![general, itself]] {
         let (mut child, mut mcp) = start_mcp(&env, &vars);
         let (is_error, text) =
@@ -2874,6 +2875,7 @@ fn the_general_chat_cannot_answer_a_projects_approvals() {
         }
         child.kill().unwrap();
     }
+    finish_general_turn(&env);
     // Nor does saying yes in either chat.
     env.ok(&["chat", "--general", "send", "Yes, allow it.", "--wait"]);
     assert_eq!(waiting(), before, "nothing was answered");
@@ -3798,6 +3800,50 @@ fn a_watch_cannot_reactivate_history_or_inherit_a_human_actor() {
         assert!(!Path::new(workspace).exists());
     }
     assert_eq!(env.json(&["general", "watches"]), json!([]));
+}
+
+#[test]
+fn project_chat_reads_expire_with_the_general_turn() {
+    let env = Env::new();
+    env.ok(&["chat", "send", "project marker", "--wait"]);
+    start_general_turn(&env);
+    let live = env.json(&["chat", "--general", "status"]);
+    let general = live["repo"].as_str().unwrap();
+    let (mut child, mut mcp) = start_mcp(
+        &env,
+        &[("PONS_CHAT", general), ("PONS_ACTOR", "human:owner")],
+    );
+    let tools = [
+        "pons_chat_log",
+        "pons_chat_status",
+        "pons_chat_sessions",
+        "pons_decisions",
+        "pons_chat_open",
+    ];
+    for tool in tools {
+        let (err, text) = mcp.call_tool(tool, json!({"repo": env.root}));
+        assert!(!err, "{tool}: {text}");
+    }
+    finish_general_turn(&env);
+    for tool in tools {
+        let (err, text) = mcp.call_tool(tool, json!({"repo": env.root}));
+        assert!(
+            err && text.contains("active General turn") && !text.contains("project marker"),
+            "{tool}: {text}"
+        );
+    }
+    let (err, text) = mcp.call_tool("pons_chat_log", json!({"repo": "@general"}));
+    assert!(!err && text.contains("SLOW watch this project"), "{text}");
+    let denied = env
+        .command()
+        .env("PONS_CHAT", general)
+        .args(["chat", "log"])
+        .output()
+        .unwrap();
+    assert!(!denied.status.success() && denied.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&denied.stderr).contains("active General turn"));
+    assert!(env.ok(&["chat", "log"]).contains("project marker"));
+    child.kill().unwrap();
 }
 
 #[test]
