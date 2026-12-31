@@ -8974,8 +8974,10 @@ Opening via MCP, the CLI or a paired client reads the old transcript and
 returns created=false. A fresh profile gets an empty history. The daemon requires a
 live General turn before listing or calling MCP connection tools. A watch,
 queued message or pending request alone grants no access. Discovery also
-checks the same session and turn before returning the list. Tool calls
-recheck after initialization, immediately before submitting the action.
+checks the same session and turn before returning the list. An owner hold
+keeps discovery available but blocks tool calls before connection setup.
+Immediately before submission, recheck the turn and hold generation.
+Releasing a hold does not revive a call waiting on initialization.
 An already submitted call keeps its original result. Existing watches and outstanding
 work use the original identity. Explicit legacy writes remain compatible.
 

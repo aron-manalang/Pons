@@ -389,6 +389,29 @@ pub fn overview_turn() -> Option<(String, u64)> {
     Some((turn.session_id.clone(), turn.turn))
 }
 
+/// Connection calls may change external state. Bind initialization to
+/// the same live turn and uninterrupted authorization as submission.
+pub(crate) struct ConnectionAction(OperationTurn);
+
+impl ConnectionAction {
+    pub(crate) fn begin(root: &Path, expected: (String, u64)) -> Result<Self, String> {
+        let turn = operation_turn(root, &read_state(&chat_dir(root), root))?;
+        if turn.0 != expected.0 || turn.1 != expected.1 {
+            return Err("General turn changed before connecting to the MCP server".into());
+        }
+        Ok(Self(turn))
+    }
+
+    pub(crate) fn verify(self, root: &Path) -> Result<(), String> {
+        if operation_turn(root, &read_state(&chat_dir(root), root))? != self.0 {
+            return Err(
+                "General turn changed or an owner hold interrupted the MCP connection".into(),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// A runner may use General's send privileges only from the live workspace.
 /// This admission check does not consume a grant or replace target authorization.
 pub fn check_runner_send() -> Result<(), String> {
@@ -1387,6 +1410,25 @@ fn watch_message(
 mod tests {
     use super::*;
     use crate::chat::tests::during_general_turn;
+
+    #[test]
+    fn connection_actions_do_not_survive_a_hold_and_release() {
+        let _general = crate::chat::tests::general_lock();
+        crate::chat::tests::temp_home();
+        let ws = ensure().unwrap();
+        during_general_turn(&ws, || {
+            let turn = overview_turn().unwrap();
+            let start = || ConnectionAction::begin(&ws, turn.clone());
+            let delayed = start().unwrap();
+            crate::chat::checkpoint::hold(&ws, None).unwrap();
+            assert!(start().is_err());
+            assert_eq!(overview_turn(), Some(turn.clone()));
+            crate::chat::checkpoint::release_hold(&ws, None).unwrap();
+            assert!(delayed.verify(&ws).unwrap_err().contains("hold"));
+            start().unwrap().verify(&ws).unwrap();
+            assert!(ConnectionAction::begin(&ws, (turn.0.clone(), turn.1 + 1)).is_err());
+        });
+    }
 
     #[test]
     fn resolves_the_reserved_id_and_the_workspace() {
