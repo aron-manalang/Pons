@@ -105,7 +105,7 @@ export function peerWindow(machine: string, path: string, id: string) {
       waiting = workerRead(log.status);
       // Keep individual notices for the next poll. Grouping the previous
       // display again would lose the last raw sequence and timestamp.
-      return { resultSeq, messages: groupWorkerReturns(visible), archived: thread.archived,
+      return { resultSeq, messages: groupWorkerReturns(visible), archived: thread.archived, held: thread.held,
         running: log.status.running || log.status.queued > 0 || cursor < tail,
         blocked: !!log.status.approvals?.length || !!log.status.decisions?.some(d => d.state === "open") };
     },
@@ -146,7 +146,7 @@ export async function replyOnPeer(
   active: () => boolean,
 ) {
   const message = text.trim();
-  if (!message || !target.machine || !belongs(row, target.path) || row.archived !== false) {
+  if (!message || !target.machine || !belongs(row, target.path) || row.archived !== false || row.held !== false || row.blocked) {
     throw new Error("Unexpected conversation");
   }
   return deliver(target, message, row.thread_id, probe, active, async request_id => {

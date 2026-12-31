@@ -1143,6 +1143,11 @@ pub fn dispatch(
                     }
                     return Ok(*id);
                 }
+                // A stale paired composer cannot override a newer hold. A
+                // committed retry above only recovers its original receipt.
+                if selector.is_some() && checkpoint::held(&root)? {
+                    return Err("Paired replies are on hold on the owning computer.".into());
+                }
                 let record = &mut records[index];
                 if let Some(expected) = &record.github_target
                     && (selector.is_some() || requested_target(text).is_some())
@@ -1237,6 +1242,9 @@ pub fn dispatch(
             drop(lock);
             let log = log(&root, since, None, None, None);
             let mut result = json!({"thread":thread,"log":log});
+            if record.legacy_root.is_none() {
+                result["thread"]["held"] = json!(checkpoint::held(&root).ok());
+            }
             // A tool can arrive after the provider echoed the batch but
             // before the reader saw it. There is no turn or preview yet.
             if record.legacy_root.is_none()

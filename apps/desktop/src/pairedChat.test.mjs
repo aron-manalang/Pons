@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { peerWorkers, peerWindow, peerCatalog, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
 
 const path = "/Atlas";
-const row = { repo: path, thread_id: crypto.randomUUID(), archived: false, title: "Test" };
+const row = { repo: path, thread_id: crypto.randomUUID(), archived: false, held: false, title: "Test" };
 const report = { paths: [path], selector: "v1.name." + "1".repeat(64), unavailable: 0 };
 const peer = { source: "source", machine: "mini", path, report };
 
@@ -168,4 +168,19 @@ test("paired replies reject crossed or partial receipts without losing the retry
   await assert.rejects(reply(op => ({thread_id:op.thread_id})), /receipt/);
   assert.equal(await reply(op => ({thread_id:op.thread_id, request_id:op.request_id})),3);
   assert.equal(new Set(keys).size,1);
+});
+
+test("paired replies pause on a hold or unknown status without making a request", async () => {
+  for (const held of [true, null, undefined, 0]) {
+    await assert.rejects(replyOnPeer(peer,{...row,held},"Next",assert.fail,assert.fail,()=>true), /Unexpected conversation/);
+  }
+});
+
+test("paired reads surface hold changes even without another message", () => {
+  const feed = peerWindow("mini",path,row.thread_id);
+  const read = held => feed.append({thread:{...row,held},log:{entries:[],status:{last_seq:0}}});
+  assert.equal(read(false).held,false);
+  assert.equal(read(true).held,true);
+  assert.equal(read(null).held,null);
+  assert.equal(read(false).held,false);
 });

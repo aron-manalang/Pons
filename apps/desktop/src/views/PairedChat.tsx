@@ -74,7 +74,9 @@ export function PairedChat({ target, name, project, close, online }: {
             const next = windowForChat.append(value);
             setResultSeq(next.resultSeq);
             show(next.messages);
-            current = {...row, running:next.running, archived:next.archived, blocked:row.blocked || next.blocked};
+            current = {...row, running:next.running, archived:next.archived,
+              // Older peers only report holds in the catalog. Null means unknown.
+              held:next.held === undefined ? row.held : next.held, blocked:row.blocked || next.blocked};
           }
           update(current);
           const fast = (current.running || windowForChat.waiting()) && !current.blocked;
@@ -136,8 +138,9 @@ export function PairedChat({ target, name, project, close, online }: {
       })}
       {!unavailable && <div role="status" className="muted">{current?.blocked ? "Waiting for input" : current?.running ? "Working…" : "Recent messages"}</div>}
       {current &&
-        <FollowUp paused={unavailable || current.archived || !!current.held || !!current.blocked} key={current.thread_id} target={target} row={current} name={name} sent={() => refresh(n => n + 1)} />}
-      {(current?.held || current?.blocked) && <div className="muted">Review holds and requests on {name}.</div>}
+        <FollowUp paused={unavailable || current.archived || current.held !== false || !!current.blocked} key={current.thread_id} target={target} row={current} name={name} sent={() => refresh(n => n + 1)} />}
+      {current && typeof current.held !== "boolean" && <div role="status">Could not verify holds on {name}. Sending is paused.</div>}
+      {(current?.held === true || current?.blocked) && <div className="muted">Review holds and requests on {name}.</div>}
     </> : <>
       <p>Start a separate chat on {name}. Only the project and the brief below will be sent.</p>
       {projectLabel(project) && <strong>Work on {project.trim()}</strong>}

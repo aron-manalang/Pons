@@ -208,10 +208,16 @@ async fn paired_follow_up(app: &App, book: &Machine) {
     assert_eq!(receipt["thread_id"], *id);
     assert_eq!(receipt["request_id"], send["request_id"]);
     assert_eq!(threads(send.clone()).await.unwrap(), receipt);
+    threads(json!({"op":"hold","thread_id":id})).await.unwrap();
+    assert_eq!(threads(send.clone()).await.unwrap(), receipt);
+    let mut fresh = send.clone();
+    fresh["request_id"] = json!("paired-2");
+    assert!(threads(fresh).await.unwrap_err().contains("on hold"));
     let mut changed = send;
     changed["message"] = json!("different reply");
     assert!(threads(changed).await.is_err());
     let view = threads(json!({"op":"open","thread_id":id})).await.unwrap();
+    assert_eq!(view["thread"]["held"], true);
     let snapshot = threads(json!({"op":"snapshot","thread_id":id}))
         .await
         .unwrap();
