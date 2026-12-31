@@ -558,24 +558,37 @@ pub(super) fn completion_key(n: &Notification) -> Option<String> {
     ))
 }
 
-/// Record receipts inside the same update as delivery. Trim only after the
-/// full batch so even a large batch cannot evict its own early receipts.
+/// Record the latest delivery atomically. Keep every identity in that
+/// batch until the next new completion, even when a restart replays
+/// the outbox between the queue write and clearing the pending file.
 pub(super) fn filter_replays<T>(
     state: &mut super::ChatState,
     events: &mut Vec<T>,
     key: impl Fn(&T) -> Option<String>,
 ) {
+    const HISTORY: usize = 256;
     let recent = &mut state.recent_completions;
+    let previous: BTreeSet<_> = recent.iter().collect();
+    let mut batch = BTreeSet::new();
+    let mut fresh = Vec::new();
     events.retain(|event| {
         let Some(key) = key(event) else { return true };
-        if recent.contains(&key) {
+        if !batch.insert(key.clone()) || previous.contains(&key) {
             return false;
         }
-        recent.push_back(key);
+        fresh.push(key);
         true
     });
-    while recent.len() > 256 {
-        recent.pop_front();
+    if fresh.is_empty() {
+        return;
+    }
+    recent.extend(fresh);
+    // Preserve FIFO history as well as older receipts that were present
+    // in this mixed batch. A partial replay alone never shrinks the window.
+    if recent.len() > HISTORY {
+        let tail = recent.split_off(recent.len() - HISTORY);
+        recent.retain(|id| batch.contains(id));
+        recent.extend(tail);
     }
 }
 
@@ -1067,6 +1080,63 @@ mod tests {
         .unwrap();
         n.completion_id = Some("new-run".into());
         assert!(deliver(&root, &[n], &[]).unwrap().is_some());
+    }
+
+    #[test]
+    fn wide_worker_batch_survives_reopen_without_an_extra_wakeup() {
+        use crate::chat;
+        let home = chat::tests::temp_home();
+        let root = home.join("wide-worker-replay");
+        std::fs::create_dir_all(root.join(".pons")).unwrap();
+        std::fs::write(root.join(".pons/config.toml"), "").unwrap();
+        let root = pons_platform::paths::canonicalize(&root).unwrap();
+        chat::open(&root, None).unwrap();
+        let worker = |i: usize| {
+            let mut n = note(NotifyKind::AgentFinished, "x");
+            n.repo = root.to_string_lossy().into_owned();
+            n.completion_id = Some(format!("run-{i}"));
+            n.title = format!("result {i}");
+            n
+        };
+        let mut batch: Vec<_> = (0..320).map(worker).collect();
+        batch.push(worker(0));
+        let sent = deliver(&root, &batch, &[]).unwrap().unwrap();
+        assert_eq!(sent.status.queue[0].text.matches("result ").count(), 320);
+        chat::open(&root, None).unwrap();
+        // A crash after queueing but before clearing the private outbox
+        // can replay the whole batch, possibly in a different order.
+        batch.reverse();
+        let repeated = deliver(&root, &batch, &[]).unwrap();
+        let duplicates = repeated.map_or(0, |sent| {
+            sent.status
+                .queue
+                .last()
+                .unwrap()
+                .text
+                .matches("result ")
+                .count()
+        });
+        assert_eq!(duplicates, 0);
+        assert!(deliver(&root, &batch[..80], &[]).unwrap().is_none());
+        let mut unknown = worker(1);
+        unknown.completion_id = None;
+        unknown.title = "unknown".into();
+        batch.push(worker(320));
+        let identified = batch.len();
+        batch.push(unknown);
+        let next = deliver(&root, &batch, &["urgent".into()]).unwrap().unwrap();
+        assert_eq!(next.status.queue.len(), 2);
+        let text = &next.status.queue[1].text;
+        assert_eq!(text.matches("result ").count(), 1);
+        assert!(text.contains("result 320") && text.contains("unknown") && text.contains("Urgent"));
+        assert!(deliver(&root, &batch[..identified], &[]).unwrap().is_none());
+        deliver(&root, &[worker(321)], &[]).unwrap().unwrap();
+        assert_eq!(
+            chat::read_state(&chat_dir(&root), &root)
+                .recent_completions
+                .len(),
+            256
+        );
     }
 
     #[test]

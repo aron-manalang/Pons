@@ -2535,7 +2535,10 @@ lane and run in the same state write as the queued event or paused notice.
 Replaying a retained completion skips only that result. Other runs, alerts
 and notifications without local run identity remain eligible for delivery.
 Existing legacy watches keep their own 256 receipts for local worker
-results. Delivery rechecks the session and watch membership in the queue
+results. Both retain any additional identities from the latest delivery
+until a new worker result arrives. This lets a project replay a large
+pending batch after restart without queuing its first results again.
+A replay alone never shortens the receipt window. Delivery rechecks the session and watch membership in the queue
 write. Remote notifications carry no run identity and remain eligible.
 While eligible project workers run, the daemon records up to 17 opaque
 launch identities and the observation window in a private
