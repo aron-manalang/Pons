@@ -1285,7 +1285,7 @@ pub fn deliver(events: &[WatchEvent]) -> Result<Option<(PathBuf, ChatSent)>, Str
         })
         .filter(|e| e.kind == "chat_reply" || !watching(&state, &e.repo).is_empty())
         .collect();
-    if events.is_empty() || super::events::chain_paused(&root)? {
+    if events.is_empty() {
         return Ok(None);
     }
     let name = |repo: &str| {
@@ -1312,17 +1312,22 @@ pub fn deliver(events: &[WatchEvent]) -> Result<Option<(PathBuf, ChatSent)>, Str
         let state = &mut chat.state;
         batch.retain(|(e, path, _)| {
             e.session == state.session_number()
+                && e.completion_key
+                    .as_ref()
+                    .is_none_or(|key| !state.recent_completions.contains(key))
                 && (e.kind == "chat_reply"
                     || state
                         .watches
                         .iter()
                         .any(|w| w.repos.iter().any(|r| r.path == *path)))
         });
-        super::events::filter_replays(state, &mut batch, |(e, _, _)| e.completion_key.clone());
-        if batch.is_empty() {
+        if batch.is_empty() || super::events::chain_paused(&root, chat) {
             return Ok(None);
         }
-        let options = watch_message(state, &batch);
+        super::events::filter_replays(&mut chat.state, &mut batch, |(e, _, _)| {
+            e.completion_key.clone()
+        });
+        let options = watch_message(&chat.state, &batch);
         let from = super::events::EVENT_SENDER;
         super::selection::select(chat, &root, &options, from)?;
         super::send_in(chat, &options, from, Vec::new()).map(Some)

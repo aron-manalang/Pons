@@ -472,9 +472,7 @@ pub fn poll(root: &Path) -> Result<Polled, String> {
             ..Default::default()
         });
     }
-    let wake = super::events::wanted(root)
-        && !super::events::chain_paused(root)?
-        && !crate::exit::suppresses_events(root);
+    let wake = super::events::wanted(root) && !crate::exit::suppresses_events(root);
     deliver(root, &settings, state.session_number(), wake, |state| {
         collect(state, &settings, now_ms())
     })
@@ -609,6 +607,10 @@ fn deliver(
         chat.state
             .progress_steps
             .retain(|lane, _| progress.iter().any(|p| p.lane.as_ref() == Some(lane)));
+        let wake = wake
+            && settings.notify != ProgressNotify::Off
+            && notices.iter().any(|(stall, _)| *stall)
+            && !super::events::chain_paused(root, chat);
         let mut stalled = Vec::new();
         for (stall, text) in notices {
             if settings.notify == ProgressNotify::Off {

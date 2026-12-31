@@ -5303,8 +5303,10 @@ way CI results wake an agent.
 - **No loops.** Because the chat's own effects are filtered, a turn started by
   events can't wake the chat with events it caused. As a backstop, after 20
   event messages in a row with no message from a person
-  (`PONS_CHAT_EVENT_CHAIN`), events are dropped and one `notice` says so,
-  until someone writes to the chat.
+  (`PONS_CHAT_EVENT_CHAIN`), wakeups pause until someone writes to the chat.
+  Concurrent batches check the limit under the same chat lock as queueing.
+  One notice announces the pause. Project results and stalls remain readable
+  as notices. Existing legacy watches skip delivery during the pause.
 
 **Failure alerts** (#244; why it's shaped this way:
 `docs/design/turn-failure-alerts.md`). A command that fails inside a watched

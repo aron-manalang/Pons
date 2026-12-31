@@ -361,7 +361,11 @@ for line in sys.stdin:
             continue
         if case == 'quiet':
             prompt = p['input'][0]['text']
-            if '[Pons event] Checks failed' in prompt:
+            if '[Pons event] 3 things happened:' in prompt:
+                assert prompt.count('Agent finished in build') == 1
+                assert 'Fixer failed in web' in prompt and 'Approval needed for signing' in prompt
+                finish('The web fix failed. Signing needs approval.')
+            elif '[Pons event] Checks failed' in prompt:
                 finish('  Review the failure.')
             else:
                 assert '[Pons event] Landed docs' in prompt

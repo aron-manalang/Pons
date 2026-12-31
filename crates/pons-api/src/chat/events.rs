@@ -589,7 +589,6 @@ pub fn deliver(
     if events.is_empty() && alerts.is_empty() {
         return Ok(None);
     }
-    let paused = chain_paused(root)?;
     let (sent, _) = update(root, |chat| {
         // Keep replay detection and the transcript/queue write under one lock.
         // Workers can reuse a lane, title and exit code across distinct runs.
@@ -597,7 +596,7 @@ pub fn deliver(
         if events.is_empty() && alerts.is_empty() {
             return Ok(None);
         }
-        if paused {
+        if chain_paused(root, chat) {
             chat.push(
                 None,
                 None,
@@ -643,7 +642,9 @@ pub fn deliver(
 
 /// Whether too many event messages came in a row (no message from a person
 /// in between): then wakeups are suspended, with one notice.
-pub(crate) fn chain_paused(root: &Path) -> Result<bool, String> {
+/// Check after replay filtering inside the delivery update. Concurrent
+/// batches must not each spend the same last wakeup.
+pub(super) fn chain_paused(root: &Path, chat: &mut super::Chat) -> bool {
     let entries = tail_entries(root);
     let since_person = entries
         .iter()
@@ -662,23 +663,15 @@ pub(crate) fn chain_paused(root: &Path) -> Result<bool, String> {
             |e| matches!(&e.entry, ChatEntryKind::Notice { text } if text.starts_with(PAUSED)),
         );
         if !noticed {
-            update(root, |chat| {
-                chat.push(
-                    None,
-                    None,
-                    ChatEntryKind::Notice {
-                        text: format!(
-                            "{PAUSED}: {chain} event messages in a row without a message from a person. \
-Send the chat a message to resume."
-                        ),
-                    },
-                );
-                Ok(())
-            })?;
+            let text = format!(
+                "{PAUSED}: {chain} event messages in a row without a message from a person. \
+                 Send the chat a message to resume."
+            );
+            chat.push(None, None, ChatEntryKind::Notice { text });
         }
-        return Ok(true);
+        return true;
     }
-    Ok(false)
+    false
 }
 
 #[cfg(test)]
@@ -848,6 +841,80 @@ mod tests {
             render(&[a, b], &[]),
             "2 things happened:\n- agent_finished x: claude finished\n- landed y"
         );
+    }
+
+    #[test]
+    fn concurrent_batches_share_the_last_wakeup_and_replays_are_silent() {
+        use crate::chat;
+        let home = chat::tests::temp_home();
+        let root = home.join("last-wakeup");
+        std::fs::create_dir_all(root.join(".pons")).unwrap();
+        std::fs::write(root.join(".pons/config.toml"), "").unwrap();
+        let root = pons_platform::paths::canonicalize(&root).unwrap();
+        chat::open(&root, None).unwrap();
+        let mut n = note(NotifyKind::AgentFinished, "fix");
+        n.repo = root.to_string_lossy().into_owned();
+        for i in 1..MAX_EVENT_CHAIN {
+            n.completion_id = Some(format!("run-{i}"));
+            assert!(
+                deliver(&root, std::slice::from_ref(&n), &[])
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        let gate = std::sync::Barrier::new(8);
+        let queued = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..8)
+                .map(|i| {
+                    let mut worker = n.clone();
+                    worker.completion_id = Some(format!("worker-{i}"));
+                    let (root, gate) = (&root, &gate);
+                    scope.spawn(move || {
+                        gate.wait();
+                        deliver(root, &[worker], &[]).unwrap().is_some()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap())
+                .filter(|&ok| ok)
+                .count()
+        });
+        assert_eq!(queued, 1);
+        let entries = tail_entries(&root);
+        let notices = entries
+            .iter()
+            .filter_map(|e| match &e.entry {
+                ChatEntryKind::Notice { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(notices.iter().filter(|s| s.starts_with(PAUSED)).count(), 1);
+        assert_eq!(
+            notices
+                .iter()
+                .filter(|s| s.starts_with("Pons event while"))
+                .count(),
+            7
+        );
+        assert!(
+            deliver(&root, std::slice::from_ref(&n), &[])
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(tail_entries(&root).len(), entries.len());
+        chat::send(
+            &root,
+            &ChatSendOptions {
+                text: "Resume".into(),
+                from: Some("human:owner".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        n.completion_id = Some("new-run".into());
+        assert!(deliver(&root, &[n], &[]).unwrap().is_some());
     }
 
     #[test]

@@ -17,6 +17,11 @@ for line in sys.stdin:
         with (home / 'rpc.jsonl').open('a') as log:
             print(json.dumps(row), file=log)
         text = 'I recommend the Mac Mini.' if 'where should' in prompt else 'Noted.'
+    elif '[Pons event] 3 things happened:' in line:
+        prompt = row['message']['content']
+        assert prompt.count('Agent finished in build') == 1
+        assert 'Fixer failed in web' in prompt and 'Approval needed for signing' in prompt
+        text = 'The web fix failed. Signing needs approval.'
     elif '[Pons event] Checks failed' in line:
         text = '  Review the failure.'
     else:
@@ -359,6 +364,65 @@ fn driver() {
         })
         .collect();
     assert_eq!(replies, ["  Review the failure."], "{:?}", reopened.entries);
+
+    // A single mixed batch must reach the runner intact. Replaying the
+    // identified results after reopening must not start a second turn.
+    use pons_core::notify::{Notification, NotifyKind};
+    let worker = Notification {
+        repo: root.to_string_lossy().into_owned(),
+        repo_name: "repo".into(),
+        lane: Some("build".into()),
+        completion_id: Some("build-1".into()),
+        kind: NotifyKind::AgentFinished,
+        title: "Agent finished in build".into(),
+        body: "claude finished".into(),
+    };
+    let failed = Notification {
+        lane: Some("web".into()),
+        completion_id: Some("web-1".into()),
+        title: "Fixer failed in web".into(),
+        body: "codex exited with 2".into(),
+        ..worker.clone()
+    };
+    let approval = Notification {
+        lane: Some("signing".into()),
+        completion_id: None,
+        kind: NotifyKind::ApprovalNeeded,
+        title: "Approval needed for signing".into(),
+        body: String::new(),
+        ..worker.clone()
+    };
+    let sent = events::deliver(
+        root,
+        &[worker.clone(), worker.clone(), failed.clone(), approval],
+        &[],
+    )
+    .unwrap()
+    .unwrap();
+    drain(root, &|_| {}).unwrap();
+    let log = open(root, None).unwrap();
+    assert!(log.status.queue.is_empty());
+    let rows = serde_json::to_value(&log.entries).unwrap();
+    let batch: Vec<_> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["seq"].as_u64().unwrap() >= sent.id)
+        .collect();
+    assert_eq!(batch.len(), 4, "{batch:?}");
+    assert_eq!(batch[0]["source"], "agent_finished,approval_needed");
+    assert_eq!(batch[1]["messages"], json!([sent.id]));
+    assert_eq!(
+        batch[2]["text"],
+        "The web fix failed. Signing needs approval."
+    );
+    assert_eq!(batch[3]["exit_code"], 0);
+    assert!(
+        events::deliver(root, &[worker, failed], &[])
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(open(root, None).unwrap().entries.len(), log.entries.len());
 }
 
 #[test]
