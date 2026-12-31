@@ -142,7 +142,11 @@ pub(super) fn cached_ci(repo: &Path, sha: &str) -> Option<(trunk::Health, i64)> 
     recent_ci(&trunk::read_state(repo), sha, trunk::now())
 }
 
-fn current(root: &Path, repo: Option<&str>, verify_checkout: bool) -> Result<Snapshot, String> {
+fn current(
+    root: &Path,
+    repo: Option<&str>,
+    verify_checkout: bool,
+) -> Result<(u64, Snapshot), String> {
     // read_state() defaults on errors, which could incorrectly erase a hold
     // or report no pending decisions. Require a complete canonical snapshot.
     let bytes = fs::read(chat_dir(root).join("chat.json")).map_err(|_| "chat unavailable")?;
@@ -162,23 +166,26 @@ fn current(root: &Path, repo: Option<&str>, verify_checkout: bool) -> Result<Sna
     let pending_ids: Vec<_> = pending.iter().map(|a| a.id).collect();
     let pending_fingerprint = (!pending.is_empty())
         .then(|| digest(&json!(["checkpoint-pending-v1", scope, pending]).to_string()));
-    Ok(Snapshot {
-        pending_approvals: pending_ids.len(),
-        pending_ids,
-        pending_fingerprint,
-        landing_receipts: state.landing_receipts,
-        landing_history_truncated: state.landing_history_truncated,
-        version: 1,
-        scope,
-        observed_ms: now_ms(),
-        target: repo.map(digest),
-        source_revision,
-        cached_ci: ci.map(|(health, _)| health),
-        ci_checked_at: ci.map(|(_, time)| time),
-        decisions_rev: state.decisions_rev,
-        decisions: state.decisions.iter().map(Choice::from).collect(),
-        held: held(root)?,
-    })
+    Ok((
+        state.session_number(),
+        Snapshot {
+            pending_approvals: pending_ids.len(),
+            pending_ids,
+            pending_fingerprint,
+            landing_receipts: state.landing_receipts,
+            landing_history_truncated: state.landing_history_truncated,
+            version: 1,
+            scope,
+            observed_ms: now_ms(),
+            target: repo.map(digest),
+            source_revision,
+            cached_ci: ci.map(|(health, _)| health),
+            ci_checked_at: ci.map(|(_, time)| time),
+            decisions_rev: state.decisions_rev,
+            decisions: state.decisions.iter().map(Choice::from).collect(),
+            held: held(root)?,
+        },
+    ))
 }
 
 fn exists(path: &Path) -> Result<bool, String> {
@@ -281,9 +288,17 @@ fn review_facts(snapshot: &Snapshot) -> Value {
     facts
 }
 
-fn review_cursor(root: &Path, snapshot: &Snapshot) -> Result<String, String> {
+// Bind the review to the same session read as its evidence. A reset or
+// handoff can preserve every saved fact while invalidating an open dialog.
+fn review_cursor(root: &Path, session: u64, snapshot: &Snapshot) -> Result<String, String> {
     Ok(digest(
-        &json!([generation(root)?, review_facts(snapshot)]).to_string(),
+        &json!([
+            "review-v2",
+            session,
+            generation(root)?,
+            review_facts(snapshot)
+        ])
+        .to_string(),
     ))
 }
 
@@ -333,7 +348,7 @@ pub(super) fn project(
     if issue.is_some() && matches!(action, Action::Release(_)) {
         return Err("hold retained: verify the connected GitHub target".into());
     }
-    let mut now = current(root, repo, issue.is_none())?;
+    let (session, mut now) = current(root, repo, issue.is_none())?;
     let prior = previous(&dir, &now)?;
     let interrupted = exists(&dir.join(PENDING))?;
     let mismatch = issue.is_some() || prior.as_ref().is_some_and(|old| {
@@ -351,7 +366,7 @@ pub(super) fn project(
     // Release clears a manual stop only. Never consume an approval, alter a
     // queue or infer that any operational prerequisite has been satisfied.
     if let Action::Release(Some(expected)) = action
-        && (!now.held || review_cursor(root, &now)? != expected)
+        && (!now.held || review_cursor(root, session, &now)? != expected)
     {
         return Err("hold changed: review the current checkpoint".into());
     }
@@ -424,7 +439,7 @@ pub(super) fn project(
         Some(digest(
             &json!([
                 "save-held-v1",
-                review_cursor(root, &now)?,
+                review_cursor(root, session, &now)?,
                 prior,
                 interrupted
             ])
@@ -475,7 +490,7 @@ pub(super) fn project(
         && let Some(old) = saved
         && review_facts(old) == review_facts(&now)
     {
-        Some(review_cursor(root, &now)?)
+        Some(review_cursor(root, session, &now)?)
     } else {
         None
     };
@@ -567,6 +582,45 @@ mod tests {
         assert_eq!(recent_ci(&report, &sha, 1001), None);
         report.checked_at = None;
         assert_eq!(recent_ci(&report, &sha, 1001), None);
+    }
+
+    #[test]
+    fn reset_preserves_hold_but_invalidates_previous_release_review() {
+        let root = conversation("review-reset");
+        let first = hold(&root, None).unwrap();
+        let cursor = first["release_cursor"].as_str().unwrap();
+        let path = chat_dir(&root).join(FILE);
+        let original = fs::read(&path).unwrap();
+        chat::reset(&root).unwrap();
+        assert!(release_reviewed(&root, None, cursor).is_err());
+        assert!(held(&root).unwrap());
+        assert_eq!(fs::read(path).unwrap(), original);
+        let fresh = read(&root, None).unwrap();
+        assert_eq!(fresh["current"]["held"], true);
+        let next = fresh["release_cursor"].as_str().unwrap();
+        assert_ne!(cursor, next);
+        assert_eq!(
+            release_reviewed(&root, None, next).unwrap()["can_resume"],
+            false
+        );
+        assert!(!held(&root).unwrap());
+    }
+
+    #[test]
+    fn handoff_invalidates_previous_checkpoint_save_review() {
+        let root = conversation("review-handoff");
+        hold(&root, None).unwrap();
+        let pending = chat_dir(&root).join(PENDING);
+        fs::write(&pending, b"partial").unwrap();
+        let first = read(&root, None).unwrap();
+        let save = |token| project(&root, None, None, Action::ObserveReviewed(token));
+        chat::update(&root, |chat| chat::archive_session(chat, "handoff", None)).unwrap();
+        assert!(save(first["observe_cursor"].as_str().unwrap()).is_err());
+        assert_eq!(fs::read(&pending).unwrap(), b"partial");
+        let fresh = read(&root, None).unwrap();
+        let saved = save(fresh["observe_cursor"].as_str().unwrap()).unwrap();
+        assert!(saved["release_cursor"].is_null());
+        assert!(held(&root).unwrap());
     }
 
     #[test]

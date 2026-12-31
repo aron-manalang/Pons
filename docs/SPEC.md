@@ -3146,6 +3146,9 @@ the review even if the timestamps match. Earlier checkpoints with pending
 IDs but no fingerprint need a fresh observation. The fingerprint is
 scoped to this conversation and is never an approval receipt. Checkpoint
 responses omit it. Observation time alone can differ.
+A reset or session handoff invalidates earlier save and release cursors
+even if the evidence is identical. The hold and saved checkpoint survive.
+Read the checkpoint again to review the new session before acting.
 For held threads with changed evidence, the desktop can explicitly save
 a checkpoint using observe_reviewed in CLI and MCP. Its observe_cursor
 binds the current facts, hold generation, previous checkpoint and presence
