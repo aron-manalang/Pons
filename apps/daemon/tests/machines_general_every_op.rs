@@ -35,7 +35,7 @@ const PEER_GENERAL: &str = "agent:general-chat@opus";
 
 /// Every remote request that records who acts (`/v1/rpc` methods, then
 /// `/v1/op` names), each tried below with [`PEER_GENERAL`].
-const TRIED: [&str; 31] = [
+const TRIED: [&str; 32] = [
     "lane_new",
     "approve",
     "note",
@@ -64,6 +64,7 @@ const TRIED: [&str; 31] = [
     "chat_connector_ask",
     "chat_connector_decline",
     "general_watch",
+    "general_unwatch",
     "general_send",
     "op:task_new",
     "op:agent_send",
@@ -101,6 +102,7 @@ fn equip(m: &mut Machine) {
     m.env = [
         ("PATH", path.as_str()),
         ("FAKE_OUT", out.to_str().unwrap()),
+        ("FAKE_SLOW_SECS", "0"),
         // A queued exit stays queued until it's cancelled here.
         ("PONS_EXIT_INTERVAL_MS", "600000"),
         ("PONS_CHAT_EVENT_BATCH_MS", "200"),
@@ -747,6 +749,43 @@ async fn a_peers_general_is_never_the_owner() {
             "chat_decision_mark: {e}"
         ),
     }
+    // A peer agent cannot use the owner's authority while General is idle.
+    refused(
+        "general_watch",
+        peer(
+            GENERAL,
+            "general_watch",
+            json!({"repos":[project],"instructions":"idle","by":PEER_GENERAL}),
+        )
+        .await,
+        "active General turn",
+    );
+    refused(
+        "general_unwatch",
+        peer(
+            GENERAL,
+            "general_unwatch",
+            json!({"all":true,"by":PEER_GENERAL}),
+        )
+        .await,
+        "active General turn",
+    );
+    let gate = mini.dir.join("fake-out/hold-turn");
+    std::fs::write(&gate, "").unwrap();
+    ok(
+        &mini,
+        GENERAL,
+        "chat_send",
+        json!({"text":"SLOW check the project"}),
+    )
+    .await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while ok(&mini, GENERAL, "chat_status", Value::Null).await["running"] != true {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
     // A watch made on the owner's request, as General's.
     let watch = peer(
         GENERAL,
@@ -777,6 +816,15 @@ async fn a_peers_general_is_never_the_owner() {
         .unwrap_or_else(|| panic!("{log}"))
         .clone();
     assert_eq!(sent["from"], PEER_GENERAL, "{sent}");
+    let remaining = peer(
+        GENERAL,
+        "general_unwatch",
+        json!({"id":watch["id"], "by":PEER_GENERAL}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(remaining, json!([]));
+    std::fs::remove_file(gate).unwrap();
     // `/v1/op`: a task and a message to a lane agent, as General's.
     let task = peer_op(
         "task_new",

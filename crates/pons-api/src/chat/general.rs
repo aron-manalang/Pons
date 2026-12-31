@@ -772,10 +772,10 @@ pub struct Grant(Option<u64>);
 /// anything is sent, by any path: [`check_message`] asks it where every
 /// message to this machine's chats is queued, and ponsd before it relays one
 /// to another machine's project. A person's message always; the
-/// general chat's when a watch includes the project, or when the owner
-/// allowed this message in this session (an allowed `pons_general_send`
+/// general chat's during a live turn when a watch includes the project,
+/// or when the owner allowed this message in this session (an allowed `pons_general_send`
 /// approval for this project and text, answered in the last minutes and
-/// not used yet: it's used up here), or always allowed it this session.
+/// not used yet: it's used up here), or during a live turn with a standing grant.
 /// `from` as [`message`] returns it; `text` as the general chat wrote it.
 pub fn authorize(
     root: &Path,
@@ -793,11 +793,14 @@ pub fn authorize(
     let text = text.trim();
     let (grant, _) = update(root, |chat| {
         let state = &mut chat.state;
-        if !watching(state, &target.path).is_empty()
-            || state.always_allow.iter().any(|t| t == SEND_TOOL)
-        {
-            return Ok(Grant(None));
-        }
+        // Check standing authority under the same lock that consumes a
+        // one-message grant. A retained watch alone cannot launch work.
+        super::checkpoint::dispatch_generation(root)?;
+        let standing = !watching(state, &target.path).is_empty()
+            || state.always_allow.iter().any(|t| t == SEND_TOOL);
+        // Prefer an exact approval so a later idle request cannot reuse it
+        // after the same message went through under a standing permission.
+        let live = standing && live_turn(root, state).is_some();
         let now = now_ms();
         let since = state.session_started_at;
         let found = state.approvals.iter_mut().find(|a| {
@@ -821,6 +824,11 @@ pub fn authorize(
                 approval.used_at = Some(now);
                 Ok(Grant(Some(approval.id)))
             }
+            None if live => Ok(Grant(None)),
+            None if standing => Err(
+                "Using a watch or standing permission to send requires an active General turn."
+                    .into(),
+            ),
             None => Err(not_allowed(target)),
         }
     })?;
@@ -1323,6 +1331,7 @@ pub fn deliver(events: &[WatchEvent]) -> Result<Option<(PathBuf, ChatSent)>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::tests::during_general_turn;
 
     #[test]
     fn resolves_the_reserved_id_and_the_workspace() {
@@ -1439,7 +1448,7 @@ mod tests {
         );
 
         // A message to the repo's chat; its answer comes back once.
-        let gs = send(&ws, "wr", "status?", None).unwrap();
+        let gs = during_general_turn(&ws, || send(&ws, "wr", "status?", None).unwrap());
         assert!(gs.watched);
         let queued = crate::chat::status(&repo);
         let msg = queued.queue.iter().find(|m| m.id == gs.sent.id).unwrap();
@@ -1616,11 +1625,28 @@ mod tests {
             // A person's message isn't the general chat's.
             send(&ws, "pr", &text, Some("human:me")).unwrap();
 
-            // Watched: no asking, on every path.
+            // Idle watches require a matching approval. A live turn can use the watch.
             let w = watch(&ws, &["pr".into()], "x", Some("human:me")).unwrap();
             assert_eq!(decided("pr"), Decision::Allow, "{mode:?}");
             let watched = format!("watched {mode:?}");
+            assert!(send(&ws, "pr", &watched, general).is_err());
+            owner_allows("pr", &watched);
+            crate::chat::checkpoint::hold(&ws, None).unwrap();
+            assert!(
+                send(&ws, "pr", &watched, general)
+                    .unwrap_err()
+                    .contains("on hold")
+            );
+            crate::chat::checkpoint::release_hold(&ws, None).unwrap();
             assert!(send(&ws, "pr", &watched, general).unwrap().watched);
+            assert!(send(&ws, "pr", &watched, general).is_err());
+            during_general_turn(&ws, || {
+                assert!(send(&ws, "pr", &watched, general).unwrap().watched)
+            });
+            let exact = format!("also approved {mode:?}");
+            owner_allows("pr", &exact);
+            during_general_turn(&ws, || send(&ws, "pr", &exact, general).unwrap());
+            assert!(send(&ws, "pr", &exact, general).is_err());
             unwatch(&ws, Some(w.id), &[], false).unwrap();
             assert!(send(&ws, "pr", &watched, general).is_err(), "{mode:?}");
             crate::chat::update(&repo, |c| {
@@ -1826,12 +1852,34 @@ mod tests {
 
         // Watched: it goes without asking; unwatched again, it doesn't.
         let w = watch(&ws, &["plain".into()], "x", Some("human:me")).unwrap();
-        chat_send("agent:general-chat", "while watched").unwrap();
+        assert!(chat_send("agent:general-chat", "idle watch").is_err());
+        during_general_turn(&ws, || {
+            crate::chat::checkpoint::hold(&ws, None).unwrap();
+            assert!(
+                chat_send("agent:general-chat", "held watch")
+                    .unwrap_err()
+                    .contains("on hold")
+            );
+            crate::chat::checkpoint::release_hold(&ws, None).unwrap();
+            chat_send("agent:general-chat", "while watched").unwrap();
+        });
         unwatch(&ws, Some(w.id), &[], false).unwrap();
         assert!(chat_send("agent:general-chat", "after").is_err());
         assert!(!queued("after"));
+        update(&ws, |chat| {
+            chat.state.always_allow.push(SEND_TOOL.into());
+            Ok(())
+        })
+        .unwrap();
+        assert!(chat_send("agent:general-chat", "idle standing").is_err());
+        during_general_turn(&ws, || {
+            chat_send("agent:general-chat", "active standing").unwrap()
+        });
+        assert!(!queued("idle standing") && !queued("idle watch") && !queued("held watch"));
+        assert!(queued("active standing"));
         crate::chat::update(&ws, |c| {
             c.state.queue.clear();
+            c.state.always_allow.retain(|t| t != SEND_TOOL);
             Ok(())
         })
         .unwrap();

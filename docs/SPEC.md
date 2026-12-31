@@ -8902,6 +8902,15 @@ hold. A watch or an agent name alone cannot authorize an idle runner.
 Explicit owner sends retain their existing behavior. The receiving
 daemon still checks watches and message-specific permissions.
 
+At the point of authorization, a project watch or session-wide send
+permission requires a live General turn. The host checks the turn under
+the General chat lock for local messages and before forwarding a remote
+message. An existing single-message approval can still be used once
+for its exact project and text. Consume that approval first even when
+a watch also covers the message. An operation hold blocks both paths
+without spending the approval. Human sends, event delivery and already
+authorized peer relays retain their existing routing.
+
 A runner can add or remove a legacy watch only during an active General
 turn. This includes stopping by ID, by project or all at once. An idle
 runner cannot remove a watch left running across daemon restart. Stopping

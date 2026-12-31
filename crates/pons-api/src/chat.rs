@@ -4621,6 +4621,22 @@ warning: something on stderr
         turn
     }
 
+    pub(super) fn during_general_turn<T>(root: &Path, action: impl FnOnce() -> T) -> T {
+        let turn = fake_running_turn(root, ChatBackend::Claude);
+        let (previous, _) = update(root, |chat| {
+            Ok(chat.state.session_id.replace(turn.session_id))
+        })
+        .unwrap();
+        let result = action();
+        update(root, |chat| {
+            chat.state.running = None;
+            chat.state.session_id = previous;
+            Ok(())
+        })
+        .unwrap();
+        result
+    }
+
     fn handoff_message(from: &str) -> ChatSendOptions {
         ChatSendOptions {
             text: "Write a handoff and end this session".into(),
@@ -4793,7 +4809,9 @@ warning: something on stderr
             Some("human:owner"),
         )
         .unwrap();
-        let sent = general::send(&general, "handoff-project", "hand off", None).unwrap();
+        let sent = during_general_turn(&general, || {
+            general::send(&general, "handoff-project", "hand off", None).unwrap()
+        });
         let turn = fake_running_turn(&repo, ChatBackend::Claude);
         handoff_end(&repo).unwrap();
         fake_finish(&repo, &turn, None);

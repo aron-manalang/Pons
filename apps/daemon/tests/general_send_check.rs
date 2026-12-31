@@ -52,6 +52,8 @@ async fn ponsd(
         .env("PONS_HOME", home)
         .env("PATH", path)
         .env("FAKE_OUT", out)
+        .env("FAKE_SLOW_SECS", "0")
+        .env("FAKE_STEP_SECS", "0.01")
         .env_remove("PONS_CHAT_LIVE")
         .env_remove("PONS_CLAUDE")
         .stderr(Stdio::piped())
@@ -257,6 +259,53 @@ async fn ponsd_checks_the_general_chats_messages_before_queueing() {
     )
     .await
     .unwrap();
+    // A retained watch cannot by itself dispatch a new project message.
+    for (repo, method, params) in [
+        (
+            project.as_str(),
+            "chat_send",
+            json!({"text":"idle ordinary","from":"agent:general-chat"}),
+        ),
+        (
+            GENERAL,
+            "general_send",
+            json!({"repo":project,"text":"idle directed","from":"agent:general-chat@x"}),
+        ),
+    ] {
+        let error = socket(&sock, repo, method, params.clone())
+            .await
+            .unwrap_err();
+        assert!(error.contains("active General turn"), "{error}");
+        let (_, body) = rpc(&addr, &ipad, repo, method, params.clone()).await;
+        assert!(
+            body["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("active General turn")),
+            "{body}"
+        );
+        assert!(!got(params["text"].as_str().unwrap()).await);
+    }
+    let gate = out.join("hold-turn");
+    std::fs::write(&gate, "").unwrap();
+    socket(
+        &sock,
+        GENERAL,
+        "chat_send",
+        json!({"text":"SLOW check the project"}),
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while socket(&sock, GENERAL, "chat_status", Value::Null)
+            .await
+            .unwrap()["running"]
+            != true
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
     socket(
         &sock,
         &project,
@@ -287,5 +336,6 @@ async fn ponsd_checks_the_general_chats_messages_before_queueing() {
         .clone();
     assert_eq!(from_rpc["from"], "agent:general-chat", "{from_rpc}");
 
+    std::fs::remove_file(gate).unwrap();
     daemon.kill().await.unwrap();
 }

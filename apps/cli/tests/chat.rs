@@ -2351,6 +2351,8 @@ fn general_watches_and_messages_to_repo_chats() {
     assert_eq!(general["watches"][0]["instructions"], "land what's green");
 
     // A message to the repo's chat, as the general chat would send it.
+    start_general_turn(&env);
+    env.wait_until("General provider to start", |_| env.processes() == 1);
     let sent = env.json(&[
         "general",
         "send",
@@ -2359,6 +2361,7 @@ fn general_watches_and_messages_to_repo_chats() {
         "--actor",
         "agent:general-chat@x",
     ]);
+    finish_general_turn(&env);
     assert_eq!(sent["watched"], true);
     let id = sent["id"].as_u64().unwrap();
     env.wait_until("the repo chat to answer", |s| {
@@ -2375,7 +2378,7 @@ fn general_watches_and_messages_to_repo_chats() {
     );
 
     // Repo chats and agents can't direct other chats.
-    let settings: Value = serde_json::from_str(&env.arg_after(0, "--settings").unwrap()).unwrap();
+    let settings: Value = serde_json::from_str(&env.arg_after(1, "--settings").unwrap()).unwrap();
     assert!(
         settings["permissions"]["deny"]
             .as_array()

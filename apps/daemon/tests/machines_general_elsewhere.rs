@@ -474,6 +474,21 @@ async fn general_directs_a_project_on_another_machine() {
     assert_eq!(w["repos"][0]["machine"], "macbook", "{w}");
     let overview = there(&mini, GENERAL, "general_machines", Value::Null).await;
     assert_eq!(book_in_overview(&overview)["repos"][0]["watched"], true);
+    let denied = try_there(
+        &mini,
+        GENERAL,
+        "general_send",
+        json!({"repo":reference,"text":"idle watch","from":"agent:general-chat"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(denied.contains("active General turn"), "{denied}");
+    assert!(
+        !there(&book, &project, "chat_log", json!({"limit":50}))
+            .await
+            .to_string()
+            .contains("idle watch")
+    );
     // The mini follows the MacBook's events from the next look.
     tokio::time::sleep(Duration::from_millis(1500)).await;
     let ask = json!({"category": "tool", "tool": "Bash", "input": {"command": "npm i"},
