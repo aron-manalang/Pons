@@ -200,6 +200,9 @@ pub struct RunningTurn {
 pub struct ChatState {
     #[serde(default)]
     pub(crate) focus: context::Focus,
+    /// Absent in older chats until the first wakeup check or owner message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    event_chain: Option<events::EventChain>,
     /// Run receipts persisted with the completion message or pause notice.
     #[serde(default, skip_serializing_if = "std::collections::VecDeque::is_empty")]
     pub(crate) recent_completions: std::collections::VecDeque<String>,
@@ -923,6 +926,11 @@ impl shell::Entries for Chat {
 
 impl Chat {
     fn push(&mut self, turn: Option<u64>, line: Option<u64>, entry: ChatEntryKind) -> u64 {
+        if matches!(entry, ChatEntryKind::User { .. }) {
+            self.state.event_chain = Some(Default::default());
+        } else if let Some(chain) = &mut self.state.event_chain {
+            chain.observe(&entry);
+        }
         self.state.last_seq += 1;
         self.state.focus.observe(self.state.last_seq, turn, &entry);
         self.new.push(ChatEntry {
@@ -2008,6 +2016,7 @@ fn archive_session(
     }
     state.always_allow.clear();
     state.session = session.id + 1;
+    state.event_chain = Some(Default::default());
     state.session_started_at = now_ms();
     state.session_id = None;
     state.session_started = false;

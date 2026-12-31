@@ -5305,6 +5305,11 @@ way CI results wake an agent.
   event messages in a row with no message from a person
   (`PONS_CHAT_EVENT_CHAIN`), wakeups pause until someone writes to the chat.
   Concurrent batches check the limit under the same chat lock as queueing.
+  Chat state records the count and whether a pause notice was issued.
+  A person writing or a new session clears both. Routine task progress
+  does not count. An older chat initializes from the previous 1 MiB
+  transcript window on its first check. Later checks use the saved count
+  even when long output has pushed earlier events outside that window.
   One notice announces the pause. Project results and stalls remain readable
   as notices. Existing legacy watches skip delivery during the pause.
 

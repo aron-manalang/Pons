@@ -180,17 +180,21 @@ pub fn wanted(root: &Path) -> bool {
 
 /// The last part of the transcript (whole lines only).
 fn tail_entries(root: &Path) -> Vec<ChatEntry> {
+    read_tail(root).unwrap_or_default()
+}
+
+fn read_tail(root: &Path) -> std::io::Result<Vec<ChatEntry>> {
     use std::io::{Read, Seek, SeekFrom};
     let path = chat_dir(root).join("transcript.jsonl");
-    let Ok(mut file) = std::fs::File::open(&path) else {
-        return Vec::new();
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
     };
-    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    let start = len.saturating_sub(TAIL_BYTES);
+    let start = file.metadata()?.len().saturating_sub(TAIL_BYTES);
     let mut raw = Vec::new();
-    if file.seek(SeekFrom::Start(start)).is_err() || file.read_to_end(&mut raw).is_err() {
-        return Vec::new();
-    }
+    file.seek(SeekFrom::Start(start))?;
+    file.read_to_end(&mut raw)?;
     let text = String::from_utf8_lossy(&raw);
     let mut text: &str = &text;
     if start > 0 {
@@ -200,10 +204,10 @@ fn tail_entries(root: &Path) -> Vec<ChatEntry> {
         Some(i) => &text[..=i],
         None => "",
     };
-    complete
+    Ok(complete
         .lines()
         .filter_map(|l| serde_json::from_str(l).ok())
-        .collect()
+        .collect())
 }
 
 /// The kinds of event a chat tool call can cause, and the lanes it acts on
@@ -640,28 +644,49 @@ pub fn deliver(
     }))
 }
 
+/// Recorded with the chat state, including entries awaiting transcript repair.
+/// A long tool result or notice must not move the pause out of view.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(super) struct EventChain {
+    count: usize,
+    noticed: bool,
+}
+
+impl EventChain {
+    pub(super) fn observe(&mut self, entry: &ChatEntryKind) {
+        match entry {
+            ChatEntryKind::User { .. } => *self = Self::default(),
+            ChatEntryKind::Event { source, .. } if source != TASK_PROGRESS => {
+                self.count = self.count.saturating_add(1);
+            }
+            ChatEntryKind::Notice { text } if text.starts_with(PAUSED) => self.noticed = true,
+            _ => {}
+        }
+    }
+}
+
 /// Whether too many event messages came in a row (no message from a person
 /// in between): then wakeups are suspended, with one notice.
 /// Check after replay filtering inside the delivery update. Concurrent
 /// batches must not each spend the same last wakeup.
 pub(super) fn chain_paused(root: &Path, chat: &mut super::Chat) -> bool {
-    let entries = tail_entries(root);
-    let since_person = entries
-        .iter()
-        .rposition(|e| matches!(e.entry, ChatEntryKind::User { .. }))
-        .map(|i| &entries[i + 1..])
-        .unwrap_or(&entries[..]);
-    let chain = since_person
-        .iter()
-        .filter(
-            |e| matches!(&e.entry, ChatEntryKind::Event { source,.. } if source != TASK_PROGRESS),
-        )
-        .count();
-    let limit = max_chain();
-    if chain >= limit {
-        let noticed = since_person.iter().any(
-            |e| matches!(&e.entry, ChatEntryKind::Notice { text } if text.starts_with(PAUSED)),
-        );
+    if chat.state.event_chain.is_none() {
+        // Seed old chats from the same bounded history as previous versions.
+        // Retry transient read failures instead of persisting an empty count.
+        let Ok(entries) = read_tail(root) else {
+            return false;
+        };
+        let mut chain = EventChain::default();
+        for entry in entries.iter().chain(&chat.new) {
+            chain.observe(&entry.entry);
+        }
+        chat.state.event_chain = Some(chain);
+    }
+    let EventChain {
+        count: chain,
+        noticed,
+    } = *chat.state.event_chain.as_ref().unwrap();
+    if chain >= max_chain() {
         if !noticed {
             let text = format!(
                 "{PAUSED}: {chain} event messages in a row without a message from a person. \
@@ -841,6 +866,116 @@ mod tests {
             render(&[a, b], &[]),
             "2 things happened:\n- agent_finished x: claude finished\n- landed y"
         );
+    }
+
+    #[test]
+    fn legacy_chain_counts_only_events_after_the_last_person() {
+        use crate::chat;
+        let home = chat::tests::temp_home();
+        let root = home.join("upgrade-wakeup");
+        let dir = chat_dir(&root);
+        std::fs::create_dir_all(&dir).unwrap();
+        let event = |source: &str| ChatEntryKind::Event {
+            source: source.into(),
+            text: "update".into(),
+        };
+        let entries = [
+            entry(1, 0, event("landed")),
+            entry(
+                2,
+                0,
+                ChatEntryKind::Notice {
+                    text: PAUSED.into(),
+                },
+            ),
+            entry(
+                3,
+                0,
+                ChatEntryKind::User {
+                    from: "human:owner".into(),
+                    text: "resume".into(),
+                    attachments: vec![],
+                    via: None,
+                },
+            ),
+            entry(4, 0, event(TASK_PROGRESS)),
+            entry(5, 0, event("agent_finished")),
+        ];
+        chat::append_entries(&dir, &entries).unwrap();
+        update(&root, |chat| {
+            chat.state.last_seq = 5;
+            assert!(chat.state.event_chain.is_none());
+            chat.push(None, None, event("approval_needed"));
+            assert!(!chain_paused(&root, chat));
+            Ok(())
+        })
+        .unwrap();
+        let chain = chat::read_state(&dir, &root).event_chain.unwrap();
+        assert_eq!(chain.count, 2);
+        assert!(!chain.noticed);
+    }
+
+    #[test]
+    fn wakeup_limit_survives_a_large_transcript_and_reopen() {
+        use crate::chat;
+        let home = chat::tests::temp_home();
+        let root = home.join("large-wakeup");
+        std::fs::create_dir_all(root.join(".pons")).unwrap();
+        std::fs::write(root.join(".pons/config.toml"), "").unwrap();
+        let root = pons_platform::paths::canonicalize(&root).unwrap();
+        let check = || {
+            update(&root, |chat| Ok(chain_paused(&root, chat)))
+                .unwrap()
+                .0
+        };
+        assert!(!check());
+        update(&root, |chat| {
+            for _ in 0..MAX_EVENT_CHAIN {
+                chat.push(
+                    None,
+                    None,
+                    ChatEntryKind::Event {
+                        source: "landed".into(),
+                        text: "Landed docs".into(),
+                    },
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(check());
+        // Enough activity to move every event and the pause notice beyond
+        // the legacy transcript tail. None of it comes from the owner.
+        update(&root, |chat| {
+            for _ in 0..1200 {
+                chat.push(
+                    None,
+                    None,
+                    ChatEntryKind::Notice {
+                        text: "x".repeat(1024),
+                    },
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+        chat::open(&root, Some(5)).unwrap();
+        let start = std::time::Instant::now();
+        let paused = (0..12).filter(|_| check()).count();
+        eprintln!("twelve wakeup checks us {}", start.elapsed().as_micros());
+        assert_eq!(paused, 12);
+        let entries = chat::read_entries(&chat_dir(&root));
+        assert_eq!(
+            entries
+                .iter()
+                .filter(
+                    |e| matches!(&e.entry, ChatEntryKind::Notice{text} if text.starts_with(PAUSED))
+                )
+                .count(),
+            1
+        );
+        chat::reset(&root).unwrap();
+        assert!(!check());
     }
 
     #[test]
