@@ -238,7 +238,8 @@ def exercise(home, mcp, client, replay, observe, restart):
     resolve = dict(op="resolve_decision", thread_id=d, id=card["id"],
                    receipt=card["thread_decision"]["receipt"], reply=dict(kind="dismiss"))
     assert client(dict(resolve, thread_id=c)).get("error")
-    clarify = dict(resolve, reply=dict(kind="clarify", question="Why?", request_id="why"))
+    clarify = dict(resolve, reply=dict(kind="clarify", question="What happens if I pick the second option?",
+                                       request_id="second"))
     for _ in range(2):
         assert client(clarify)["result"]["decision"]["state"] == "open"
     assert log(d)["status"]["decisions"] == [card]
@@ -252,6 +253,25 @@ def exercise(home, mcp, client, replay, observe, restart):
         restart()
         assert log(d)["status"]["decisions"] == [card]
         assert log(linked)["status"]["decisions"] == [second]
+    # A reconnect and a replay must retain the same discussion without
+    # importing the choice into another thread with the same decision ID.
+    undo = dict(resolve, reply=dict(kind="clarify", question="Can I undo that?", request_id="undo"))
+    assert client(dict(undo, thread_id=linked)).get("error")
+    for op in (clarify, undo, undo):
+        assert client(op)["result"]["decision"]["state"] == "open"
+
+    def notices(t, prefix):
+        return [e["text"] for e in log(t)["entries"]
+                if e["kind"] == "notice" and e["text"].startswith(f"Decision {card['id']} · {prefix}:")]
+
+    assert len(notices(d, "You asked")) == 2
+    initial, followup = notices(d, "Explanation")
+    for explanation in (initial, followup):
+        assert "Option 2" in explanation and "90 days" in explanation
+        assert "Extends investigations." in explanation and "still open" in explanation
+    assert "undo" in followup
+    assert not notices(linked, "You asked") and not notices(linked, "Explanation")
+    assert log(d)["status"]["decisions"] == [card]
     # Exercise both directions while both cards are still open.
     assert client(dict(resolve, thread_id=linked)).get("error")
     assert client(dict(resolve, receipt=second["thread_decision"]["receipt"])).get("error")
