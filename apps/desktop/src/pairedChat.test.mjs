@@ -208,3 +208,22 @@ test("peer return hints wake only the selected chat and never move the transcrip
   read(3);
   assert.equal(hint(3),false);
 });
+
+test("bursts and delayed peer hints leave paged reads contiguous and the display bounded", () => {
+  const feed = peerWindow("mini", path, row.thread_id);
+  const hint = seq => feed.wake({machine:"mini", event:{type:"worker_return", thread_id:row.thread_id, seq}});
+  for (let end = 64; end <= 1024; end += 64) {
+    assert.equal(hint(end), true);
+    for (let seq = end; seq > end - 64; --seq) assert.equal(hint(seq), false);
+    for (let start = end - 63; start <= end; start += 16) {
+      assert.equal(feed.operation().since ?? 0, start - 1);
+      const entries = Array.from({length:16}, (_, i) => ({kind:"assistant", seq:start+i, text:"ok"}));
+      const page = feed.append({thread:row, log:{entries, status:{last_seq:end}}});
+      assert.equal(feed.behind(), start + 15 < end);
+      assert.equal(hint(end), false);
+      assert.equal(page.messages.length, Math.min(start + 15, 200));
+      assert.equal(page.messages.at(-1).seq, start + 15);
+    }
+  }
+  assert.equal(feed.cursor(), 1024);
+});

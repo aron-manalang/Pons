@@ -2740,6 +2740,26 @@ async fn run_op(name: &str, value: Value) -> Result<Result<Value, String>, HttpR
     })
 }
 
+// Check both roles against one snapshot. A policy replacement between
+// two independent reads must never combine grants from different versions.
+fn allows_worker_hint(
+    permissions: &pons_core::permissions::Permissions,
+    caller: &Caller,
+    repo: &Path,
+) -> bool {
+    caller.token.is_peer()
+        && [None, Some(repo)].into_iter().all(|root| {
+            permissions
+                .decide(
+                    &caller.principal,
+                    Some(caller.token.scope),
+                    root,
+                    Action::Settings,
+                )
+                .allowed
+        })
+}
+
 // Only owner peers with the same global and project permissions as
 // chat_threads may receive a cursor. A lost hint falls back to polling.
 async fn worker_hint(
@@ -2759,9 +2779,9 @@ async fn worker_hint(
         let device = caller.clone();
         let allowed = tokio::task::spawn_blocking(move || {
             let repo = Path::new(&hint.repo);
-            authorize(&device, None, Action::Settings).is_ok()
-                && registered(repo).is_ok_and(|path| path == repo)
-                && authorize(&device, Some(repo), Action::Settings).is_ok()
+            registered(repo).is_ok_and(|path| path == repo)
+                && pons_core::permissions::read_permissions()
+                    .is_ok_and(|permissions| allows_worker_hint(&permissions, &device, repo))
         })
         .await
         .unwrap_or(false);
@@ -2818,6 +2838,47 @@ fn events_stream(peer: Option<(Caller, Result<crate::peers::Source, String>)>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_hints_require_simultaneous_global_and_project_owner_grants() {
+        use pons_core::permissions::{Permissions, Role};
+        use pons_core::remote::{PURPOSE_PEER, Scope};
+        let principal = Principal::Token("laptop".into());
+        let mut caller = Caller {
+            principal: principal.clone(),
+            token: TokenRecord {
+                id: "device-id".into(),
+                name: "laptop".into(),
+                scope: Scope::Admin,
+                hash: String::new(),
+                created_at: 0,
+                purpose: Some(PURPOSE_PEER.into()),
+                node: Some("nBook".into()),
+            },
+        };
+        let repo = Path::new("/Atlas");
+        let mut policy = Permissions::default();
+        for global in Role::ALL {
+            policy.users.insert(principal.clone(), global);
+            for project in Role::ALL {
+                policy
+                    .repo
+                    .entry("/Atlas".into())
+                    .or_default()
+                    .insert(principal.clone(), project);
+                for scope in [Scope::Read, Scope::Write, Scope::Admin] {
+                    caller.token.scope = scope;
+                    assert_eq!(
+                        allows_worker_hint(&policy, &caller, repo),
+                        global == Role::Owner && project == Role::Owner && scope == Scope::Admin,
+                        "{global:?} {project:?} {scope:?}"
+                    );
+                }
+            }
+        }
+        caller.token.purpose = None;
+        assert!(!allows_worker_hint(&policy, &caller, repo));
+    }
 
     #[tokio::test]
     async fn non_peer_streams_never_consume_private_worker_hints() {

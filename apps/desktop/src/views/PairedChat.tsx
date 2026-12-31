@@ -139,7 +139,7 @@ export function PairedChat({ target, name, project, close, online }: {
     {selected ? <>
       <button className="btn ghost small" onClick={() => { select(undefined); update(undefined); show(undefined); fail(""); }}>Back to chats</button>
       <h3>{!unavailable && current?.title}</h3>
-      {!unavailable && current && <PeerWorkers key={JSON.stringify([machine, path, selected])}
+      {current && <PeerWorkers paused={unavailable} key={JSON.stringify([machine, path, selected])}
         machine={machine} path={path} thread={selected} resultSeq={resultSeq} />}
       {!unavailable && messages?.map(m => {
         if (m.kind === "notice") {
@@ -175,7 +175,8 @@ export function PairedChat({ target, name, project, close, online }: {
   </dialog>;
 }
 
-function PeerWorkers({ machine, path, thread, resultSeq }: {
+function PeerWorkers({ machine, path, thread, resultSeq, paused }: {
+  paused: boolean;
   machine: string; path: string; thread: string; resultSeq: number;
 }) {
   const [request, refresh] = useState(0);
@@ -184,6 +185,8 @@ function PeerWorkers({ machine, path, thread, resultSeq }: {
     view?: { data: Awaited<ReturnType<typeof peerWorkers>>; time: string };
   }>();
   useEffect(() => {
+    // Keep the user’s request across reconnects, never the old response.
+    if (paused) { setReply(undefined); return; }
     if (!request) return;
     let cancelled = false;
     const check = async () => {
@@ -197,7 +200,9 @@ function PeerWorkers({ machine, path, thread, resultSeq }: {
     };
     void check();
     return () => { cancelled = true; };
-  }, [machine, path, thread, resultSeq, request]);
+  }, [machine, path, thread, resultSeq, request, paused]);
+
+  if (paused) return null;
 
   const current = reply?.request === request && reply.resultSeq === resultSeq ? reply : undefined;
   const busy = request > 0 && !current;
