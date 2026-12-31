@@ -1369,6 +1369,14 @@ capture and frame recheck. Navigation events invalidate the document even
 if the URL returns to its original value. A lost connection or mismatched
 reply ends the driver. Consent is checked before dispatch and again before
 returning content, without holding the owner lock during browser I/O.
+A host can wait up to ten seconds for a literal substring of one projected
+static text item. Queries must contain non-whitespace and fit in 256 bytes.
+The wait returns only a match flag. Each poll repeats the approved read
+against the first document and shares one deadline. Polls sleep at least
+100 ms between reads without holding the consent lock. Takeover, changed
+consent or a different document stops the wait. Hidden field values and
+control roles cannot satisfy a query.
+
 Only the test harness can inject a synthetic page. The driver exposes no
 navigation, arbitrary CDP commands, profile selection or agent tools.
 

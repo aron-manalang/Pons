@@ -15,7 +15,7 @@ const PAGE: &str = r#"<main><h1>Orders</h1><p>Ready</p>
 
 // Only the test harness can inject a page. Fulfill the document entirely
 // from memory with external DNS resolution disabled.
-fn fixture(pipe: &mut BrowserPipe) -> String {
+fn fixture(pipe: &mut BrowserPipe, page: &str) -> String {
     let end = Instant::now() + Duration::from_secs(15);
     let mut send = |v: Value| {
         pipe.send(&serde_json::to_vec(&v).unwrap(), Duration::from_secs(2))
@@ -60,7 +60,7 @@ fn fixture(pipe: &mut BrowserPipe) -> String {
                 } else {
                     fulfilled = true;
                     json!({"id":106,"method":"Fetch.fulfillRequest","sessionId":sid,"params":{"requestId":params["requestId"],"responseCode":200,
-                        "responseHeaders":[{"name":"Content-Type","value":"text/html"},{"name":"Content-Security-Policy","value":"default-src 'none'"}],"body":base64_encode(PAGE.as_bytes())}})
+                        "responseHeaders":[{"name":"Content-Type","value":"text/html"},{"name":"Content-Security-Policy","value":"default-src 'none'; script-src 'nonce-dGVzdA=='"}],"body":base64_encode(page.as_bytes())}})
                 }
             }
             (_, Some("Page.loadEventFired")) if fulfilled && !loaded => {
@@ -79,33 +79,7 @@ fn fixture(pipe: &mut BrowserPipe) -> String {
 #[test]
 #[ignore = "requires locally installed Chrome, isolated temporary profile"]
 fn read_only_after_review_then_revoke() {
-    let temp = tempfile::tempdir().unwrap();
-    let mut cmd = Command::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
-    cmd.env_clear()
-        .env("HOME", temp.path())
-        .env("TMPDIR", temp.path())
-        .env("PATH", "/usr/bin:/bin")
-        .current_dir(temp.path())
-        .arg(format!(
-            "--user-data-dir={}",
-            temp.path().join("profile").display()
-        ))
-        .args([
-            "--headless",
-            "--use-mock-keychain",
-            "--password-store=basic",
-            "--no-proxy-server",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--disable-background-networking",
-            "--disable-sync",
-            "--disable-extensions",
-            "--disable-component-update",
-            "--host-resolver-rules=MAP * ~NOTFOUND",
-        ]);
-    let mut pipe = BrowserPipe::spawn(cmd).unwrap();
-
-    let target = fixture(&mut pipe);
+    let (_temp, pipe, target) = isolated_page(PAGE);
     let mut session = Session::default();
     let lease = session
         .hand_back(Run {
@@ -156,6 +130,132 @@ fn read_only_after_review_then_revoke() {
     assert_eq!(
         driver.read(&consent, &review),
         Err(DriverError::Read(ReadError::Consent(Stop::OwnerControl)))
+    );
+    driver.close().unwrap();
+}
+
+fn isolated_page(page: &str) -> (tempfile::TempDir, BrowserPipe, String) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut cmd = Command::new("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome");
+    cmd.env_clear()
+        .env("HOME", temp.path())
+        .env("TMPDIR", temp.path())
+        .env("PATH", "/usr/bin:/bin")
+        .current_dir(temp.path())
+        .arg(format!(
+            "--user-data-dir={}",
+            temp.path().join("profile").display()
+        ))
+        .args([
+            "--headless",
+            "--use-mock-keychain",
+            "--password-store=basic",
+            "--no-proxy-server",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--disable-extensions",
+            "--disable-component-update",
+            "--host-resolver-rules=MAP * ~NOTFOUND",
+        ]);
+    let mut pipe = BrowserPipe::spawn(cmd).unwrap();
+
+    let target = fixture(&mut pipe, page);
+    (temp, pipe, target)
+}
+
+#[test]
+#[ignore = "requires locally installed Chrome, isolated temporary profile"]
+fn wait_observes_only_approved_text_and_stops_on_takeover() {
+    let page = format!(
+        r#"{PAGE}<script nonce="dGVzdA==">
+        setTimeout(() => document.querySelector("p").textContent = "Order shipped", 1000);
+    </script>"#
+    );
+    let (_temp, pipe, target) = isolated_page(&page);
+    let mut session = Session::default();
+    let lease = session
+        .hand_back(Run {
+            conversation: "orders".into(),
+            actor: "agent".into(),
+            run: "wait".into(),
+        })
+        .unwrap();
+    let review = session.request_site(&lease, URL).unwrap();
+    let consent = Mutex::new(session);
+    let mut driver = Driver::attach(pipe, target, &lease).unwrap();
+    let wait = Duration::from_secs(4);
+    assert_eq!(
+        driver.wait_for_text(&consent, &review, "Orders", wait),
+        Err(DriverError::Read(ReadError::Consent(
+            Stop::ApprovalRequired
+        )))
+    );
+    consent.lock().unwrap().decide(&review, true).unwrap();
+    for invalid in [" ", &"x".repeat(257)] {
+        assert_eq!(
+            driver.wait_for_text(&consent, &review, invalid, wait),
+            Err(DriverError::Limit)
+        );
+    }
+    assert_eq!(
+        driver.wait_for_text(&consent, &review, "Orders", Duration::MAX),
+        Err(DriverError::Limit)
+    );
+    assert!(
+        driver
+            .wait_for_text(&consent, &review, "shipped", wait)
+            .unwrap()
+    );
+    for hidden in ["FAKE", "input", "button"] {
+        assert!(
+            !driver
+                .wait_for_text(&consent, &review, hidden, Duration::from_millis(200))
+                .unwrap()
+        );
+    }
+    let start = Instant::now();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(150));
+            consent.lock().unwrap().take_over();
+        });
+        assert_eq!(
+            driver.wait_for_text(&consent, &review, "never", wait),
+            Err(DriverError::Read(ReadError::Consent(Stop::OwnerControl)))
+        );
+    });
+    assert!(start.elapsed() < Duration::from_secs(2));
+    eprintln!("wait including takeover delay {:?}", start.elapsed());
+    driver.close().unwrap();
+}
+
+#[test]
+#[ignore = "requires locally installed Chrome, isolated temporary profile"]
+fn wait_stops_on_same_origin_navigation() {
+    let page = format!(
+        r#"{PAGE}<script nonce="dGVzdA==">
+        let step = 0;
+        setInterval(() => history.replaceState(null, "", '#step' + ++step), 100);
+    </script>"#
+    );
+    let (_temp, pipe, target) = isolated_page(&page);
+    let mut session = Session::default();
+    let lease = session
+        .hand_back(Run {
+            conversation: "orders".into(),
+            actor: "agent".into(),
+            run: "wait".into(),
+        })
+        .unwrap();
+    let review = session.request_site(&lease, URL).unwrap();
+    session.decide(&review, true).unwrap();
+    let consent = Mutex::new(session);
+    let mut driver = Driver::attach(pipe, target, &lease).unwrap();
+    assert_eq!(
+        driver.wait_for_text(&consent, &review, "never", Duration::from_secs(3)),
+        Err(DriverError::Read(ReadError::WrongDocument))
     );
     driver.close().unwrap();
 }

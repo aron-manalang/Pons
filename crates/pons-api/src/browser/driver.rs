@@ -74,7 +74,56 @@ impl Driver {
         consent: &Mutex<Session>,
         review: &Review,
     ) -> Result<Vec<PageItem>, DriverError> {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        self.read_until(
+            consent,
+            review,
+            None,
+            Instant::now() + Duration::from_secs(10),
+        )
+        .map(|(_, items)| items)
+    }
+
+    /// Blocking host operation. Match only a single projected static text
+    /// item, never raw accessibility nodes, control labels or input values.
+    /// No page content or query is retained between requests.
+    pub fn wait_for_text(
+        &mut self,
+        consent: &Mutex<Session>,
+        review: &Review,
+        text: &str,
+        timeout: Duration,
+    ) -> Result<bool, DriverError> {
+        if text.len() > 256
+            || text.trim().is_empty()
+            || timeout.is_zero()
+            || timeout > Duration::from_secs(10)
+        {
+            return Err(Limit);
+        }
+        let deadline = Instant::now() + timeout;
+        let mut document = None;
+        loop {
+            let (after, items) = self.read_until(consent, review, document.as_ref(), deadline)?;
+            let found = items
+                .iter()
+                .any(|item| matches!(item, PageItem::Text(value) if value.contains(text)));
+            drop(items);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() || found {
+                self.check_read(consent, review)?;
+                return Ok(found && Instant::now() < deadline);
+            }
+            document = Some(after);
+            let interval = Duration::from_millis(100);
+            std::thread::sleep(remaining.min(interval));
+            if Instant::now() >= deadline {
+                self.check_read(consent, review)?;
+                return Ok(false);
+            }
+        }
+    }
+
+    fn check_read(&self, consent: &Mutex<Session>, review: &Review) -> Result<(), DriverError> {
         consent
             .lock()
             .map_err(|_| Disconnected)?
@@ -84,8 +133,21 @@ impl Driver {
                 review.origin(),
                 Operation::ReadRedacted,
             )
-            .map_err(|e| Read(ReadError::Consent(e)))?;
+            .map_err(|e| Read(ReadError::Consent(e)))
+    }
+
+    fn read_until(
+        &mut self,
+        consent: &Mutex<Session>,
+        review: &Review,
+        expected: Option<&Document>,
+        deadline: Instant,
+    ) -> Result<(Document, Vec<PageItem>), DriverError> {
+        self.check_read(consent, review)?;
         let before = self.document(deadline)?;
+        if expected.is_some_and(|previous| previous != &before) {
+            return Err(Read(ReadError::WrongDocument));
+        }
         let args = json!({"frameId":before.frame});
         let ticket = consent
             .lock()
@@ -99,6 +161,7 @@ impl Driver {
             .lock()
             .map_err(|_| Disconnected)?
             .finish_read(ticket, &after, nodes)
+            .map(|items| (after, items))
             .map_err(Read)
     }
 
