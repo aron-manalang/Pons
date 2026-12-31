@@ -181,7 +181,7 @@ export function ConversationView({ thread, repos, reload, go }: {
       return next.log;
     };
     return {
-      thread: { id, answered: () => {
+      thread: { id, reviewing: poll.reviewing, answered: () => {
         if (!alive.current) return;
         poll.wake();
         void reload();

@@ -49,7 +49,7 @@ type ResultEntry = Extract<ChatEntry, { kind: "tool_result" }>;
 
 /** Where a chat panel's transcript comes from and goes to. */
 export interface ChatSource<S extends ChatStatus = ChatStatus> {
-  thread?: { id: string; answered(): void };
+  thread?: { id: string; answered(): void; reviewing(open: boolean): void };
   /** Only an authenticated owner source may supply this control. */
   browser?: BrowserControl;
   /** `decisionsRev`: the decisions' revision shown (decision-sync), so a wait returns once they change. */

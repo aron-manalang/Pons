@@ -133,14 +133,17 @@ function DecisionItem({ repo, decision: d, onDone, onAsked, focus, threadId }: {
 // from project actions even when an older host omits the binding.
 export function ThreadDecisions({ decisions, thread, onDone, focus }: {
   focus?: { id: number };
-  decisions: Decision[]; thread: { id: string; answered(): void }; onDone: OnDone;
+  decisions: Decision[]; thread: { id: string; answered(): void; reviewing(open: boolean): void }; onDone: OnDone;
 }) {
   const panel = useRef<HTMLDetailsElement>(null);
   const pending = decisions.filter(d => d.state === "open");
   const latest = newestDecision(pending);
+  const hasCards = !!latest;
+  useEffect(() => () => thread.reviewing(false), [thread, hasCards]);
   if (!latest) return null;
   return (
-    <details ref={panel} className="decisions thread-decisions">
+    <details ref={panel} className="decisions thread-decisions"
+      onToggle={event => thread.reviewing(event.currentTarget.open)}>
       <summary className="decisions-toggle small-text">
         <span className="decisions-count">Decisions · {pending.length}</span>
         <span className="decisions-preview">— {latest.question}</span>

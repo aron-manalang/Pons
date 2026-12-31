@@ -6,10 +6,17 @@ import type { ChatEntry, ChatStatus } from "./api";
 // next read starts instead of letting a stale idle snapshot put it to sleep.
 export function threadPolling() {
   let pending = false;
+  let reviewReads = 0;
   let resume: (() => void) | undefined;
   const initial = [55, 65, 200, 250];
   let attempt = initial.length;
   return {
+    // A paired owner may be asking about this card. Refresh only while
+    // expanded, with a finite budget independent of the send burst.
+    reviewing(open: boolean) {
+      reviewReads = open ? 30 : 0;
+      if (open) resume?.();
+    },
     wake() {
       attempt = 0;
       if (resume) resume();
@@ -20,9 +27,9 @@ export function threadPolling() {
         pending = false;
         return;
       }
-      // Bound the extra reads to the start of a send. Do not speed up idle
-      // checks or keep hitting a busy daemon at the initial rate.
-      const delay = active ? initial[attempt++] ?? 400 : pendingResult ? 400 : 2500;
+      const reviewing = reviewReads > 0;
+      if (reviewing) reviewReads--;
+      const delay = active ? initial[attempt++] ?? 400 : pendingResult || reviewing ? 400 : 2500;
       await new Promise<void>((resolve) => {
         const timer = setTimeout(done, delay);
         function done() {

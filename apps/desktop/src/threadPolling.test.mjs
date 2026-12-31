@@ -187,3 +187,30 @@ test('terminal diagnostics stay distinct from assistant text on both clients', a
   assert.equal(turnOutcome(success, true).reply, undefined);
   assert.equal(turnOutcome({ ...success, stopped: true }).detail, 'Done');
 });
+
+test('expanded decision refresh interrupts idle sleep, expires and stops on collapse', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const poll = threadPolling();
+  const idle = poll.wait(false);
+  poll.reviewing(true);
+  await idle;
+  async function expectDelay(ms, active = false) {
+    let ready = false;
+    const done = poll.wait(active).then(() => { ready = true; });
+    t.mock.timers.tick(ms - 1);
+    await Promise.resolve();
+    assert.equal(ready, false);
+    t.mock.timers.tick(1);
+    await done;
+  }
+  for (let i = 0; i < 30; i++) await expectDelay(400);
+  await expectDelay(2500);
+  poll.reviewing(true);
+  await expectDelay(400);
+  poll.reviewing(false);
+  await expectDelay(2500);
+  poll.wake();
+  poll.reviewing(true);
+  await poll.wait(true);
+  await expectDelay(55, true);
+});
