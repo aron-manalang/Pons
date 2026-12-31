@@ -228,10 +228,7 @@ export function ConversationView({ thread, repos, reload, go }: {
       const next = await separateCheckout(thread, path, alternatives, request,
         (request_id, options) => api.thread({ op: "create", request_id, ...options }));
       acknowledge(scope, request);
-      if (alive.current) {
-        go({ kind: "thread", id: next });
-        void reload();
-      }
+      if (alive.current) go({ kind: "thread", id: next });
     } catch (e) { setError(errorText(e)); }
     finally { setBusy(false); }
   };

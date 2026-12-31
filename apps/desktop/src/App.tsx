@@ -108,6 +108,8 @@ export function App() {
   const blocked = waitingThreads(threads);
   const selected = route?.kind === "thread" ? threads.find((t) => t.thread_id === route.id) : null;
   useEffect(() => {
+    // All creation paths navigate with the confirmed ID. Refresh here once
+    // if the catalog has not yet seen it, including conversational handoffs.
     if (route?.kind === "thread" && !selected) void catalog.reload();
   }, [route, selected, catalog.reload]);
   // Start somewhere useful once repos load.
@@ -183,7 +185,6 @@ export function App() {
         <NewChat route={route} created={(thread) => {
           setQuery("");
           go({ kind: "thread", id: thread.thread_id });
-          void catalog.reload();
         }} />
         {catalog.error && <div className="side-sub small-text muted" title={catalog.error}>
           Conversations unavailable. Check that the Pons service is up to date.
