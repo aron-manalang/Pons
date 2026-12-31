@@ -2507,6 +2507,11 @@ Partial messages never release held input or count as a completed reply.
 Existing live processes keep their launch options until they close.
 Unsupported live flags use the existing one-process-per-turn fallback.
 
+The daemon runs notification discovery, batch preparation and delivery
+on the blocking pool. It awaits each batch before polling again, preserving
+poll order and deadlines. A project waiting for its chat lock leaves the
+async executor available for input in other conversations.
+
 A running task transition that matches its local task, stage, repository,
 lane and notification body becomes a task_progress activity entry.
 Each delivery reads one project task snapshot for all such transitions.

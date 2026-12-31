@@ -36,6 +36,23 @@ pub fn has_subscribers() -> bool {
     sender().receiver_count() > 0
 }
 
+// Follow the same blocking-pool boundary as worker completions. Keep
+// one owner of the pending batches and await it before the next poll.
+async fn flush_notifications(
+    mut chats: crate::chat_events::Batcher,
+    daemon: &crate::Daemon,
+    prepare: impl FnOnce(&mut crate::chat_events::Batcher) + Send + 'static,
+) -> crate::chat_events::Batcher {
+    let daemon = daemon.clone();
+    tokio::task::spawn_blocking(move || {
+        prepare(&mut chats);
+        chats.flush_due(&daemon);
+        chats
+    })
+    .await
+    .expect("notification delivery panicked")
+}
+
 /// While someone listens to `/v1/events`, a phone wants pushes
 /// ([`crate::push`]), or a repo's main chat wants Pons events, poll the registered repos for notifications
 /// (`pons_api::NotifyWatcher`). Listeners get each one `pons notify` lets
@@ -60,24 +77,30 @@ pub async fn watch_notifications(interval: std::time::Duration, daemon: crate::D
                     None => std::future::pending().await,
                 }
             } => {
-                chats.flush_due(&daemon);
+                chats = flush_notifications(chats, &daemon, |_| {}).await;
                 continue;
             }
         }
-        chats.take_observed();
         let listening = has_subscribers();
-        let pushing = crate::push::has_devices();
-        let chat_repos = crate::chat_events::Batcher::wanted_repos();
-        let general = crate::chat_events::general_wants();
-        if !listening && !pushing && chat_repos.is_empty() && !general {
-            chats.flush_due(&daemon);
+        let (pending, pushing, chat_repos, interested) = tokio::task::spawn_blocking(move || {
+            chats.take_observed();
+            let pushing = crate::push::has_devices();
+            let repos = crate::chat_events::Batcher::wanted_repos();
+            let interested =
+                listening || pushing || !repos.is_empty() || crate::chat_events::general_wants();
+            if interested {
+                chats.follow_agents(&repos);
+            }
+            (chats, pushing, repos, interested)
+        })
+        .await
+        .expect("notification discovery panicked");
+        if !interested {
+            chats = flush_notifications(pending, &daemon, |_| {}).await;
             watcher.reset();
             prev_start = None;
             continue;
         }
-        // Failure alerts (#244) from the running agents of repos whose
-        // chat wants events.
-        chats.follow_agents(&chat_repos);
         let started = now_ms();
         let all: Vec<_> = watcher
             .poll_all()
@@ -87,28 +110,30 @@ pub async fn watch_notifications(interval: std::time::Duration, daemon: crate::D
             // notifications and General. Never emit a second, late copy here.
             .filter(|n| n.kind != pons_core::notify::NotifyKind::AgentFinished)
             .collect();
-        if listening {
-            let shown = match pons_core::notify::read_settings() {
-                Ok(settings) => settings.filter(all.clone()),
-                Err(_) => all.clone(),
-            };
-            for notification in shown {
-                let mut event = serde_json::to_value(&notification).unwrap_or_default();
-                event["type"] = "notification".into();
-                emit(event);
+        chats = flush_notifications(pending, &daemon, move |chats| {
+            if listening {
+                let shown = match pons_core::notify::read_settings() {
+                    Ok(settings) => settings.filter(all.clone()),
+                    Err(_) => all.clone(),
+                };
+                for notification in shown {
+                    let mut event = serde_json::to_value(&notification).unwrap_or_default();
+                    event["type"] = "notification".into();
+                    emit(event);
+                }
             }
-        }
-        if pushing {
-            // `push::notify` applies the same switches.
-            for notification in &all {
-                crate::push::notify(notification.clone());
+            if pushing {
+                // `push::notify` applies the same switches.
+                for notification in &all {
+                    crate::push::notify(notification.clone());
+                }
             }
-        }
-        if let Some(window) = prev_start {
-            chats.add(&chat_repos, &all, window);
-        }
+            if let Some(window) = prev_start {
+                chats.add(&chat_repos, &all, window);
+            }
+        })
+        .await;
         prev_start = Some(started);
-        chats.flush_due(&daemon);
     }
 }
 
@@ -244,5 +269,124 @@ pub async fn watch_progress(daemon: crate::Daemon) {
         .await
         .unwrap_or_default();
         tokio::time::sleep(std::time::Duration::from_secs(u64::from(refresh))).await;
+    }
+}
+
+#[cfg(test)]
+mod scheduling {
+    use super::*;
+    use pons_api::chat;
+    use pons_core::notify::{Notification, NotifyKind};
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    // A one-thread executor exposes synchronous waits even on a many-core host.
+    #[tokio::test(flavor = "current_thread")]
+    async fn owner_input_during_project_burst() {
+        const CHILD: &str = "PONS_TEST_EVENT_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let tmp = tempfile::tempdir().unwrap();
+            let status = pons_testkit::command(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "events::scheduling::owner_input_during_project_burst",
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("PONS_HOME", tmp.path().join("home"))
+                .env("PONS_CHAT_EVENT_BATCH_MS", "0")
+                .current_dir(tmp.path())
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let root = std::env::current_dir().unwrap().join("project");
+        let other = root.with_file_name("casual");
+        std::fs::create_dir_all(root.join(".pons")).unwrap();
+        std::fs::write(root.join(".pons/config.toml"), "").unwrap();
+        std::fs::create_dir(&other).unwrap();
+        let root = pons_platform::paths::canonicalize(&root).unwrap();
+        chat::open(&root, None).unwrap();
+        chat::open(&other, None).unwrap();
+        let dir = chat::chat_dir(&root);
+        let key = dir
+            .file_name()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .trim_end_matches("-main");
+        let tasks = pons_core::registry::pons_home().join("tasks");
+        std::fs::create_dir_all(&tasks).unwrap();
+        std::fs::write(
+            tasks.join(format!("{key}-tasks.json")),
+            json!({"tasks":[{
+                "id":"t1","goal":"Check project","layer":1,"kind":"root","lane":"fix",
+                "max_attempts":2,"status":"running","step":"tester","created_by":"human:owner",
+                "created_at":42,"updated_at":100
+            }]})
+            .to_string(),
+        )
+        .unwrap();
+        let event = Notification {
+            completion_id: None,
+            kind: NotifyKind::TaskStatus,
+            repo: root.to_string_lossy().into_owned(),
+            repo_name: "project".into(),
+            lane: Some("fix".into()),
+            title: "Task t1 tester running".into(),
+            body: "Check project".into(),
+        };
+        let mut chats = crate::chat_events::Batcher::from_env();
+        chats.add(std::slice::from_ref(&root), &vec![event; 256], now_ms());
+        assert!(chats.deadline().is_some());
+        let daemon = crate::Daemon {
+            repos: Default::default(),
+            debounce: Duration::ZERO,
+            remote: Default::default(),
+            chats: Default::default(),
+            shutting_down: std::sync::Arc::new(true.into()),
+            shells: Default::default(),
+        };
+        // A project writer holds its lock until the unrelated request is
+        // acknowledged. The timeout breaks a regression without hanging CI.
+        let lock = std::fs::File::create(dir.join("lock")).unwrap();
+        lock.lock().unwrap();
+        let (done, ack) = std::sync::mpsc::channel();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let writer = std::thread::spawn(move || {
+            let accepted = ack.recv_timeout(Duration::from_secs(2)).is_ok();
+            drop(lock);
+            accepted
+        });
+        let delivery = flush_notifications(chats, &daemon, move |_| {
+            started.send(Instant::now()).unwrap();
+        });
+        let owner = async {
+            let start = ready.await.unwrap();
+            let sent = tokio::task::spawn_blocking(move || {
+                chat::send(
+                    &other,
+                    &chat::ChatSendOptions {
+                        text: "Hello".into(),
+                        from: Some("human:owner".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+            })
+            .await
+            .unwrap();
+            let _ = done.send(());
+            eprintln!("owner ack us {}", start.elapsed().as_micros());
+            assert_eq!(sent.status.queue.len(), 1);
+            assert_eq!(sent.status.queue[0].text, "Hello");
+        };
+        let (chats, ()) = tokio::join!(biased; delivery, owner);
+        assert!(chats.deadline().is_none());
+        let log = chat::log(&root, None, None, None, None);
+        assert!(log.status.queue.is_empty());
+        assert_eq!(log.entries.len(), 1);
+        assert!(writer.join().unwrap(), "owner waited for project lock");
     }
 }
