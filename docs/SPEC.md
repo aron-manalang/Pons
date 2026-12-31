@@ -4364,9 +4364,10 @@ turns resume alongside registered repo chats, even though it isn't in the regist
   - *When it shows* (`apps/desktop/src/generalSetupRules.ts`): only on a
     definite answer. A check that's pending, fails or can't tell leaves the
     chat; the first check ever may hold the page blank for up to 0.8 s so
-    neither flashes. Once a chat has been answered on this computer (any
-    repo's; `total_tokens` in its `chat.json`) or General has had a turn or
-    a queued message, the page never shows: if neither provider is ready, a notice above the chat offers both. Tailscale is only asked
+    neither flashes. Setup counts an answered project chat (positive
+    `total_tokens` in `chat.json`) or a turn or queued message in New Chat
+    or legacy General as prior use. Opening an empty chat does not count.
+    If neither provider is ready, a notice above the chat offers both. Tailscale is only asked
     for before that, and
     not again once General has been ready; readiness and observed history
     are remembered, so a late or stale check cannot replace the chat with

@@ -123,8 +123,8 @@ pub struct AgentSetup {
     pub os: String,
     /// Whether Pons runs agents on this system at all (not on Windows yet).
     pub agents_run: bool,
-    /// A chat has worked on this computer before, or the general chat has
-    /// something in it: it isn't being set up for the first time.
+    /// A chat has worked here or a conversation already has history,
+    /// including a queued first message.
     pub used: bool,
     /// The folder to open a terminal in.
     pub home: String,
@@ -259,9 +259,9 @@ fn agent_cli(index: usize, home: &Path, force: bool) -> AgentCli {
     }
 }
 
-/// Whether a chat under `chats` (`~/.pons/chat`) has been answered, or the
-/// general chat has had a turn at all.
-fn used(chats: &Path, is_general: impl Fn(&Path) -> bool) -> bool {
+/// New Chat and legacy General both count before the provider answers.
+/// Keep the token requirement for project chats with only failed attempts.
+fn used(home: &Path, is_general: impl Fn(&Path) -> bool) -> bool {
     #[derive(serde::Deserialize)]
     struct Saved {
         #[serde(default)]
@@ -273,15 +273,17 @@ fn used(chats: &Path, is_general: impl Fn(&Path) -> bool) -> bool {
         #[serde(default)]
         queue: Vec<serde::de::IgnoredAny>,
     }
-    std::fs::read_dir(chats)
+    std::fs::read_dir(home.join("chat"))
         .into_iter()
         .flatten()
         .flatten()
         .filter_map(|e| std::fs::read(e.path().join("chat.json")).ok())
         .filter_map(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
         .any(|s| {
+            let root = Path::new(&s.repo);
             s.total_tokens > 0
-                || ((s.turns > 0 || !s.queue.is_empty()) && is_general(Path::new(&s.repo)))
+                || ((s.turns > 0 || !s.queue.is_empty())
+                    && (crate::chat::threads::workspace_in(home, root) || is_general(root)))
         })
 }
 
@@ -302,7 +304,7 @@ pub fn agent_setup(force: bool) -> AgentSetup {
     AgentSetup {
         os: std::env::consts::OS.to_owned(),
         agents_run,
-        used: used(&pons_home.join("chat"), crate::chat::general::is_general),
+        used: used(&pons_home, crate::chat::general::is_general),
         claude,
         codex,
         home: home.display().to_string(),
@@ -386,6 +388,29 @@ mod tests {
     }
 
     #[test]
+    fn new_chat_history_counts_before_provider_usage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let chats = tmp.path().join("chat");
+        let dir = chats.join("saved");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("chat.json");
+        let thread = tmp.path().join("threads").join("abc");
+        let check = |repo: &Path, turns: u64, queued: bool| {
+            let queue = if queued { vec!["hello"] } else { vec![] };
+            let state = serde_json::json!({"repo": repo, "turns": turns, "queue": queue});
+            std::fs::write(&file, state.to_string()).unwrap();
+            let history = used(tmp.path(), |_| false);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), state.to_string());
+            history
+        };
+        assert!(!check(&thread, 0, false));
+        assert!(!check(&tmp.path().join("other/threads/abc"), 1, true));
+        assert!(!check(&thread.join("project"), 1, true));
+        assert!(check(&thread, 0, true));
+        assert!(check(&thread, 1, false));
+    }
+
+    #[test]
     fn a_computer_is_used_once_a_chat_was_answered() {
         let tmp = tempfile::tempdir().unwrap();
         let (chats, general) = (tmp.path().join("chat"), tmp.path().join("general"));
@@ -395,23 +420,23 @@ mod tests {
             let state = serde_json::json!({"repo": repo, "turns": turns, "total_tokens": tokens});
             std::fs::write(dir.join("chat.json"), state.to_string()).unwrap();
         };
-        assert!(!used(&chats, |r| r == general));
+        assert!(!used(tmp.path(), |r| r == general));
         // Opened, or a message that couldn't be answered.
         save("general", &general, 0, 0);
         save("repo", Path::new("/r"), 2, 0);
-        assert!(!used(&chats, |r| r == general));
+        assert!(!used(tmp.path(), |r| r == general));
         save("repo", Path::new("/r"), 2, 900);
-        assert!(used(&chats, |r| r == general));
+        assert!(used(tmp.path(), |r| r == general));
         // Anything said in the general chat is worth keeping in reach.
         save("repo", Path::new("/r"), 0, 0);
         save("general", &general, 1, 0);
-        assert!(used(&chats, |r| r == general));
+        assert!(used(tmp.path(), |r| r == general));
         // A queued message is history even if no CLI has started yet.
         std::fs::write(
             chats.join("general/chat.json"),
             serde_json::json!({"repo": general, "queue": [{"text": "hello"}]}).to_string(),
         )
         .unwrap();
-        assert!(used(&chats, |r| r == general));
+        assert!(used(tmp.path(), |r| r == general));
     }
 }

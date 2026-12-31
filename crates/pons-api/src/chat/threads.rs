@@ -659,7 +659,11 @@ fn import(records: &mut Vec<Record>, root: PathBuf, title: String, repo: Option<
 
 /// Separate provider working directories and no repository briefing or lane access.
 pub fn workspace(root: &Path) -> bool {
-    root.parent() == Some(registry::pons_home().join("threads").as_path())
+    workspace_in(&registry::pons_home(), root)
+}
+
+pub(crate) fn workspace_in(home: &Path, root: &Path) -> bool {
+    root.parent() == Some(home.join("threads").as_path())
 }
 
 pub(crate) const PROMPT: &str = include_str!("threads/prompt.md");
