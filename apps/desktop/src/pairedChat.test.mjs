@@ -184,3 +184,27 @@ test("paired reads surface hold changes even without another message", () => {
   assert.equal(read(null).held,null);
   assert.equal(read(false).held,false);
 });
+
+test("peer return hints wake only the selected chat and never move the transcript cursor", () => {
+  const feed = peerWindow("mini",path,row.thread_id);
+  const hint = (seq, machine="mini", thread_id=row.thread_id, type="worker_return") =>
+    feed.wake({machine,event:{type,thread_id,seq}});
+  for (const seq of [null, "2", -1, 0, 1.5, Number.MAX_SAFE_INTEGER+1]) assert.equal(hint(seq),false);
+  assert.equal(hint(1,"book"),false);
+  assert.equal(hint(1,"mini","sibling"),false);
+  assert.equal(hint(1,"mini",row.thread_id,"chat"),false);
+  assert.equal(feed.behind(),false);
+  assert.equal(hint(1),true);
+  assert.equal(hint(2),true);
+  assert.equal(hint(2),false);
+  assert.equal(hint(1),false);
+  assert.equal(feed.operation().since,undefined);
+  const read = seq => feed.append({thread:row,log:{entries:[{kind:"assistant",seq,text:"ok"}],status:{last_seq:seq}}});
+  read(1);
+  assert.equal(feed.behind(),true);
+  assert.equal(feed.operation().since,1);
+  read(2);
+  assert.equal(feed.behind(),false);
+  read(3);
+  assert.equal(hint(3),false);
+});

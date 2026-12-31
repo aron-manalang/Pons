@@ -2833,6 +2833,13 @@ rules as the local transcript, including across incremental reads.
 Hidden events still advance the cursor and interrupt groups. A pending
 worker receipt allows up to 30 extra fast reads while the turn is idle.
 It does not establish that the worker is running.
+When a scheduled return commits new notices, the owner can wake the
+selected chat on a paired computer through its existing event stream.
+Only a connected peer with catalog and project access receives the
+thread ID and latest committed sequence. No answer or path travels
+in the hint. The desktop coalesces hints during a read and ignores
+duplicates and other chats. Only a verified transcript read advances
+the cursor. Polling covers missed events and older peers.
 Check workers reads a single snapshot from the selected peer on demand.
 The thread ID and project fingerprint must match. Show the local check
 time, lane names, observed outcomes and any partial coverage warning.

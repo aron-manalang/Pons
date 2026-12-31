@@ -454,6 +454,7 @@ enum Denied {
 }
 
 /// An authenticated remote caller.
+#[derive(Clone)]
 struct Caller {
     token: TokenRecord,
     /// The Access email when Cloudflare Access gave one, else the token.
@@ -641,7 +642,7 @@ impl Remote {
             (Method::GET, "/v1/events") => match authorize(&caller, None, Action::Read) {
                 Ok(_) => events_stream(caller.token.is_peer().then(|| {
                     let from = crate::peers::source(conn, req.headers());
-                    (caller.token.clone(), from)
+                    (caller.clone(), from)
                 })),
                 Err(response) => response,
             },
@@ -2739,38 +2740,73 @@ async fn run_op(name: &str, value: Value) -> Result<Result<Value, String>, HttpR
     })
 }
 
+// Only owner peers with the same global and project permissions as
+// chat_threads may receive a cursor. A lost hint falls back to polling.
+async fn worker_hint(
+    hints: &mut tokio::sync::broadcast::Receiver<events::WorkerReturn>,
+    caller: Option<&Caller>,
+) -> String {
+    let Some(caller) = caller.filter(|c| c.token.is_peer()) else {
+        return std::future::pending().await;
+    };
+    loop {
+        use tokio::sync::broadcast::error::RecvError;
+        let hint = match hints.recv().await {
+            Ok(hint) => hint,
+            Err(RecvError::Lagged(_)) => continue,
+            Err(RecvError::Closed) => return std::future::pending().await,
+        };
+        let device = caller.clone();
+        let allowed = tokio::task::spawn_blocking(move || {
+            let repo = Path::new(&hint.repo);
+            authorize(&device, None, Action::Settings).is_ok()
+                && registered(repo).is_ok_and(|path| path == repo)
+                && authorize(&device, Some(repo), Action::Settings).is_ok()
+        })
+        .await
+        .unwrap_or(false);
+        if allowed {
+            let value = json!({"type":"worker_return","thread_id":hint.thread,"seq":hint.seq});
+            return format!("data: {value}\n\n");
+        }
+    }
+}
+
 /// `GET /v1/events`: each daemon event as an SSE `data:` line, with a
 /// comment every 15 seconds so proxies keep the connection open. One of the
 /// owner's machines (`peer`: its token and where it's connected from) is
 /// checked again before each event and each comment, which then come more
 /// often: the stream ends when it may not come in any more.
-fn events_stream(
-    peer: Option<(TokenRecord, Result<crate::peers::Source, String>)>,
-) -> HttpResponse {
+fn events_stream(peer: Option<(Caller, Result<crate::peers::Source, String>)>) -> HttpResponse {
     let rx = events::subscribe();
     let every = Duration::from_secs(if peer.is_some() { 5 } else { 15 });
     let mut heartbeat = tokio::time::interval(every);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let start = (rx, heartbeat, peer);
-    let stream = futures::stream::unfold(start, |(mut rx, mut heartbeat, peer)| async move {
-        let text = tokio::select! {
-            event = rx.recv() => match event {
-                Ok(event) => format!("data: {event}\n\n"),
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => format!(": dropped {n} events\n\n"),
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
-            },
-            _ = heartbeat.tick() => ": keep-alive\n\n".to_owned(),
-        };
-        if let Some((token, from)) = &peer
-            && !crate::peers::still_in(token, from).await
-        {
-            return None;
-        }
-        Some((
-            Ok::<_, Infallible>(Frame::data(Bytes::from(text))),
-            (rx, heartbeat, peer),
-        ))
-    });
+    let hints = events::worker_returns();
+    let start = (rx, heartbeat, peer, hints);
+    let stream = futures::stream::unfold(
+        start,
+        |(mut rx, mut heartbeat, peer, mut hints)| async move {
+            let text = tokio::select! {
+                event = rx.recv() => match event {
+                    Ok(event) => format!("data: {event}\n\n"),
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => format!(": dropped {n} events\n\n"),
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                },
+                hint = worker_hint(&mut hints, peer.as_ref().map(|p| &p.0)) => hint,
+                _ = heartbeat.tick() => ": keep-alive\n\n".to_owned(),
+            };
+            if let Some((caller, from)) = &peer
+                && !crate::peers::still_in(&caller.token, from).await
+            {
+                return None;
+            }
+            Some((
+                Ok::<_, Infallible>(Frame::data(Bytes::from(text))),
+                (rx, heartbeat, peer, hints),
+            ))
+        },
+    );
     hyper::Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/event-stream")
@@ -2782,6 +2818,42 @@ fn events_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn non_peer_streams_never_consume_private_worker_hints() {
+        use futures::FutureExt;
+        let (sender, mut receiver) = tokio::sync::broadcast::channel(1);
+        assert!(
+            sender
+                .send(events::WorkerReturn {
+                    repo: "/private/checkout".into(),
+                    thread: "private chat".into(),
+                    seq: 7,
+                })
+                .is_ok()
+        );
+        assert!(worker_hint(&mut receiver, None).now_or_never().is_none());
+        for purpose in [None, Some(pons_core::remote::PURPOSE_PHONE.into())] {
+            let caller = Caller {
+                token: TokenRecord {
+                    id: "device-id".into(),
+                    name: "device".into(),
+                    scope: pons_core::remote::Scope::Admin,
+                    hash: String::new(),
+                    created_at: 0,
+                    purpose,
+                    node: None,
+                },
+                principal: Principal::Token("device".into()),
+            };
+            assert!(
+                worker_hint(&mut receiver, Some(&caller))
+                    .now_or_never()
+                    .is_none()
+            );
+        }
+        assert_eq!(receiver.try_recv().unwrap().seq, 7);
+    }
 
     #[test]
     fn client_provenance_comes_from_the_authenticated_token() {

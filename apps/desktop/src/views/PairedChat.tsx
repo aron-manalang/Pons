@@ -1,7 +1,7 @@
 import { workerNotice } from "../../../../packages/pons-client/src/workerNotice.ts";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { activityRoute } from "../checkoutCompare";
-import { api } from "../api";
+import { api, onEvent, type MachineEvent } from "../api";
 import { peerWorkers, peerCatalog, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination } from "../pairedChat";
 import type { Conversation } from "../threadRules";
 
@@ -39,12 +39,16 @@ export function PairedChat({ target, name, project, close, online }: {
     if (!online) { recheck.current = true; markStale(true); return; }
     let cancelled = false;
     let timer: number;
+    let reading = false;
+    let notified = false;
     let catalog: Conversation[] = [];
     let nextCatalog = 0;
     if (!selected) feed.current = undefined;
     else if (!feed.current?.matches(machine, path, selected)) feed.current = peerWindow(machine, path, selected);
     const windowForChat = feed.current;
     const read = async () => {
+      reading = true;
+      notified = false;
       try {
         if (recheck.current) {
           const route = await activityRoute(machine, report, path,
@@ -81,7 +85,10 @@ export function PairedChat({ target, name, project, close, online }: {
           update(current);
           const fast = (current.running || windowForChat.waiting()) && !current.blocked;
           if (!fast) nextCatalog = 0;
-          timer = window.setTimeout(read, fast ? 400 : 5000);
+          // An event during the request needs at most one follow-up, and
+          // none if this response already included the committed result.
+          const delay = notified && windowForChat.behind() ? 0 : fast ? 400 : 5000;
+          timer = window.setTimeout(read, delay);
         }
         markStale(false);
       } catch {
@@ -90,10 +97,18 @@ export function PairedChat({ target, name, project, close, online }: {
         recheck.current = true;
         markStale(true);
         timer = window.setTimeout(read, 2500);
+      } finally {
+        reading = false;
       }
     };
+    const stop = windowForChat && onEvent<MachineEvent>("pons://machine-event", event => {
+      if (cancelled || recheck.current || !windowForChat.wake(event)) return;
+      if (reading) { notified = true; return; }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(read, 0);
+    });
     void read();
-    return () => { cancelled = true; window.clearTimeout(timer); };
+    return () => { cancelled = true; stop?.(); window.clearTimeout(timer); };
   }, [machine, path, selected, revision, online, report]);
 
   const start = async () => {

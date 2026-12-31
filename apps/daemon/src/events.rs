@@ -27,6 +27,31 @@ pub fn emit(mut event: Value) {
     let _ = sender().send(event.to_string());
 }
 
+// Keep private conversation hints off the general event feed and push paths.
+#[derive(Clone)]
+pub struct WorkerReturn {
+    pub repo: String,
+    pub thread: String,
+    pub seq: u64,
+}
+
+fn worker_sender() -> &'static broadcast::Sender<WorkerReturn> {
+    static RETURNS: OnceLock<broadcast::Sender<WorkerReturn>> = OnceLock::new();
+    RETURNS.get_or_init(|| broadcast::channel(64).0)
+}
+
+pub fn worker_returns() -> broadcast::Receiver<WorkerReturn> {
+    worker_sender().subscribe()
+}
+
+fn worker_return(repo: &str, thread: &str, seq: u64) {
+    let _ = worker_sender().send(WorkerReturn {
+        repo: repo.into(),
+        thread: thread.into(),
+        seq,
+    });
+}
+
 pub fn subscribe() -> broadcast::Receiver<String> {
     sender().subscribe()
 }
@@ -142,7 +167,7 @@ pub async fn watch_notifications(interval: std::time::Duration, daemon: crate::D
 /// count as interested too. File reads run off the async executor.
 pub async fn watch_agent_notifications(interval: std::time::Duration, daemon: crate::Daemon) {
     let mut watcher = pons_api::AgentNotifyWatcher::default();
-    let mut returns = pons_api::chat::threads::ReturnScheduler::default();
+    let mut returns = pons_api::chat::threads::ReturnScheduler::with_notification(worker_return);
     let mut chats = tokio::task::spawn_blocking(crate::chat_events::Batcher::for_agents)
         .await
         .expect("worker batch recovery panicked");

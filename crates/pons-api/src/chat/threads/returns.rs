@@ -98,7 +98,7 @@ pub(crate) fn deliver(run: &agents::AgentRun) -> Result<(), String> {
         return Err("worker receipt unavailable".into());
     }
     // Lane reuse must finish delivery before moving the old worker log.
-    commit(&root, &[completion(run, key, path)], ChatLock::Wait)
+    commit(&root, &[completion(run, key, path)], ChatLock::Wait).map(|_| ())
 }
 
 struct Completion {
@@ -132,8 +132,8 @@ fn completion(run: &agents::AgentRun, identity: String, path: PathBuf) -> Comple
 
 // Hold all selected slots through this one durable update. Replay can
 // remove leftover files without repeating any already committed answers.
-fn commit(root: &Path, results: &[Completion], mode: ChatLock) -> Result<(), String> {
-    update_with_lock(root, mode, |chat| {
+fn commit(root: &Path, results: &[Completion], mode: ChatLock) -> Result<Option<u64>, String> {
+    let (_, entries) = update_with_lock(root, mode, |chat| {
         if chat.state.repo != root_string(root) {
             return Err("worker owner changed".into());
         }
@@ -173,7 +173,7 @@ fn commit(root: &Path, results: &[Completion], mode: ChatLock) -> Result<(), Str
     for result in results {
         fs::remove_file(&result.path).map_err(|e| e.to_string())?;
     }
-    Ok(())
+    Ok(entries.last().map(|entry| entry.seq))
 }
 
 /// Round-robin by conversation, independent of directory order or run count.
@@ -181,6 +181,7 @@ fn commit(root: &Path, results: &[Completion], mode: ChatLock) -> Result<(), Str
 #[derive(Default)]
 pub struct ReturnScheduler {
     pending: VecDeque<String>,
+    notify: Option<fn(&str, &str, u64)>,
     // Hints from validated running launches in the last round only.
     exits: Vec<PathBuf>,
     // At most one per conversation in the last round. Never cache answers.
@@ -202,6 +203,14 @@ fn chat_available(path: &Path) -> Option<bool> {
 }
 
 impl ReturnScheduler {
+    /// Notify the host only after committing new transcript entries.
+    pub fn with_notification(notify: fn(&str, &str, u64)) -> Self {
+        Self {
+            notify: Some(notify),
+            ..Self::default()
+        }
+    }
+
     fn next(&mut self, mut groups: BTreeMap<String, Vec<PathBuf>>) -> Vec<Vec<PathBuf>> {
         let mut selected = Vec::new();
         self.pending.retain(|id| groups.contains_key(id));
@@ -250,7 +259,7 @@ impl ReturnScheduler {
             }
         }
         for paths in self.next(groups) {
-            let _ = deliver_ready(&paths, &mut self.exits, &mut self.busy_chats);
+            let _ = deliver_ready(&paths, &mut self.exits, &mut self.busy_chats, self.notify);
         }
     }
 }
@@ -259,6 +268,7 @@ fn deliver_ready(
     paths: &[PathBuf],
     exits: &mut Vec<PathBuf>,
     busy_chats: &mut Vec<PathBuf>,
+    notify: Option<fn(&str, &str, u64)>,
 ) -> Result<(), String> {
     let (root, repo, _) = owner(&paths[0])?;
     let state = checked_state(&root)?;
@@ -303,7 +313,12 @@ fn deliver_ready(
     if !results.is_empty() {
         // One busy conversation must not stall every other return. Keep
         // its outbox files for the next fair poll and release the slots.
-        commit(&root, &results, ChatLock::Try)?;
+        if let Some(seq) = commit(&root, &results, ChatLock::Try)?
+            && let Some(notify) = notify
+            && let Some(thread) = root.file_name().and_then(|id| id.to_str())
+        {
+            notify(&repo, thread, seq);
+        }
     }
     Ok(())
 }
@@ -386,11 +401,12 @@ mod tests {
             Ok(())
         })
         .unwrap();
-        for _ in 0..2 {
+        for expected in [Some(1), None] {
             for result in &results {
                 fs::write(&result.path, "").unwrap();
             }
-            commit(&root, &results, ChatLock::Try).unwrap();
+            let cursor = commit(&root, &results, ChatLock::Try).unwrap();
+            assert_eq!(cursor, expected);
         }
         let entries = read_entries(&chat_dir(&root));
         assert_eq!(entries.len(), 1);

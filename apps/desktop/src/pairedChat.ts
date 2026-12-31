@@ -2,7 +2,7 @@ import { readWorkers } from "./threadWorkers.ts";
 import { groupWorkerReturns, isWorkerReturn, workerReadWindow } from "../../../packages/pons-client/src/workerNotice.ts";
 import { activityRoute, type CheckoutReport } from "./checkoutCompare.ts";
 import { acknowledge, requestKey, type Conversation } from "./threadRules.ts";
-import type { ChatLog } from "./api";
+import type { ChatLog, MachineEvent } from "./api";
 
 export type PeerOperation =
   | { op: "checkout_probe"; selector: string }
@@ -70,10 +70,20 @@ export function peerWindow(machine: string, path: string, id: string) {
   const workerRead = workerReadWindow();
   let waiting = false;
   let resultSeq = 0;
+  let hinted = 0;
   let visible: ReturnType<typeof peerMessages> = [];
   return {
     matches: (host: string, repo: string, thread: string) => host === machine && repo === path && thread === id,
     cursor: () => cursor,
+    // A hint schedules a normal read. It never advances the trusted cursor.
+    wake({machine: host, event}: MachineEvent) {
+      const seq = event?.seq;
+      if (host !== machine || event?.type !== "worker_return" || event.thread_id !== id ||
+          typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= Math.max(cursor ?? 0, hinted)) return false;
+      hinted = seq;
+      return true;
+    },
+    behind: () => hinted > (cursor ?? 0),
     waiting: () => waiting,
     operation: () => ({ op: "open" as const, thread_id: id, ...(cursor !== undefined && { since: cursor }) }),
     append(value: unknown) {
