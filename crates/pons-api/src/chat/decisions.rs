@@ -378,6 +378,9 @@ fn prune(state: &mut ChatState) {
         .iter()
         .filter_map(|d| d.closed_at.map(|at| (at, d.id)))
         .collect();
+    for (_, id) in &closed {
+        state.decision_focus.remove(id);
+    }
     closed.sort();
     let drop: HashSet<u64> = closed
         .iter()
@@ -513,30 +516,101 @@ pub fn withdraw(
     Ok(done)
 }
 
-/// Quote only the current card, in its original option order. A missing
-/// consequence is unknown. Never let the wording imply anything ran.
-fn explanation(d: &Decision, question: &str) -> String {
-    let mut text = format!("Decision {} · Explanation: {}", d.id, d.ask.question);
-    if let Some(context) = &d.ask.context {
-        text.push_str(&format!("\n{context}"));
+/// Resolve only a single explicit option. Comparisons and invalid references
+/// get the full card, even if a previous question discussed one option.
+fn focus(question: &str, count: usize, previous: Option<usize>) -> Option<usize> {
+    let words: Vec<_> = question
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut target = None;
+    for (i, word) in words.iter().enumerate() {
+        let ordinal = match *word {
+            "first" | "1st" => Some(1),
+            "second" | "2nd" => Some(2),
+            "third" | "3rd" => Some(3),
+            "fourth" | "4th" => Some(4),
+            _ => None,
+        };
+        let after_option = i > 0 && matches!(words[i - 1], "option" | "choice");
+        let before_option = matches!(words.get(i + 1), Some(&"option" | &"choice" | &"one"));
+        let number = if let Some(n) = ordinal {
+            if !before_option && !after_option {
+                return None;
+            }
+            n
+        } else if word.starts_with(|c: char| c.is_ascii_digit()) {
+            if !after_option {
+                return None;
+            }
+            word.parse::<usize>().ok()?
+        } else {
+            continue;
+        };
+        if target.is_some() || !(1..=count).contains(&number) {
+            return None;
+        }
+        target = Some(number - 1);
     }
-    for (n, option) in d.ask.options.iter().enumerate() {
-        let consequence = option
+    // Carry focus across unambiguous short follow-ups only.
+    target.or_else(|| match words.as_slice() {
+        [
+            "can",
+            "i" | "we",
+            "undo" | "reverse",
+            "that" | "it" | "this",
+        ]
+        | ["is", "that" | "it" | "this", "reversible"]
+        | ["can", "i" | "we", "roll", "that" | "it" | "this", "back"] => {
+            previous.filter(|&n| n < count)
+        }
+        _ => None,
+    })
+}
+
+fn explanation(d: &Decision, lower: &str, target: Option<usize>) -> String {
+    let mut text = format!("Decision {} · Explanation: ", d.id);
+    if let Some(index) = target {
+        let option = &d.ask.options[index];
+        let detail = option
             .description
             .as_deref()
             .unwrap_or("No further consequence is recorded.");
-        text.push_str(&format!("\n{}. {} — {consequence}", n + 1, option.label));
+        text.push_str(&format!(
+            "Option {} — {}\n{detail}\n",
+            index + 1,
+            option.label
+        ));
+    }
+    text.push_str(&d.ask.question);
+    if let Some(context) = &d.ask.context {
+        text.push_str(&format!("\n{context}"));
+    }
+    if target.is_none() {
+        for (n, option) in d.ask.options.iter().enumerate() {
+            let consequence = option
+                .description
+                .as_deref()
+                .unwrap_or("No further consequence is recorded.");
+            text.push_str(&format!("\n{}. {} — {consequence}", n + 1, option.label));
+        }
     }
     if let Some(label) = &d.ask.recommended {
         let why = d.ask.reason.as_deref().unwrap_or("No reason is recorded.");
         text.push_str(&format!("\nRecommended: {label} — {why}"));
     }
-    let lower = question.to_lowercase();
-    if ["undo", "revers", "roll back"]
-        .iter()
-        .any(|word| lower.contains(word))
+    if [
+        "undo",
+        "revers",
+        "roll back",
+        "roll it back",
+        "roll that back",
+        "roll this back",
+    ]
+    .iter()
+    .any(|word| lower.contains(word))
     {
-        text.push_str("\nAsking here changes nothing. Check the option details before assuming a later choice can be undone.");
+        text.push_str("\nAsking here changes nothing. Check the option details before assuming you can undo a later choice.");
     }
     text.push_str("\nThis decision is still open.");
     text
@@ -583,6 +657,17 @@ fn clarify(
         }
         return Ok(*seq);
     }
+    let lower = question.to_lowercase();
+    let previous = chat
+        .state
+        .decision_focus
+        .remove(&d.id)
+        .filter(|(rev, _)| *rev == d.rev)
+        .map(|(_, index)| index);
+    let target = focus(&lower, d.ask.options.len(), previous);
+    if let Some(index) = target {
+        chat.state.decision_focus.insert(d.id, (d.rev, index));
+    }
     let seq = chat.push(
         None,
         None,
@@ -594,7 +679,7 @@ fn clarify(
         None,
         None,
         ChatEntryKind::Notice {
-            text: explanation(d, &question),
+            text: explanation(d, &lower, target),
         },
     );
     chat.state.thread_receipts.insert(key, (digest, seq));
@@ -1529,6 +1614,84 @@ mod tests {
         assert_eq!(d[0].state, DecisionState::Withdrawn);
         assert!(list(&root, false).is_empty());
         assert_eq!(list(&root, true).len(), 2);
+    }
+
+    #[test]
+    fn only_unambiguous_references_narrow_the_explanation() {
+        for q in ["option 2", "the second one", "choice #2", "2nd option"] {
+            assert_eq!(focus(q, 2, None), Some(1));
+        }
+        for q in [
+            "option 3",
+            "90 days",
+            "first or second option",
+            "option 1 vs 2",
+            "compare both",
+            "can i undo the other one?",
+            "eli5",
+        ] {
+            assert_eq!(focus(q, 2, Some(1)), None);
+        }
+        assert_eq!(focus("can i undo that?", 2, Some(2)), None);
+    }
+
+    #[test]
+    fn option_followup_survives_unrelated_events_and_replays_until_answered() {
+        let a = root("focus-a");
+        let b = root("focus-b");
+        let d = add(&a, &[ask("Keep logs?")], None).unwrap().remove(0);
+        let other = add(&b, &[ask("Change font?")], None).unwrap().remove(0);
+        assert_eq!((d.id, d.rev), (other.id, other.rev));
+        let query = |key: &str, message: &str| DecisionAnswer {
+            id: d.id,
+            clarify: Some(message.into()),
+            request_id: Some(key.into()),
+            expected_rev: Some(d.rev),
+            by: Some("human:owner".into()),
+            via: app(),
+            ..Default::default()
+        };
+        let first = query("first", "What about option 1?");
+        answer(&a, &first).unwrap();
+        answer(
+            &a,
+            &query("next", "What happens if I pick the second option?"),
+        )
+        .unwrap();
+        answer(&a, &first).unwrap();
+        update(&a, |chat| {
+            chat.push(
+                None,
+                None,
+                ChatEntryKind::Notice {
+                    text: "Unrelated work finished".into(),
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+        let undo = query("undo", "Can I undo that?");
+        answer(&b, &undo).unwrap();
+        answer(&a, &undo).unwrap();
+        let last = |root: &Path| match &read_entries(&chat_dir(root)).last().unwrap().entry {
+            ChatEntryKind::Notice { text } => text.clone(),
+            _ => panic!("expected notice"),
+        };
+        assert!(last(&b).contains("1. Yes"));
+        assert!(last(&a).contains("Option 2 — No"));
+        assert!(last(&a).contains("No further consequence is recorded."));
+        assert!(last(&a).contains("undo"));
+        assert_eq!(list(&a, false), vec![d.clone()]);
+        assert!(said(&a).is_empty() && status(&a).queue.is_empty());
+        answer(
+            &a,
+            &DecisionAnswer {
+                expected_rev: Some(d.rev),
+                ..pick_by(d.id, "1", "human:owner")
+            },
+        )
+        .unwrap();
+        assert!(read_state(&chat_dir(&a), &a).decision_focus.is_empty());
     }
 
     #[test]

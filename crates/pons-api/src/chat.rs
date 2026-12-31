@@ -363,6 +363,9 @@ pub struct ChatState {
     /// They outlive sessions.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub decisions: Vec<decisions::Decision>,
+    /// Last option discussed per open decision (card revision, zero-based index).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) decision_focus: std::collections::BTreeMap<u64, (u64, usize)>,
     /// The last decision id given out.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub last_decision: u64,

@@ -2297,7 +2297,11 @@ a pair of notices using the card's original choices and explanation. This
 does not enqueue a turn, change the decision or supply evidence of consent.
 A repeated request returns the first receipt. Mixing answer and clarification
 fields is invalid. Selecting an option or submitting a custom answer is a
-separate action. Phone drafts and retry IDs stay in memory.
+separate action. A question about a single numbered option leads with its
+recorded consequence. “Can I undo that?” refers to the last option discussed
+in this conversation on that open card revision. Ambiguous references show
+the full card. Retries preserve newer focus and closing the card clears it.
+Phone drafts and retry IDs stay in memory.
 
 ## Conversation storage (#312)
 
