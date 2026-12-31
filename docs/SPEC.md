@@ -8923,8 +8923,12 @@ route remains available and unrelated chats keep working.
 
 Resolving @general never creates a workspace, including during authorization.
 Opening via MCP, the CLI or a paired client reads the old transcript and
-returns created=false. A fresh profile gets an empty history. Settled history
-cannot invoke or enumerate MCP connections. Existing watches and outstanding
+returns created=false. A fresh profile gets an empty history. The daemon requires a
+live General turn before listing or calling MCP connection tools. A watch,
+queued message or pending request alone grants no access. Discovery also
+checks the same session and turn before returning the list. Tool calls
+recheck after initialization, immediately before submitting the action.
+An already submitted call keeps its original result. Existing watches and outstanding
 work use the original identity. Explicit legacy writes remain compatible.
 
 The CLI and MCP global overview and watch list include private instructions.

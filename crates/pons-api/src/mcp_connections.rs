@@ -520,10 +520,13 @@ pub fn serve(repo: &Path, request: crate::Request) -> Result<Value, String> {
         }
         _ => {}
     }
-    let root = caller_root(repo)?;
+    let (root, turn) = caller_root(repo)?;
     match request {
         crate::Request::McpConnectionTools => {
             let listed = tools_for(&root)?;
+            // Discovery can wait on several servers. Never pass a previous
+            // turn's tool catalog to an idle or replacement session.
+            recheck_turn(turn)?;
             for e in &listed.errors {
                 eprintln!(
                     "ponsd: listing the MCP connection {}'s tools: {}",
@@ -532,29 +535,39 @@ pub fn serve(repo: &Path, request: crate::Request) -> Result<Value, String> {
             }
             serde_json::to_value(listed).map_err(|e| e.to_string())
         }
-        crate::Request::McpConnectionCall { tool, arguments } => call_for(&root, &tool, arguments)
-            .inspect_err(|e| {
+        crate::Request::McpConnectionCall { tool, arguments } => {
+            call_for(&root, &tool, arguments, turn).inspect_err(|e| {
                 eprintln!("ponsd: an MCP connection call failed: {e}");
-            }),
+            })
+        }
         other => Err(format!("not an MCP connection request: {other:?}")),
     }
 }
 
-/// The root a request's repo resolves to, as requests resolve it: the
-/// general chat's workspace, else the repo it's in.
-fn caller_root(repo: &Path) -> Result<PathBuf, String> {
-    if let Some(root) = crate::chat::general::lookup(repo) {
-        if !root.is_dir() || crate::chat::status(&root).history_only {
-            return Err("earlier conversation history cannot use MCP connections".into());
-        }
-        return Ok(root);
+type GeneralTurn = (String, u64);
+
+fn recheck_turn(turn: Option<GeneralTurn>) -> Result<(), String> {
+    if turn.is_some() && crate::chat::general::overview_turn() != turn {
+        return Err("General turn changed while connecting to the MCP server".into());
     }
-    pons_engine::find_root(repo).map_err(|_| {
+    Ok(())
+}
+
+/// Resolve a project or bind a legacy workspace to its active session and turn.
+fn caller_root(repo: &Path) -> Result<(PathBuf, Option<GeneralTurn>), String> {
+    if let Some(root) = crate::chat::general::lookup(repo) {
+        // A watch keeps history controls available, but is not a running turn.
+        let turn = crate::chat::general::overview_turn()
+            .ok_or("earlier conversation history cannot use MCP connections without an active General turn")?;
+        return Ok((root, Some(turn)));
+    }
+    let root = pons_engine::find_root(repo).map_err(|_| {
         format!(
             "{} isn't in a Pons repo, so no MCP connection is granted to it",
             repo.display()
         )
-    })
+    })?;
+    Ok((root, None))
 }
 
 fn tools_for(root: &Path) -> Result<ConnectionTools, String> {
@@ -675,7 +688,12 @@ fn session_tool(connection: &str, mut tool: Value) -> Result<Value, String> {
     Ok(tool)
 }
 
-fn call_for(root: &Path, tool: &str, arguments: Value) -> Result<Value, String> {
+fn call_for(
+    root: &Path,
+    tool: &str,
+    arguments: Value,
+    turn: Option<GeneralTurn>,
+) -> Result<Value, String> {
     let (name, remote) = split_tool(tool)
         .ok_or_else(|| format!("{tool:?} isn't an MCP connection's tool (<connection>__<tool>)"))?;
     let connection = store::get(name)?;
@@ -691,6 +709,12 @@ fn call_for(root: &Path, tool: &str, arguments: Value) -> Result<Value, String> 
         _ => return Err(format!("{tool}'s arguments must be an object")),
     };
     let mut session = Session::open(&connection, CALL_TIMEOUT)?;
+    // Initialization may outlive the turn. Stop before submitting the
+    // action, but keep the actual receipt once it has been submitted.
+    if let Err(error) = recheck_turn(turn) {
+        session.close();
+        return Err(error);
+    }
     let result = session.request(
         "tools/call",
         json!({ "name": remote, "arguments": arguments }),

@@ -259,6 +259,17 @@ async fn ponsd_checks_the_general_chats_messages_before_queueing() {
     )
     .await
     .unwrap();
+    // A retained watch keeps owner controls, not access to connection tools.
+    for (method, params) in [
+        ("mcp_connection_tools", Value::Null),
+        (
+            "mcp_connection_call",
+            json!({"tool":"missingfixture__echo"}),
+        ),
+    ] {
+        let error = socket(&sock, GENERAL, method, params).await.unwrap_err();
+        assert!(error.contains("active General turn"), "{error}");
+    }
     // A retained watch cannot by itself dispatch a new project message.
     for (repo, method, params) in [
         (
@@ -306,6 +317,10 @@ async fn ponsd_checks_the_general_chats_messages_before_queueing() {
     })
     .await
     .unwrap();
+    let tools = socket(&sock, GENERAL, "mcp_connection_tools", Value::Null)
+        .await
+        .unwrap();
+    assert_eq!(tools["tools"], json!([]));
     socket(
         &sock,
         &project,
