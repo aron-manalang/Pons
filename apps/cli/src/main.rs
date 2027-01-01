@@ -2696,6 +2696,9 @@ fn command_hold(
     use pons_api::chat::approvals::DispatchHold;
     use serde_json::{Value, json};
     let (tool, input) = match command {
+        Command::Init { .. } => ("pons_init", Value::Null),
+        Command::Repos(ReposCommand::Add { .. }) => ("pons_repo_add", Value::Null),
+        Command::Repos(ReposCommand::Rm { .. }) => ("pons_repo_remove", Value::Null),
         Command::Land { .. } => ("pons_land", Value::Null),
         Command::Unland { .. } => ("pons_unland", Value::Null),
         Command::Set(SetCommand::Land { .. }) => ("pons_set_land", Value::Null),

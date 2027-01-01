@@ -1729,7 +1729,10 @@ impl DispatchHold {
         crate::mcp_connections::split_tool(tool).is_some()
             || matches!(
                 tool,
-                "pons_land"
+                "pons_init"
+                    | "pons_repo_add"
+                    | "pons_repo_remove"
+                    | "pons_land"
                     | "pons_unland"
                     | "pons_set_land"
                     | "pons_task_land"

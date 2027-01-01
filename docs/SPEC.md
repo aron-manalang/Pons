@@ -9082,6 +9082,11 @@ still needs the usual policy and owner checks. Ending a turn cancels
 unanswered cards. An already approved landing retains its checks on
 the original hold generation and reviewed change.
 
+The CLI and MCP check the launch hold before repository initialization,
+registration (including a display name change) or removal. Registration
+and removal recheck the hold generation after resolving the target.
+These checks leave owner actions and previously started work alone.
+
 The CLI checks the same rules as MCP before a run can land a lane, set
 or task, undo a landing, add or run a queue, queue an exit, push trunk or
 a lane, change deployment settings, revert trunk or publish. The launch

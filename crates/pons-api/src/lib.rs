@@ -2495,6 +2495,7 @@ pub fn registered_repos() -> Result<Vec<pons_core::registry::RepoEntry>, String>
 pub fn repo_add(path: &Path, name: Option<&str>) -> Result<pons_core::registry::RepoEntry, String> {
     let root = pons_engine::find_root(path).map_err(|e| e.to_string())?;
     sandbox::check_new_repo(&root)?;
+    chat::approvals::DispatchHold::recheck_current()?;
     pons_core::registry::add(&root, name).map_err(|e| e.to_string())
 }
 
@@ -2502,6 +2503,7 @@ pub fn repo_add(path: &Path, name: Option<&str>) -> Result<pons_core::registry::
 /// if the directory no longer exists.
 pub fn repo_remove(path: &Path) -> Result<bool, String> {
     let root = pons_engine::find_root(path).unwrap_or_else(|_| path.to_owned());
+    chat::approvals::DispatchHold::recheck_current()?;
     pons_core::registry::remove(&root).map_err(|e| e.to_string())
 }
 

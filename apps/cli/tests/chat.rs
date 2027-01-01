@@ -1054,6 +1054,9 @@ fn protected_cli_commands_check_the_launching_chat_before_dispatch() {
         for args in [
             &["queue", "run"][..],
             &["queue", "add", "queued"],
+            &["init", "."],
+            &["repos", "add", ".", "--name", "unexpected"],
+            &["repos", "rm", "."],
             &["land", "queued"],
             &["push"],
             &["push", "--lane", "queued"],
@@ -3957,6 +3960,18 @@ fn settled_general_cannot_start_protected_work() {
     );
     for mode in ["ask", "auto", "full"] {
         env.ok(&["chat", "--general", "mode", mode]);
+        let before = env.json(&["repos", "list"]);
+        for tool in ["pons_repo_add", "pons_repo_remove", "pons_init"] {
+            let mut input = json!({"path": env.root});
+            if tool == "pons_repo_add" {
+                input["name"] = json!("unexpected");
+            }
+            let (err, text) = mcp.call_tool(tool, input.clone());
+            assert!(err && text.contains("settled history"), "{tool}: {text}");
+            let reply = prompt(&mut mcp, &format!("mcp__pons__{tool}"), input);
+            assert_eq!(reply["behavior"], "deny", "{reply}");
+        }
+        assert_eq!(env.json(&["repos", "list"]), before);
         let args = json!({"repo": env.root, "lane": "work"});
         for tool in ["pons_land", "pons_push", "pons_publish", "pons_queue_run"] {
             let (err, text) = mcp.call_tool(tool, args.clone());
