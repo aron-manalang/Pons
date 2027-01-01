@@ -1,3 +1,4 @@
+import { duplicateLabels } from "../../../packages/pons-client/src/threadLabels.ts";
 import { decisionBinding, decisionNotice } from "./decisionFollowUp.ts";
 import { readWorkers } from "./threadWorkers.ts";
 import { groupWorkerReturns, isWorkerReturn, workerReadWindow } from "../../../packages/pons-client/src/workerNotice.ts";
@@ -30,6 +31,20 @@ export function peerCatalog(value: unknown, path: string): Conversation[] {
   const rows = value.filter(r => belongs(r, path));
   if (new Set(rows.map(r => r.thread_id)).size !== rows.length) throw new Error("Ambiguous conversation");
   return rows.sort((a, b) => b.created_ms - a.created_ms);
+}
+
+export type PeerRow = Conversation & { displayTitle: string };
+
+export function peerRows(value: unknown, path: string): PeerRow[] {
+  const rows = peerCatalog(value, path);
+  // Match the host sidebar before narrowing to this checkout. Never use
+  // a peer-supplied display title or expose the other rows to the view.
+  const labels = duplicateLabels((value as Conversation[]).filter(row =>
+    typeof row?.thread_id === "string" && typeof row.title === "string" && Number.isSafeInteger(row.created_ms)));
+  return rows.map(row => {
+    const label = labels.get(row.thread_id);
+    return { ...row, displayTitle: label ? row.title + " · " + label : row.title };
+  });
 }
 
 export async function peerWorkers(value: unknown, path: string, id: string, resultSeq: number) {

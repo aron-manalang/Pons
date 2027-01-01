@@ -3,7 +3,7 @@ import { workerNotice } from "../../../../packages/pons-client/src/workerNotice.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { activityRoute } from "../checkoutCompare";
 import { api, onEvent, type MachineEvent } from "../api";
-import { peerWorkers, peerCatalog, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination, type PeerDecision } from "../pairedChat";
+import { peerWorkers, peerRows, type PeerRow, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination, type PeerDecision } from "../pairedChat";
 import type { Conversation } from "../threadRules";
 
 export function PairedChat({ target, name, project, close, online }: {
@@ -16,7 +16,7 @@ export function PairedChat({ target, name, project, close, online }: {
   const [text, edit] = useState("");
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
-  const [rows, list] = useState<Conversation[]>();
+  const [rows, list] = useState<PeerRow[]>();
   const [revision, refresh] = useState(0);
   const [selected, select] = useState<string>();
   const [messages, show] = useState<ReturnType<typeof peerMessages>>();
@@ -32,7 +32,7 @@ export function PairedChat({ target, name, project, close, online }: {
 
   const feed = useRef<ReturnType<typeof peerWindow> | undefined>(undefined);
   const [stale, markStale] = useState(false);
-  const [latest, update] = useState<Conversation>();
+  const [latest, update] = useState<PeerRow>();
   const unavailable = stale || !online;
   const recheck = useRef(false);
   const { report } = target;
@@ -43,7 +43,7 @@ export function PairedChat({ target, name, project, close, online }: {
     let timer: number;
     let reading = false;
     let notified = false;
-    let catalog: Conversation[] = [];
+    let catalog: PeerRow[] = [];
     let nextCatalog = 0;
     if (!selected) feed.current = undefined;
     else if (!feed.current?.matches(machine, path, selected)) feed.current = peerWindow(machine, path, selected);
@@ -63,7 +63,7 @@ export function PairedChat({ target, name, project, close, online }: {
         if (checkCatalog) {
           const value = await api.pairedChat(machine, {op:"list"});
           if (cancelled) return;
-          catalog = peerCatalog(value, path);
+          catalog = peerRows(value, path);
           nextCatalog = performance.now() + 5000;
           list(catalog);
         }
@@ -141,7 +141,7 @@ export function PairedChat({ target, name, project, close, online }: {
     {unavailable && <div role="status">Waiting to reconnect to {name}. Sending is paused.</div>}
     {selected ? <>
       <button className="btn ghost small" onClick={() => { select(undefined); update(undefined); show(undefined); setCards([]); fail(""); }}>Back to chats</button>
-      <h3>{!unavailable && current?.title}</h3>
+      <h3>{!unavailable && current?.displayTitle}</h3>
       {current && <PeerWorkers paused={unavailable} key={JSON.stringify([machine, path, selected])}
         machine={machine} path={path} thread={selected} resultSeq={resultSeq} />}
       {!unavailable && current && !current.held && cards.map(card => (
@@ -200,7 +200,7 @@ export function PairedChat({ target, name, project, close, online }: {
       {rows?.length === 0 && <div className="muted">No chats here yet.</div>}
       {!unavailable && rows?.map(row => <button key={row.thread_id} className="btn ghost small" disabled={busy}
         onClick={() => { fail(""); select(row.thread_id); }}>
-        {row.title}{row.archived ? " · Archived" : ""}</button>)}
+        {row.displayTitle}{row.archived ? " · Archived" : ""}</button>)}
     </>}
   </dialog>;
 }

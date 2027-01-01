@@ -2647,7 +2647,9 @@ sandbox grants bind the run, actor, working directory, tool and input digest.
 Desktop and paired owner phones use New Chat, Recents, Search and Inbox.
 When titles repeat, desktop and phone chat lists show “Chat 1”, “Chat 2”
 and so on in creation order across the host's recent and archived chats.
-The hints stay in place through search and activity changes. Renaming a
+The paired Mac project list and open chat use the same host numbering
+even when other chats are outside that project. The hints stay in place
+through search and activity changes. Renaming a
 chat can change the numbering. Only the thread ID controls routing.
 When the latest completed desktop reply is taller than the transcript,
 “Start of reply” below it moves keyboard focus and scrolls to its opening.

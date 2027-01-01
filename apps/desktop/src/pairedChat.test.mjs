@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { peerWorkers, peerWindow, peerCatalog, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
+import { peerWorkers, peerWindow, peerCatalog, peerRows, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
 
 const path = "/Atlas";
 const row = { repo: path, thread_id: crypto.randomUUID(), archived: false, held: false, title: "Test" };
@@ -272,4 +272,16 @@ test("paired cards require a unique thread binding and disappear on a status-onl
   assert.deepEqual(read([{...card,state:"answered"}]).cards,[]);
   for (const held of [true,null,undefined]) assert.deepEqual(read([card],{...row,held}).cards,[]);
   assert.deepEqual(read([card],{...row,archived:true}).cards,[]);
+});
+
+test("paired chat hints match host numbering without listing other projects", () => {
+  const a = { ...row, created_ms: 1, repo: null, thread_id: crypto.randomUUID() };
+  const b = { ...row, created_ms: 2, archived: true, displayTitle: "Forged" };
+  const c = { ...row, created_ms: 3, thread_id: crypto.randomUUID() };
+  const rows = peerRows([null, c, a, b, { title: 3 }], path);
+  assert.deepEqual(rows.map(r => [r.thread_id, r.title, r.displayTitle]), [
+    [c.thread_id, "Test", "Test · Chat 3"], [b.thread_id, "Test", "Test · Chat 2"],
+  ]);
+  assert.equal(peerRows([b], path)[0].displayTitle, "Test");
+  assert.throws(() => peerRows([c, c], path));
 });
