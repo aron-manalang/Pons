@@ -85,3 +85,22 @@ test("worker permissions show the combined rule without implying launch consent"
   }
   assert.doesNotMatch(read({ worker_mode: "Auto", blockers: ["origin_mismatch"] }).lines.join(), /Auto/);
 });
+
+test("changed checkout shows the saved reference alongside the live one", () => {
+  const compare = (saved_revision, source_revision) => read({
+    saved_revision, current: { ...current, decisions: [], source_revision },
+    blockers: ["evidence_changed", "unknown_deployment_base"],
+  }).lines;
+  const before = "a".repeat(40), after = "b".repeat(64);
+  assert.deepEqual(compare(before, after), [
+    "Checkout bbbbbbbbbbbb", "Last saved checkpoint · aaaaaaaaaaaa",
+    "Evidence changed since the saved checkpoint.", "Deployed revision unknown",
+  ]);
+  assert.equal(compare(before, before.toUpperCase()).length, 3);
+  assert.equal(compare("private", after).length, 3);
+  assert.equal(compare(before, null)[0], "Last saved checkpoint · aaaaaaaaaaaa");
+  const similar = before.slice(0, 12) + "c".repeat(28);
+  assert.deepEqual(compare(before, similar).slice(0, 2), [
+    "Checkout aaaaaaaaaaaac", "Last saved checkpoint · aaaaaaaaaaaaa",
+  ]);
+});

@@ -3206,6 +3206,10 @@ present. Decisions and pending approvals remain visible.
 
 The desktop catalog reports holds separately from pending owner requests.
 Opening Operation details reads a timestamped checkpoint for that thread.
+When the checkout changed, desktop and phone show the current and last
+saved revisions together. Both use twelve characters unless more are
+needed to distinguish them. An unverified or changed origin suppresses the
+current revision. Neither revision identifies a deployed version.
 Refresh reads again without saving or resuming. Each reply identifies its
 thread. The desktop shows only option numbers, local landing outcomes and
 known blocker descriptions. Both placing and releasing a hold require

@@ -35,7 +35,7 @@ const reasons = new Map([
 ]);
 
 function revision(value?: string | null) {
-  return typeof value === "string" && !/^0+$/.test(value) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value) ? value.slice(0, 12) : null;
+  return typeof value === "string" && !/^0+$/.test(value) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(value) ? value : null;
 }
 
 function option(n: number | null) {
@@ -54,13 +54,19 @@ export function describeEvidence(id: string, evidence: ThreadEvidence) {
     : blockers.includes("origin_unverified")
       ? "Pons couldn’t verify the GitHub repository. Check that the original checkout is available."
       : null;
-  if (targetIssue) {
-    lines.push(targetIssue);
-    const saved = revision(evidence.saved_revision);
-    if (saved) lines.push("Last saved checkpoint · " + saved);
-  }
+  if (targetIssue) lines.push(targetIssue);
   const source = targetIssue ? null : revision(current.source_revision);
-  if (source) lines.push("Checkout " + source);
+  const saved = revision(evidence.saved_revision);
+  const showSaved = (targetIssue || blockers.includes("evidence_changed")) && saved
+    && source?.toLowerCase() !== saved.toLowerCase();
+  // Extend colliding prefixes just enough to distinguish two verified IDs.
+  let width = 12;
+  if (showSaved && source && saved) {
+    while (width < Math.max(source.length, saved.length)
+      && source.slice(0, width).toLowerCase() === saved.slice(0, width).toLowerCase()) width++;
+  }
+  if (source) lines.push("Checkout " + source.slice(0, width));
+  if (showSaved && saved) lines.push("Last saved checkpoint · " + saved.slice(0, width));
   if (evidence.worker_mode !== undefined && !targetIssue) {
     if (evidence.worker_mode === "Ask" || evidence.worker_mode === "Auto") {
       lines.push(evidence.worker_mode === "Ask"
@@ -88,7 +94,7 @@ export function describeEvidence(id: string, evidence: ThreadEvidence) {
   for (const { outcome } of current.landing_receipts ?? []) {
     const commit = revision(outcome.commit_id);
     lines.push(outcome.status === "recorded_locally" && commit
-      ? "Landed locally · " + commit : "Landing unverified");
+      ? "Landed locally · " + commit.slice(0, 12) : "Landing unverified");
   }
   for (const b of blockers) {
     if (targetIssue && ["origin_mismatch", "origin_unverified", "unknown_source_revision", "evidence_changed"].includes(b)) continue;
