@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matchesBrowserReview } from './browserReview.ts';
+import { matchesBrowserFrame, matchesBrowserReview } from './browserReview.ts';
 
 const card = { conversation: 'chat A', actor: 'agent', run: '42', origin: 'https://example.test:8443',
   revision: 'f'.repeat(32), approved: false };
@@ -21,5 +21,18 @@ test('review only shows an exact canonical HTTPS origin', () => {
   for (const origin of ['http://example.test', 'https://example.test/path', 'https://example.test?token=hidden',
     'https://example.test#secret', 'https://user@example.test', 'javascript:void(0)', 'invalid']) {
     assert.equal(matches({ origin }), false);
+  }
+});
+
+test('viewport pixels require the active approved host, chat, revision and exact bounded size', () => {
+  const control = { repo: 'book', card: { ...card, approved: true } };
+  const frame = { repo: 'book', conversation: card.conversation, revision: card.revision,
+    width: 2, height: 1, rgba: new Uint8ClampedArray(8) };
+  assert.ok(matchesBrowserFrame(control, frame));
+  assert.equal(matchesBrowserFrame({ ...control, card }, frame), false);
+  for (const wrong of [{repo:'mini'}, {conversation:'chat B'}, {revision:'a'.repeat(32)}, {width:0},
+    {height:0.5,width:4}, {width:2561,rgba:new Uint8ClampedArray(2561*4)}, {height:1601,rgba:new Uint8ClampedArray(1601*8)},
+    {rgba:new Uint8ClampedArray(7)}, {rgba:new Uint8Array(8)}]) {
+    assert.equal(matchesBrowserFrame(control, { ...frame, ...wrong }), false);
   }
 });

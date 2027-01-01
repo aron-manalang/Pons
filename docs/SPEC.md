@@ -1393,7 +1393,13 @@ and after capture and refuses embedded frames. Images may contain private
 data. Keep them in memory only, discard on switching chats, and never
 forward them as agent screenshots, logs or remote previews. The driver
 accepts up to 3 MiB of base64 PNG and decodes at most 2560 by 1600 pixels.
-There is no production pane or transport for these frames yet.
+The desktop review card offers Show preview only when an approved local
+source supplies the optional preview operation. It requests one frame at
+a time and waits 500 ms between frames. A hidden page, invalid response,
+failure or two-second request timeout clears the canvas and pauses updates
+until the owner reopens it. Hide preview, takeover and switching cards
+discard the frame and cancel pending requests. This is view-only.
+Production chat sources do not yet provide the frame transport.
 
 Only the test harness can inject a synthetic page. The driver exposes no
 navigation, arbitrary CDP commands, profile selection or agent tools.

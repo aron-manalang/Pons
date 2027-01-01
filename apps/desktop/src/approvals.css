@@ -47,3 +47,12 @@ textarea.secret-input { -webkit-text-security: disc; text-security: disc; resize
 .browser-review .browser-run { color: var(--text-2); font-size: 12px; }
 .browser-review .browser-run bdi { font-family: var(--mono); }
 .browser-review .chat-approval-actions { flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.browser-preview { color: var(--text-2); font-size: 12px; }
+.browser-preview canvas:not([hidden]) {
+  display: block;
+  margin: 6px auto 0;
+  max-width: 100%;
+  max-height: min(32vh, 320px);
+  border-radius: 6px;
+  pointer-events: none;
+}
