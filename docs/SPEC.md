@@ -1367,7 +1367,12 @@ Each command accepts at most 128 intervening events and 8 MiB of replies.
 A read shares a ten-second deadline across frame lookup, accessibility
 capture and frame recheck. Navigation events invalidate the document even
 if the URL returns to its original value. A lost connection or mismatched
-reply ends the driver. Consent is checked before dispatch and again before
+reply ends the driver. Each lease can attach only once. A detected
+transport failure, close or dropped driver retires its lease and removes
+the site review from the owner view. A second attachment cannot disturb
+the original driver. Recovery requires an explicit owner handback, a fresh
+disposable context and a new site approval, even for the same run and URL.
+Consent is checked before dispatch and again before
 returning content, without holding the owner lock during browser I/O.
 A host can wait up to ten seconds for a literal substring of one projected
 static text item. Queries must contain non-whitespace and fit in 256 bytes.

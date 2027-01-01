@@ -16,11 +16,21 @@ pub enum DriverError {
 
 use DriverError::{Disconnected, Limit, Protocol, Read};
 
+// Only a successful claim owns retirement. A rejected duplicate must not
+// invalidate the original driver. Retire before transport cleanup on drop.
+struct Attachment(Lease);
+
+impl Drop for Attachment {
+    fn drop(&mut self) {
+        self.0.retire();
+    }
+}
+
 pub struct Driver {
+    attachment: Attachment,
     pipe: BrowserPipe,
     target: String,
     session: Option<String>,
-    lease: Lease,
     sequence: u64,
     epoch: u64,
     failed: bool,
@@ -47,12 +57,15 @@ impl Driver {
         if target.is_empty() || target.len() > 256 {
             return Err(Protocol);
         }
+        if !lease.attach() {
+            return Err(Disconnected);
+        }
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut driver = Self {
             pipe,
             target,
             session: None,
-            lease: lease.clone(),
+            attachment: Attachment(lease.clone()),
             sequence: 0,
             epoch: 0,
             failed: false,
@@ -128,7 +141,7 @@ impl Driver {
             .lock()
             .map_err(|_| Disconnected)?
             .check(
-                &self.lease,
+                &self.attachment.0,
                 review,
                 review.origin(),
                 Operation::ReadRedacted,
@@ -152,7 +165,7 @@ impl Driver {
         let ticket = consent
             .lock()
             .map_err(|_| Disconnected)?
-            .begin_read(&self.lease, review, before)
+            .begin_read(&self.attachment.0, review, before)
             .map_err(Read)?;
         let result = self.call("Accessibility.getFullAXTree", args, deadline)?;
         let after = self.document(deadline)?;
@@ -187,9 +200,22 @@ impl Driver {
         params: Value,
         deadline: Instant,
     ) -> Result<Value, DriverError> {
-        if self.failed {
+        if self.failed || !self.attachment.0.available() {
             return Err(Disconnected);
         }
+        let result = self.exchange(method, params, deadline);
+        if result.is_err() {
+            self.attachment.0.retire();
+        }
+        result
+    }
+
+    fn exchange(
+        &mut self,
+        method: &str,
+        params: Value,
+        deadline: Instant,
+    ) -> Result<Value, DriverError> {
         self.failed = true;
         self.sequence = self.sequence.checked_add(1).ok_or(Limit)?;
         let mut request = json!({"id":self.sequence,"method":method,"params":params});
@@ -218,6 +244,7 @@ impl Driver {
     }
 
     pub fn close(mut self) -> Result<(), DriverError> {
+        self.attachment.0.retire();
         if !self.failed {
             let _ = self.pipe.send(
                 br#"{"id":0,"method":"Browser.close"}"#,

@@ -259,3 +259,123 @@ fn wait_stops_on_same_origin_navigation() {
     );
     driver.close().unwrap();
 }
+
+fn requester() -> Run {
+    Run {
+        conversation: "orders".into(),
+        actor: "agent".into(),
+        run: "resume".into(),
+    }
+}
+
+// Send the two attachment responses, then disconnect without answering
+// the first document read. Never open a browser or contact a site.
+fn short_lived_peer() -> BrowserPipe {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.env_clear().args([
+        "-c",
+        r#"
+        printf '{"id":1,"result":{"sessionId":"s"}}\000{"id":2,"sessionId":"s","result":{}}\000' >&4
+        /bin/sleep 0.3
+    "#,
+        "fixture",
+    ]);
+    BrowserPipe::spawn(cmd).unwrap()
+}
+
+#[test]
+fn lost_transport_retires_owner_card_and_lease() {
+    let mut session = Session::default();
+    let lease = session.hand_back(requester()).unwrap();
+    let review = session.request_site(&lease, URL).unwrap();
+    session.decide(&review, true).unwrap();
+    let consent = Mutex::new(session);
+    let mut driver = Driver::attach(short_lived_peer(), "fixture".into(), &lease).unwrap();
+    assert_eq!(
+        driver.read(&consent, &review),
+        Err(DriverError::Disconnected)
+    );
+    let mut session = consent.lock().unwrap();
+    assert!(session.owner_card("orders").is_none());
+    assert_eq!(
+        session.request_site(&lease, URL).unwrap_err(),
+        Stop::Unavailable
+    );
+    assert!(matches!(
+        Driver::attach(short_lived_peer(), "second".into(), &lease),
+        Err(DriverError::Disconnected)
+    ));
+    driver.close().unwrap();
+}
+
+#[test]
+fn duplicate_attachment_cannot_revoke_original_or_answer_a_dropped_review() {
+    let mut session = Session::default();
+    let lease = session.hand_back(requester()).unwrap();
+    let review = session.request_site(&lease, URL).unwrap();
+    let driver = Driver::attach(short_lived_peer(), "fixture".into(), &lease).unwrap();
+    assert!(matches!(
+        Driver::attach(short_lived_peer(), "other".into(), &lease),
+        Err(DriverError::Disconnected)
+    ));
+    assert!(session.owner_card("orders").is_some());
+    drop(driver);
+    assert!(session.owner_card("orders").is_none());
+    assert_eq!(session.decide(&review, true), Err(Stop::Unavailable));
+}
+
+#[test]
+#[ignore = "requires locally installed Chrome, isolated temporary profiles"]
+fn owner_handback_needs_a_new_browser_and_review() {
+    use pons_api::browser::OwnerAction;
+    let (first, pipe, target) = isolated_page(PAGE);
+    let mut session = Session::default();
+    let lease = session.hand_back(requester()).unwrap();
+    let review = session.request_site(&lease, URL).unwrap();
+    let revision = session.owner_card("orders").unwrap().revision.to_owned();
+    session
+        .owner_action("orders", &revision, OwnerAction::Allow)
+        .unwrap();
+    let consent = Mutex::new(session);
+    let mut driver = Driver::attach(pipe, target, &lease).unwrap();
+    assert!(!driver.read(&consent, &review).unwrap().is_empty());
+    consent
+        .lock()
+        .unwrap()
+        .owner_action("orders", &revision, OwnerAction::TakeOver)
+        .unwrap();
+    assert_eq!(
+        driver.read(&consent, &review),
+        Err(DriverError::Read(ReadError::Consent(Stop::OwnerControl)))
+    );
+    driver.close().unwrap();
+    let (second, pipe, target) = isolated_page("<main>Second browser</main>");
+    assert_ne!(first.path(), second.path());
+    let fresh = consent.lock().unwrap().hand_back(requester()).unwrap();
+    let next = consent.lock().unwrap().request_site(&fresh, URL).unwrap();
+    let mut driver = Driver::attach(pipe, target, &fresh).unwrap();
+    assert_eq!(
+        consent
+            .lock()
+            .unwrap()
+            .owner_action("orders", &revision, OwnerAction::Allow),
+        Err(Stop::StaleReview)
+    );
+    assert_eq!(
+        driver.read(&consent, &next),
+        Err(DriverError::Read(ReadError::Consent(
+            Stop::ApprovalRequired
+        )))
+    );
+    consent.lock().unwrap().decide(&next, true).unwrap();
+    assert_eq!(
+        driver.read(&consent, &review),
+        Err(DriverError::Read(ReadError::Consent(Stop::StaleReview)))
+    );
+    assert_eq!(
+        driver.read(&consent, &next).unwrap(),
+        [PageItem::Text("Second browser".into())]
+    );
+    driver.close().unwrap();
+    assert!(consent.lock().unwrap().owner_card("orders").is_none());
+}

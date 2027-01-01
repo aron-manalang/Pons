@@ -14,11 +14,33 @@ mod read;
 pub use read::{Document, PageItem, ReadError, ReadTicket};
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
 use url::{Host, Url};
 
 /// A capability held by the daemon for exactly one run. Never serialize it.
 #[derive(Clone)]
-pub struct Lease(Arc<()>);
+pub struct Lease(Arc<AtomicU8>);
+
+impl Lease {
+    const FRESH: u8 = 0;
+    const RETIRED: u8 = 2;
+
+    #[cfg(target_os = "macos")]
+    fn attach(&self) -> bool {
+        const ATTACHED: u8 = 1;
+        self.0
+            .compare_exchange(Self::FRESH, ATTACHED, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    fn retire(&self) {
+        self.0.store(Self::RETIRED, Ordering::Release);
+    }
+
+    fn available(&self) -> bool {
+        self.0.load(Ordering::Acquire) != Self::RETIRED
+    }
+}
 
 /// Identity for owner review, supplied by the authenticated dispatcher.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,7 +118,7 @@ impl Session {
         {
             return Err(Stop::InvalidRun);
         }
-        let lease = Lease(Arc::new(()));
+        let lease = Lease(Arc::new(AtomicU8::new(Lease::FRESH)));
         self.agent = Some(Agent {
             requester,
             lease: lease.clone(),
@@ -109,13 +131,18 @@ impl Session {
     /// Invalidate queued actions, pending decisions and in-flight results
     /// before giving the owner control or ending a run.
     pub fn take_over(&mut self) {
-        self.agent = None;
+        if let Some(agent) = self.agent.take() {
+            agent.lease.retire();
+        }
     }
 
     fn bound(&self, lease: &Lease) -> Result<&Agent, Stop> {
         let agent = self.agent.as_ref().ok_or(Stop::OwnerControl)?;
         if !Arc::ptr_eq(&agent.lease.0, &lease.0) {
             return Err(Stop::WrongRun);
+        }
+        if !lease.available() {
+            return Err(Stop::Unavailable);
         }
         Ok(agent)
     }
@@ -139,6 +166,9 @@ impl Session {
     /// Owner path only. A stale reply cannot consume the current request.
     pub fn decide(&mut self, review: &Review, allow: bool) -> Result<(), Stop> {
         let agent = self.agent.as_mut().ok_or(Stop::OwnerControl)?;
+        if !agent.lease.available() {
+            return Err(Stop::Unavailable);
+        }
         let current = agent.pending.as_ref().ok_or(Stop::StaleReview)?;
         if !Arc::ptr_eq(&current.id, &review.id) {
             return Err(Stop::StaleReview);

@@ -41,6 +41,9 @@ pub enum OwnerAction {
 impl Session {
     pub fn owner_card(&self, conversation: &str) -> Option<OwnerCard<'_>> {
         let agent = self.agent.as_ref()?;
+        if !agent.lease.available() {
+            return None;
+        }
         let review = agent.pending.as_ref().or(agent.approved.as_ref())?;
         let run = review.requester();
         (run.conversation == conversation).then_some(OwnerCard {
