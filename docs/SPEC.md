@@ -2384,7 +2384,9 @@ success response is pending. The model cannot obtain the owner receipt,
 answer, dismiss, grant permission or start a worker through this operation.
 The current session and running turn must still match. A live Claude
 tool call arriving before the daemon records the replay may wait up to
-600 ms for the same process, session and already-sent batch. A different
+600 ms for the same process, session and already-sent batch. The first
+two retries request 5 and 10 ms sleeps. Later sleeps are capped at 20 ms.
+Scheduling and state reads count against the deadline. A different
 turn, cancelled input or idle conversation cannot inherit this call.
 The projection
 includes queue size, pending counts, phase, hold and connection status.

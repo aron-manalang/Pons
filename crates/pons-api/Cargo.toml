@@ -26,5 +26,6 @@ url.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 pons-testkit.workspace = true
 tempfile.workspace = true

@@ -1452,13 +1452,21 @@ async fn active_state(root: &Path, session: &str) -> Result<ChatState, String> {
     let messages = batch.messages.clone();
     let uuid = batch.uuid.clone();
     let next = state.turns.checked_add(1).ok_or("invalid turn")?;
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(600);
-    for delay in [5, 10, 20, 30, 50, 75, 100, 125, 150] {
-        tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
-        if tokio::time::Instant::now() > deadline {
-            return Err("live acknowledgement timed out".into());
+    // A long backoff can leave an already committed replay unseen for
+    // most of the remaining budget. Keep the fast first polls and cap
+    // the gap, without extending the deadline for a slow state read.
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(600);
+    let mut delay = Duration::from_millis(5);
+    loop {
+        tokio::time::sleep_until((tokio::time::Instant::now() + delay).min(deadline)).await;
+        if tokio::time::Instant::now() >= deadline {
+            break;
         }
+        delay = (delay * 2).min(Duration::from_millis(20));
         state = checked_state(root)?;
+        if tokio::time::Instant::now() >= deadline {
+            break;
+        }
         tool_policy::require_session(&state, session)?;
         let live = state
             .live
@@ -1903,10 +1911,13 @@ mod tests {
         let root = super::super::tests::temp_home().join(new_session_id());
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_time()
+            .start_paused(true)
             .build()
             .unwrap();
         for case in [
             "accepted",
+            "delayed",
+            "late",
             "message",
             "process",
             "session",
@@ -1930,7 +1941,13 @@ mod tests {
             })
             .unwrap();
             let result = rt.block_on(async {
+                let start = tokio::time::Instant::now();
                 let (result, ()) = tokio::join!(biased; active_state(&root, "bound"), async {
+                    if case == "delayed" {
+                        tokio::time::sleep(Duration::from_millis(335)).await;
+                    } else if case == "late" {
+                        tokio::time::sleep(Duration::from_millis(610)).await;
+                    }
                     update(&root, |chat| {
                         let live = chat.state.live.as_mut().unwrap();
                         live.sent.clear();
@@ -1947,11 +1964,23 @@ mod tests {
                         Ok(())
                     }).unwrap();
                 });
+                if case == "delayed" {
+                    assert!(
+                        start.elapsed() <= Duration::from_millis(360),
+                        "{:?}",
+                        start.elapsed()
+                    );
+                } else if case == "late" {
+                    assert_eq!(
+                        result.as_ref().err().unwrap(),
+                        "live acknowledgement timed out"
+                    );
+                }
                 result
             });
             assert_eq!(
                 result.is_ok(),
-                case == "accepted",
+                matches!(case, "accepted" | "delayed"),
                 "{case} {:?}",
                 result.err()
             );
