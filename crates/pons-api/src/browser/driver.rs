@@ -1,10 +1,12 @@
 //! Read-only driver for one trusted disposable target. No arbitrary CDP
 //! calls, execution contexts, or raw browser replies cross this boundary.
+mod viewport;
 use super::{Document, Lease, Operation, PageItem, ReadError, Review, Session};
 use pons_platform::process::browser::BrowserPipe;
 use serde_json::{Value, json};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+pub use viewport::OwnerFrame;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum DriverError {
@@ -157,7 +159,7 @@ impl Driver {
         deadline: Instant,
     ) -> Result<(Document, Vec<PageItem>), DriverError> {
         self.check_read(consent, review)?;
-        let before = self.document(deadline)?;
+        let before = self.document(deadline, false)?;
         if expected.is_some_and(|previous| previous != &before) {
             return Err(Read(ReadError::WrongDocument));
         }
@@ -168,7 +170,7 @@ impl Driver {
             .begin_read(&self.attachment.0, review, before)
             .map_err(Read)?;
         let result = self.call("Accessibility.getFullAXTree", args, deadline)?;
-        let after = self.document(deadline)?;
+        let after = self.document(deadline, false)?;
         let nodes = result["nodes"].as_array().ok_or(Protocol)?;
         consent
             .lock()
@@ -178,8 +180,15 @@ impl Driver {
             .map_err(Read)
     }
 
-    fn document(&mut self, deadline: Instant) -> Result<Document, DriverError> {
+    fn document(&mut self, deadline: Instant, single_frame: bool) -> Result<Document, DriverError> {
         let result = self.call("Page.getFrameTree", json!({}), deadline)?;
+        if single_frame
+            && result["frameTree"]
+                .get("childFrames")
+                .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
+        {
+            return Err(Read(ReadError::WrongDocument));
+        }
         let frame = &result["frameTree"]["frame"];
         if frame.get("parentId").is_some() || frame.get("unreachableUrl").is_some() {
             return Err(Read(ReadError::WrongDocument));
@@ -287,6 +296,7 @@ fn response(request: &Value, bytes: &[u8], epoch: &mut u64) -> Result<Option<Val
         | "Target.targetCrashed" => return Err(Disconnected),
         "Page.frameNavigated"
         | "Page.navigatedWithinDocument"
+        | "Page.frameAttached"
         | "Page.frameDetached"
         | "Page.frameStartedNavigating"
         | "Page.frameStartedLoading"
@@ -333,6 +343,7 @@ mod tests {
             "Page.navigatedWithinDocument",
             "Page.frameNavigated",
             "Page.documentOpened",
+            "Page.frameAttached",
             "Page.frameDetached",
             "Page.loadEventFired",
         ] {
@@ -340,7 +351,7 @@ mod tests {
                 serde_json::to_vec(&json!({"sessionId":"a","method":name,"params":{}})).unwrap();
             assert_eq!(response(&request, &bytes, &mut epoch), Ok(None));
         }
-        assert_eq!(epoch, 5);
+        assert_eq!(epoch, 6);
         assert_eq!(
             response(
                 &request,

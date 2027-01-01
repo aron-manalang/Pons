@@ -411,3 +411,81 @@ fn takeover_interrupts_a_stalled_document_reply() {
     assert!(consent.lock().unwrap().owner_card("orders").is_none());
     driver.close().unwrap();
 }
+
+#[test]
+#[ignore = "requires locally installed Chrome, isolated temporary profile"]
+fn owner_viewport_tracks_page_and_expires_with_review() {
+    let (_temp, pipe, target) = isolated_page(r#"<body bgcolor="red"><main>Orders</main></body>"#);
+    let mut session = Session::default();
+    let lease = session.hand_back(requester()).unwrap();
+    let review = session.request_site(&lease, URL).unwrap();
+    let revision = session.owner_card("orders").unwrap().revision.to_owned();
+    let consent = Mutex::new(session);
+    let mut driver = Driver::attach(pipe, target, &lease).unwrap();
+    assert!(driver.owner_frame(&consent, "orders", &revision).is_err());
+    consent.lock().unwrap().decide(&review, true).unwrap();
+    assert!(driver.owner_frame(&consent, "other", &revision).is_err());
+    assert!(driver.owner_frame(&consent, "orders", "stale").is_err());
+    let start = Instant::now();
+    let frame = driver.owner_frame(&consent, "orders", &revision).unwrap();
+    {
+        let session = consent.lock().unwrap();
+        let pixels = frame.pixels(&session, "orders", &revision).unwrap();
+        eprintln!(
+            "owner viewport {:?} in {:?}",
+            pixels.dimensions(),
+            start.elapsed()
+        );
+        assert_eq!(
+            pixels.get_pixel(pixels.width() / 2, pixels.height() / 2).0,
+            [255, 0, 0, 255]
+        );
+        assert!(frame.pixels(&session, "other", &revision).is_err());
+        assert_eq!(
+            session.check(
+                &lease,
+                &review,
+                URL,
+                pons_api::browser::Operation::Screenshot
+            ),
+            Err(Stop::OwnerOnly)
+        );
+    }
+    let next = {
+        let mut session = consent.lock().unwrap();
+        let replacement = session.request_site(&lease, URL).unwrap();
+        session.decide(&replacement, true).unwrap();
+        session.owner_card("orders").unwrap().revision.to_owned()
+    };
+    assert!(
+        frame
+            .pixels(&consent.lock().unwrap(), "orders", &next)
+            .is_err()
+    );
+    assert!(driver.owner_frame(&consent, "orders", &revision).is_err());
+    let fresh = driver.owner_frame(&consent, "orders", &next).unwrap();
+    consent.lock().unwrap().take_over();
+    assert!(
+        fresh
+            .pixels(&consent.lock().unwrap(), "orders", &next)
+            .is_err()
+    );
+    driver.close().unwrap();
+}
+
+#[test]
+#[ignore = "requires locally installed Chrome, isolated temporary profile"]
+fn owner_preview_rejects_embedded_frames() {
+    let (_temp, pipe, target) = isolated_page("<iframe srcdoc='secret'></iframe>");
+    let mut session = Session::default();
+    let lease = session.hand_back(requester()).unwrap();
+    let review = session.request_site(&lease, URL).unwrap();
+    session.decide(&review, true).unwrap();
+    let revision = session.owner_card("orders").unwrap().revision.to_owned();
+    let mut driver = Driver::attach(pipe, target, &lease).unwrap();
+    assert!(matches!(
+        driver.owner_frame(&Mutex::new(session), "orders", &revision),
+        Err(DriverError::Read(ReadError::WrongDocument))
+    ));
+    driver.close().unwrap();
+}

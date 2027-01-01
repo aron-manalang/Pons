@@ -1385,6 +1385,16 @@ against the first document and shares one deadline. Polls sleep at least
 consent or a different document stops the wait. Hidden field values and
 control roles cannot satisfy a query.
 
+A trusted local owner renderer can request one viewport snapshot from
+the disposable macOS driver. The host must authenticate the owner before
+capture and presentation. Both require the approved conversation, current
+review revision and live lease. The driver checks the top document before
+and after capture and refuses embedded frames. Images may contain private
+data. Keep them in memory only, discard on switching chats, and never
+forward them as agent screenshots, logs or remote previews. The driver
+accepts up to 3 MiB of base64 PNG and decodes at most 2560 by 1600 pixels.
+There is no production pane or transport for these frames yet.
+
 Only the test harness can inject a synthetic page. The driver exposes no
 navigation, arbitrary CDP commands, profile selection or agent tools.
 

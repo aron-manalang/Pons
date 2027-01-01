@@ -46,6 +46,20 @@ impl Session {
         review: &Review,
         document: Document,
     ) -> Result<ReadTicket, ReadError> {
+        self.validate_document(lease, review, &document)?;
+        Ok(ReadTicket {
+            lease: lease.clone(),
+            review: review.clone(),
+            document,
+        })
+    }
+
+    pub(super) fn validate_document(
+        &self,
+        lease: &Lease,
+        review: &Review,
+        document: &Document,
+    ) -> Result<(), ReadError> {
         self.check(lease, review, &document.url, Operation::ReadRedacted)
             .map_err(ReadError::Consent)?;
         if [&document.target, &document.frame, &document.loader]
@@ -55,11 +69,7 @@ impl Session {
         {
             return Err(ReadError::WrongDocument);
         }
-        Ok(ReadTicket {
-            lease: lease.clone(),
-            review: review.clone(),
-            document,
-        })
+        Ok(())
     }
 
     /// Consume only the matching CDP request's response, under the same

@@ -7,7 +7,7 @@
 #[cfg(target_os = "macos")]
 mod driver;
 #[cfg(target_os = "macos")]
-pub use driver::{Driver, DriverError};
+pub use driver::{Driver, DriverError, OwnerFrame};
 mod owner;
 pub use owner::{OwnerAction, OwnerCard};
 mod read;
