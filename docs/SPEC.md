@@ -9027,6 +9027,11 @@ workspace before dispatch and the same session and turn before returning
 results, including after peer reads. A watch alone grants no overview
 access to an idle runner. Historical transcripts remain readable.
 
+Repository, machine, asset and drift listings read local inventory outside
+daemon dispatch. CLI and MCP calls from the legacy General workspace
+require the same live turn before and after each scan, including errors.
+This does not change owner access or the background registry used by watches.
+
 For local project chat reads from General, the launching client checks
 the active session and turn before the request and again on reply, including
 long polls. This applies to CLI and MCP using either the daemon or in-process

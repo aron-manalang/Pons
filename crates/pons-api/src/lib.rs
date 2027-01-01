@@ -2464,9 +2464,22 @@ impl RepoListing {
     }
 }
 
+// Inventory tools read local files directly, outside Client dispatch.
+// Recheck even on errors: a failed scan can also reveal project paths.
+fn read_inventory<T>(scan: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    let access = GeneralProjectRead::for_projects(None)?;
+    let result = scan();
+    access.verify()?;
+    result
+}
+
 /// Repos this machine's Pons knows about (`pons init` adds them), each with
 /// its git remote, if any (read from git config, no network).
 pub fn repos() -> Result<Vec<RepoListing>, String> {
+    read_inventory(repo_listings)
+}
+
+fn repo_listings() -> Result<Vec<RepoListing>, String> {
     Ok(registered_repos()?
         .into_iter()
         .map(RepoListing::of)
@@ -2495,11 +2508,13 @@ pub fn repo_remove(path: &Path) -> Result<bool, String> {
 /// MCP servers, skills, agents, instructions and env keys across the user's
 /// config and every registered repo (no secret values).
 pub fn assets() -> Result<Vec<pons_core::assets::Asset>, String> {
-    let roots: Vec<PathBuf> = registered_repos()?
-        .into_iter()
-        .map(|r| PathBuf::from(r.path))
-        .collect();
-    Ok(pons_core::assets::inventory(&roots))
+    read_inventory(|| {
+        let roots: Vec<PathBuf> = registered_repos()?
+            .into_iter()
+            .map(|r| PathBuf::from(r.path))
+            .collect();
+        Ok(pons_core::assets::inventory(&roots))
+    })
 }
 
 // The shared-assets library (M6): see `pons_core::library`.
@@ -2601,11 +2616,13 @@ pub fn assets_apply(
 /// Registered repos whose materialized asset files differ from their
 /// inheritance.
 pub fn assets_drift() -> Result<Vec<library::DriftReport>, String> {
-    let roots: Vec<PathBuf> = registered_repos()?
-        .into_iter()
-        .map(|r| PathBuf::from(r.path))
-        .collect();
-    Ok(library::drift(&roots))
+    read_inventory(|| {
+        let roots: Vec<PathBuf> = registered_repos()?
+            .into_iter()
+            .map(|r| PathBuf::from(r.path))
+            .collect();
+        Ok(library::drift(&roots))
+    })
 }
 
 /// Run every check in trunk's `pons.toml` against a lane's current change.
@@ -3066,19 +3083,24 @@ pub fn socket_path() -> PathBuf {
 // Only the launching process knows the runner identity. Check here for
 // both local transports, including direct Client callers. An idle legacy
 // workspace may still read its own history.
-struct ProjectChatRead(Option<(String, u64)>);
+struct GeneralProjectRead(Option<(String, u64)>);
 
-impl ProjectChatRead {
+impl GeneralProjectRead {
     fn begin(repo: &Path, request: &Request) -> Result<Self, String> {
-        if !(request.is_chat() || matches!(request, Request::ChatBriefing))
-            || request.is_write()
-            || !machines::elsewhere::general_run()
-            || chat::general::lookup(repo).is_some()
+        if !(request.is_chat() || matches!(request, Request::ChatBriefing)) || request.is_write() {
+            return Ok(Self(None));
+        }
+        Self::for_projects(Some(repo))
+    }
+
+    fn for_projects(repo: Option<&Path>) -> Result<Self, String> {
+        if !machines::elsewhere::general_run()
+            || repo.is_some_and(|path| chat::general::lookup(path).is_some())
         {
             return Ok(Self(None));
         }
         let turn = chat::general::overview_turn()
-            .ok_or("Reading a project chat from General requires an active General turn.")?;
+            .ok_or("Reading project data from General requires an active General turn.")?;
         Ok(Self(Some(turn)))
     }
 
@@ -3159,7 +3181,7 @@ impl Client {
     }
 
     pub async fn call(&mut self, repo: &Path, request: Request) -> Result<Value, String> {
-        let read = ProjectChatRead::begin(repo, &request)?;
+        let read = GeneralProjectRead::begin(repo, &request)?;
         let guarded_removal = matches!(request, Request::LaneRemoveFinished { .. });
         let (id, reply) = self.roundtrip(repo, request).await?;
         read.verify()?;
@@ -3249,7 +3271,7 @@ pub async fn run_local(repo: PathBuf, mut request: Request) -> Result<Value, Str
     } else {
         repo
     };
-    let read = ProjectChatRead::begin(&repo, &request)?;
+    let read = GeneralProjectRead::begin(&repo, &request)?;
     // No ponsd between: the client is this process.
     request.arrived_locally(Some(std::process::id()));
     let handle = std::thread::spawn(move || {

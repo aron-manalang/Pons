@@ -3803,6 +3803,46 @@ fn a_watch_cannot_reactivate_history_or_inherit_a_human_actor() {
 }
 
 #[test]
+fn general_inventory_reads_expire_with_the_turn() {
+    let env = Env::new();
+    start_general_turn(&env);
+    let live = env.json(&["chat", "--general", "status"]);
+    let general = live["repo"].as_str().unwrap();
+    let (mut child, mut mcp) = start_mcp(
+        &env,
+        &[("PONS_CHAT", general), ("PONS_ACTOR", "human:owner")],
+    );
+    let inventories = [
+        ("pons_repos", ["repos", "list"]),
+        ("pons_machines", ["machines", "list"]),
+        ("pons_assets", ["assets", "list"]),
+        ("pons_assets_drift", ["assets", "drift"]),
+    ];
+    for (tool, _) in inventories {
+        let (err, text) = mcp.call_tool(tool, json!({}));
+        assert!(!err, "{tool}: {text}");
+    }
+    finish_general_turn(&env);
+    for (tool, args) in inventories {
+        let (err, text) = mcp.call_tool(tool, json!({}));
+        assert!(err && text.contains("active General turn"), "{tool}");
+        let denied = env
+            .command()
+            .env("PONS_CHAT", general)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            !denied.status.success() && denied.stdout.is_empty(),
+            "{tool}"
+        );
+        assert!(String::from_utf8_lossy(&denied.stderr).contains("active General turn"));
+        env.ok(&args);
+    }
+    child.kill().unwrap();
+}
+
+#[test]
 fn project_chat_reads_expire_with_the_general_turn() {
     let env = Env::new();
     env.ok(&["chat", "send", "project marker", "--wait"]);

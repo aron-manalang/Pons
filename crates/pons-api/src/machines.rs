@@ -201,6 +201,10 @@ async fn blocking<T: Send + 'static>(
 /// The owner's machines, this one first, from what ponsd last found. Reads
 /// files only.
 pub fn list() -> Result<Vec<Machine>, String> {
+    crate::read_inventory(machine_list)
+}
+
+fn machine_list() -> Result<Vec<Machine>, String> {
     let cache = read_cache();
     let stale = now() - cache.refreshed_at > STALE_SECS;
     let me = cache.me.as_ref();
@@ -220,7 +224,7 @@ pub fn list() -> Result<Vec<Machine>, String> {
         os: Some(std::env::consts::OS.to_owned()),
         last_seen: Some(now()),
         removed: false,
-        repos: crate::repos()?
+        repos: crate::repo_listings()?
             .into_iter()
             .filter_map(|r| serde_json::to_value(r).ok())
             .collect(),
