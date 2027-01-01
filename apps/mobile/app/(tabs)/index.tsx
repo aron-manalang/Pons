@@ -1,7 +1,8 @@
+import { duplicateLabels } from "../../../../packages/pons-client/src/threadLabels.ts";
 import { archiveLabel, earlierWork } from "../../../../packages/pons-client/src/earlierWork.ts";
 import { errorText, GENERAL_CHAT, RemoteError, type ChatThread, type AgentRun, type ChatStatus, type LaneView, type RepoEntry } from "@pons/client";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { ConnectionNote } from "../../components/HostBar";
 import { Screen } from "../../components/Screen";
@@ -94,6 +95,7 @@ function ChatList() {
     creation.current = null;
     if (active.current === generation) open(next);
   });
+  const labels = useMemo(() => duplicateLabels(threads ?? []), [threads]);
   const matches = threads?.filter(row => row.title.toLowerCase().includes(query.trim().toLowerCase()));
   const visible = matches?.filter(row => row.archived === archived);
   const pinned = threads && (
@@ -125,7 +127,10 @@ function ChatList() {
             seen !== undefined && (row.last_seq ?? 0) > seen ? "Unread" : ""].filter(Boolean).join(" · ");
           return <Pressable key={row.thread_id} accessibilityRole="button" onPress={() => open(row)}
             style={({ pressed }) => [s.row, { backgroundColor: pressed ? t.raised : t.bg }]}>
-            <Text numberOfLines={2} style={[s.name, { flex: 1, color: t.text }]}>{row.title}</Text>
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={2} style={[s.name, { color: t.text }]}>{row.title}</Text>
+              {labels.has(row.thread_id) && <Text style={[s.meta, { color: t.text2 }]}>{labels.get(row.thread_id)}</Text>}
+            </View>
             {!!state && <Text style={[s.meta, { color: t.accText }]}>{state}</Text>}
           </Pressable>;
         })}

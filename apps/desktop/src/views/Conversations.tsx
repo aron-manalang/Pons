@@ -1,3 +1,4 @@
+import { duplicateLabels } from "../../../../packages/pons-client/src/threadLabels.ts";
 import { CheckoutComparison } from "./CheckoutComparison";
 import { workerReadWindow } from "../../../../packages/pons-client/src/workerNotice.ts";
 import { separateCheckout } from "../../../../packages/pons-client/src/newBrief.ts";
@@ -44,11 +45,13 @@ export function ConversationRows({ threads, route, query, go }: {
   threads: Conversation[]; query: string; route: Route | null; go: Go;
 }) {
   useLayoutEffect(() => conversationReads.baseline(threads), [threads]);
+  const labels = useMemo(() => duplicateLabels(threads), [threads]);
   const matches = threads.filter((t) => matchesSearch(t.title, query));
   const row = (t: Conversation) => {
     const active = (route?.kind === "thread" && route.id === t.thread_id)
       || (route?.kind === "repo" && route.tab === "chat" && route.repo === t.legacy_route)
       || (route?.kind === "general" && route.chat === GENERAL_CHAT && t.legacy_route === GENERAL_CHAT);
+    const label = labels.get(t.thread_id);
     const work = earlierWork(t);
     const unread = !active && conversationReads.unread(t);
     const select = () => {
@@ -57,8 +60,9 @@ export function ConversationRows({ threads, route, query, go }: {
       else go({ kind: "thread", id: t.thread_id });
     };
     return (
-      <button type="button" key={t.thread_id} className={`side-item ${active ? "active" : ""}`} onClick={select} title={t.title}>
+      <button type="button" key={t.thread_id} className={`side-item ${active ? "active" : ""}`} onClick={select} title={label ? t.title + " · " + label : t.title} aria-current={active ? "page" : undefined}>
         <span className="grow">{t.title}</span>
+        {label && <span className="meta">{label}</span>}
         {work && <span className="meta">{work}</span>}
         {t.held && <span className="meta" title="New operations on hold">On hold</span>}
         {t.blocked && <span className="meta" title="Waiting for you">Waiting</span>}
