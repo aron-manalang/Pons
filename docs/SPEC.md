@@ -2777,7 +2777,10 @@ tries each release cursor in the other conversation while both are on hold,
 then releases each with its own cursor. The scripted Claude and Codex
 runners receive “Can I close my laptop?” and compare a synthetic remote
 receipt to local HEAD via enforced MCP. Claude emits 32 progress updates
-during the first repository's burst. The fixture advances only the local
+during the first repository's burst. The paired client submits that check
+before waiting for the casual preview. The first runner reports how many
+of its 256 updates remained after all 32 were sent (`burst_updates_remaining`).
+At least one more project update must follow. The fixture advances only the local
 checkout and optionally restarts the daemon. After restart the Codex
 app-server must receive its own earlier reply without the Claude marker.
 

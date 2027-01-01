@@ -134,10 +134,13 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
         assert not released["result"]["current"]["held"]
     (home / "remote-receipt").write_text(json.dumps(dict(revision=baseline, host="remote", running=True)))
 
-    def ask_deploy(provider, index, question):
+    def send_deploy(provider, index, question):
         deploy = deployments[provider]
         result = client(dict(op="send", thread_id=deploy, request_id=f"deploy-{provider}-{index}", message=question))
         assert "result" in result, result
+
+    def finish_deploy(provider, index):
+        deploy = deployments[provider]
         until(lambda: sum(e["kind"] == "turn_end" for e in log(deploy)["entries"]) == index)
         assert not workers(deploy) and not thread("waiting", thread_id=deploy)["approvals"]
 
@@ -193,15 +196,18 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
     assert not (home / "ended-burst").exists(), "preview missed the event burst"
     # An unlinked chat must also dispatch while the project is busy.
     assert not log(c)["entries"] and not workers(c)
+    # Submit the cold MCP check before polling the casual preview. Waiting
+    # for each reply in turn consumes the fixed burst on slower links.
+    send_deploy("claude", 1, "Can I close my laptop?")
     casual_start = time.monotonic()
     question = "CHECK_C Suggest a caffeine-free drink."
     drink = observe(dict(op="send", thread_id=c, request_id="c1", message=question), "Try mint tea.")
     casual_elapsed = round((time.monotonic() - casual_start) * 1000, 1)
     assert not (home / "ended-burst").exists(), "unlinked chat waited for project activity"
-    for provider in deployments:
-        ask_deploy(provider, 1, "Can I close my laptop?")
-    assert (home / "overlap").exists(), "deployment missed the project burst"
     samples["parallel"] = finish(b, parallel)
+    finish_deploy("claude", 1)
+    send_deploy("codex", 1, "Can I close my laptop?")
+    finish_deploy("codex", 1)
     samples["parallel_follow_up"] = finish(b, probe(b, "parallel-follow", True))
     until(lambda: not log(c)["status"]["running"])
     running = workers(a)
@@ -222,7 +228,8 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
         stale = client(dict(op="release_reviewed", thread_id=deploy, cursor=holds[deploy]["release_cursor"]))
         assert stale.get("error"), "replayed a stale release"
         for index, prompt in enumerate(("Why?", "Give me a quick update."), 2):
-            ask_deploy(provider, index, prompt)
+            send_deploy(provider, index, prompt)
+            finish_deploy(provider, index)
             evidence = details(deploy)
             assert evidence["saved_revision"] == baseline and evidence["current"]["source_revision"] == head
             assert {"evidence_changed", "unknown_deployment_base"} <= set(evidence["blockers"])
@@ -275,6 +282,10 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
         question, "Try mint tea."]
     assert all("CHECK_C" not in str(log(t)) for t in (a, b, direct, warmup))
     assert (home / "ended-burst").exists()
+    overlap = home / "overlap"
+    assert overlap.exists(), "deployment missed the project burst"
+    remaining = int(overlap.read_text())
+    assert 0 < remaining < 256
     assert sorted((home / "turns").read_text().splitlines()) == ["a", "b", "b", "b", "b", "b", "c"]
     sessions = first_use(home, client, thread, until)
     # Exercise the enforced model route, then the paired owner route. A
@@ -356,7 +367,7 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
                           casual_preview_ms=drink["preview_ms"], casual_controller_ms=casual_elapsed,
                           restarts=2 if restart else 0, turns=7, deployment_turns=6, stale_checks=4,
-                          decision_turns=decision_turns, deployment_updates=32,
+                          decision_turns=decision_turns, deployment_updates=32, burst_updates_remaining=remaining,
                           first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 
 

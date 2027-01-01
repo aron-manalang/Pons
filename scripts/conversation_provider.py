@@ -110,8 +110,7 @@ def deployment_reply(server, row, provider, send=None):
                  description="Remote fixture status", is_backgrounded=True, task_type="local_bash")
             for _ in range(32):
                 send("system", subtype="task_updated", task_id="deployment", patch={"status": "running"})
-            if not (HOME / "ended-burst").exists():
-                (HOME / "overlap").touch()
+            (HOME / "deployment-updates-sent").touch()
             send("system", subtype="task_updated", task_id="deployment", patch={"status": "completed"})
         return f"The fixture reports a remote run. [{provider}-receipt]"
     assert "laptop_dependency" in row and "before advising sleep" in row
@@ -207,13 +206,20 @@ def turn(row, session, server):
                 time.sleep(.005)
             else:
                 raise TimeoutError("missing start signal")
+            remaining = 0
             for i in range(256):
+                # Require a subsequent project update, even if the deployment
+                # finished during the sleep after the final update.
+                if not remaining and (HOME / "deployment-updates-sent").exists():
+                    remaining = 256 - i
                 send("system", subtype="task_updated", task_id="burst", patch={"status": "running"})
                 if i == 0:
                     (HOME / "started-burst").touch()
                 time.sleep(.004)
             send("system", subtype="task_updated", task_id="burst", patch={"status": "completed"})
             (HOME / "ended-burst").touch()
+            if remaining:
+                (HOME / "overlap").write_text(str(remaining))
             phrase = "Both workers started."
         else:
             # The runner must not inherit the owner's cross-thread view.
