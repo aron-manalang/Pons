@@ -379,3 +379,35 @@ fn owner_handback_needs_a_new_browser_and_review() {
     driver.close().unwrap();
     assert!(consent.lock().unwrap().owner_card("orders").is_none());
 }
+
+#[test]
+fn takeover_interrupts_a_stalled_document_reply() {
+    let mut cmd = Command::new("/bin/sh");
+    cmd.env_clear().args(["-c", r#"
+        printf '{"id":1,"result":{"sessionId":"s"}}\000{"id":2,"sessionId":"s","result":{}}\000{"id":3,' >&4
+        /bin/sleep 2
+    "#, "fixture"]);
+    let mut session = Session::default();
+    let lease = session.hand_back(requester()).unwrap();
+    let review = session.request_site(&lease, URL).unwrap();
+    session.decide(&review, true).unwrap();
+    let consent = Mutex::new(session);
+    let mut driver =
+        Driver::attach(BrowserPipe::spawn(cmd).unwrap(), "fixture".into(), &lease).unwrap();
+    let start = Instant::now();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            std::thread::sleep(Duration::from_millis(125));
+            consent.lock().unwrap().take_over();
+        });
+        assert_eq!(
+            driver.read(&consent, &review),
+            Err(DriverError::Read(ReadError::Consent(Stop::OwnerControl)))
+        );
+    });
+    let elapsed = start.elapsed();
+    eprintln!("blocked read including 125 ms before takeover: {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(1));
+    assert!(consent.lock().unwrap().owner_card("orders").is_none());
+    driver.close().unwrap();
+}

@@ -134,3 +134,28 @@ fn disposable_chrome_responds_without_a_debugging_port() {
     eprintln!("shutdown {} ms", start.elapsed().as_millis());
     assert!(start.elapsed() < Duration::from_secs(4));
 }
+
+#[test]
+fn cancellation_interrupts_both_directions_and_invalidates_the_stream() {
+    for writing in [true, false] {
+        let mut pipe = peer("printf partial >&4; /bin/sleep 3");
+        let start = Instant::now();
+        let active = || start.elapsed() < SHORT;
+        let error = if writing {
+            pipe.send_while(&vec![1; 4 * 1024 * 1024], WAIT, active)
+                .unwrap_err()
+        } else {
+            pipe.receive_while(WAIT, active).unwrap_err()
+        };
+        assert_eq!(error.kind(), ErrorKind::ConnectionAborted);
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(
+            pipe.receive(WAIT).unwrap_err().kind(),
+            ErrorKind::BrokenPipe
+        );
+        assert_eq!(
+            pipe.send(b"again", WAIT).unwrap_err().kind(),
+            ErrorKind::BrokenPipe
+        );
+    }
+}

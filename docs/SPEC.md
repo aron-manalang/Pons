@@ -1366,7 +1366,10 @@ one lease. It matches both the request ID and flattened Chromium session.
 Each command accepts at most 128 intervening events and 8 MiB of replies.
 A read shares a ten-second deadline across frame lookup, accessibility
 capture and frame recheck. Navigation events invalidate the document even
-if the URL returns to its original value. A lost connection or mismatched
+if the URL returns to its original value. During an exchange the driver checks for takeover between frame fragments
+and requests at most 25 ms per socket poll. Interrupted frames retire the
+stream. The original deadline still bounds the whole frame.
+A lost connection or mismatched
 reply ends the driver. Each lease can attach only once. A detected
 transport failure, close or dropped driver retires its lease and removes
 the site review from the owner view. A second attachment cannot disturb

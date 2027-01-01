@@ -39,26 +39,41 @@ fn remaining(deadline: Instant) -> io::Result<Duration> {
         .ok_or_else(|| ErrorKind::TimedOut.into())
 }
 
+fn check_active(active: &impl Fn() -> bool) -> io::Result<()> {
+    if active() {
+        Ok(())
+    } else {
+        Err(ErrorKind::ConnectionAborted.into())
+    }
+}
+
 // Nonblocking I/O after poll avoids an unbounded write if the peer stops
 // reading halfway through a large frame. Never reset the absolute deadline.
-fn ready(socket: &UnixStream, events: libc::c_short, deadline: Instant) -> io::Result<()> {
+fn ready(
+    socket: &UnixStream,
+    events: libc::c_short,
+    deadline: Instant,
+    active: &impl Fn() -> bool,
+) -> io::Result<()> {
     let mut fd = libc::pollfd {
         fd: socket.as_raw_fd(),
         events,
         revents: 0,
     };
     loop {
-        let timeout = remaining(deadline)?.as_millis().max(1) as i32;
+        check_active(active)?;
+        // A stalled peer must not defer takeover to the frame deadline.
+        let timeout = remaining(deadline)?.as_millis().clamp(1, 25) as i32;
         // SAFETY: fd describes one live descriptor and is writable for poll.
         match unsafe { libc::poll(&mut fd, 1, timeout) } {
-            0 => return Err(ErrorKind::TimedOut.into()),
+            0 => continue,
             -1 => {
                 let error = io::Error::last_os_error();
                 if error.kind() != ErrorKind::Interrupted {
                     return Err(error);
                 }
             }
-            _ => return Ok(()),
+            _ => return check_active(active),
         }
     }
 }
@@ -114,20 +129,30 @@ impl BrowserPipe {
     }
 
     /// Send a single JSON message. Embedded delimiters cannot inject frames.
-    pub fn send(&mut self, mut data: &[u8], timeout: Duration) -> io::Result<()> {
+    pub fn send(&mut self, data: &[u8], timeout: Duration) -> io::Result<()> {
+        self.send_while(data, timeout, || true)
+    }
+
+    /// A cancelled frame ends the stream. The predicate must not block.
+    pub fn send_while(
+        &mut self,
+        mut data: &[u8],
+        timeout: Duration,
+        active: impl Fn() -> bool,
+    ) -> io::Result<()> {
         let deadline = self.deadline(timeout)?;
         if data.is_empty() || data.len() > LIMIT || data.contains(&0) {
             return Err(ErrorKind::InvalidInput.into());
         }
         while !data.is_empty() {
-            ready(&self.input, libc::POLLOUT, deadline)?;
+            ready(&self.input, libc::POLLOUT, deadline, &active)?;
             let written = self.input.write(data)?;
             if written == 0 {
                 return Err(ErrorKind::WriteZero.into());
             }
             data = &data[written..];
         }
-        ready(&self.input, libc::POLLOUT, deadline)?;
+        ready(&self.input, libc::POLLOUT, deadline, &active)?;
         self.input.write_all(&[0])?;
         self.failed = false;
         Ok(())
@@ -135,10 +160,20 @@ impl BrowserPipe {
 
     /// Bound the whole frame, including a peer that trickles individual bytes.
     pub fn receive(&mut self, timeout: Duration) -> io::Result<Vec<u8>> {
+        self.receive_while(timeout, || true)
+    }
+
+    /// Cancellation also discards any buffered reply and prevents reuse.
+    pub fn receive_while(
+        &mut self,
+        timeout: Duration,
+        active: impl Fn() -> bool,
+    ) -> io::Result<Vec<u8>> {
         let deadline = self.deadline(timeout)?;
         let mut data = Vec::new();
         let mut chunk = [0; 8192];
         loop {
+            check_active(&active)?;
             let end = self.buffered.iter().position(|b| *b == 0);
             let len = end.unwrap_or(self.buffered.len());
             if data.len() + len > LIMIT {
@@ -154,7 +189,7 @@ impl BrowserPipe {
                 return Ok(data);
             }
             self.buffered.clear();
-            ready(&self.output, libc::POLLIN, deadline)?;
+            ready(&self.output, libc::POLLIN, deadline, &active)?;
             let n = self.output.read(&mut chunk)?;
             if n == 0 {
                 return Err(ErrorKind::UnexpectedEof.into());

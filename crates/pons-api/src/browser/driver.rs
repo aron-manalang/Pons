@@ -204,6 +204,10 @@ impl Driver {
             return Err(Disconnected);
         }
         let result = self.exchange(method, params, deadline);
+        // Only the owner can retire the lease during this exclusive call.
+        if !self.attachment.0.available() {
+            return Err(Read(ReadError::Consent(super::Stop::OwnerControl)));
+        }
         if result.is_err() {
             self.attachment.0.retire();
         }
@@ -222,17 +226,19 @@ impl Driver {
         if let Some(session) = &self.session {
             request["sessionId"] = json!(session);
         }
+        let active = || self.attachment.0.available();
         self.pipe
-            .send(
+            .send_while(
                 &serde_json::to_vec(&request).map_err(|_| Protocol)?,
                 left(deadline)?,
+                active,
             )
             .map_err(|_| Disconnected)?;
         let mut budget = 8 * 1024 * 1024usize;
         for _ in 0..=128 {
             let bytes = self
                 .pipe
-                .receive(left(deadline)?)
+                .receive_while(left(deadline)?, active)
                 .map_err(|_| Disconnected)?;
             budget = budget.checked_sub(bytes.len()).ok_or(Limit)?;
             if let Some(result) = response(&request, &bytes, &mut self.epoch)? {
