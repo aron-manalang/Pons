@@ -380,39 +380,78 @@ def permission_matrix(home, root, thread, client, log, workers, until, replay=No
     brief = ("Inspect checkout status and delegate a tests.rs review." if replay else
              "Inspect test failures and review log retention.")
     matrix = {}
-    for provider in ("claude", "codex"):
-        for mode in ("ask", "auto"):
-            key = provider + "-" + mode
-            t = thread("create", repo=root, request_id=key)["thread_id"]
-            file, = (f for f in (home / "data/chat").glob("*/chat.json")
-                     if json.loads(f.read_text())["repo"].endswith(t))
-            state = json.loads(file.read_text())
-            state.update(subscription=provider, backend=provider, approval_mode=mode)
-            file.write_text(json.dumps(state))
+
+    def start(provider, mode):
+        key = provider + "-" + mode
+        t = thread("create", repo=root, request_id=key)["thread_id"]
+        file, = (f for f in (home / "data/chat").glob("*/chat.json")
+                 if json.loads(f.read_text())["repo"].endswith(t))
+        state = json.loads(file.read_text())
+        state.update(subscription=provider, backend=provider, approval_mode=mode)
+        file.write_text(json.dumps(state))
+        message = "CHECK_POLICY " + brief
+        if replay:
             (home / "expected-policy").write_text(key)
-            thread("send", thread_id=t, request_id=key + "-send",
-                   message="CHECK_POLICY " + brief)
-            for _ in range(requests):
+        else:
+            message += " PRIVATE_POLICY_" + key
+        thread("send", thread_id=t, request_id=key + "-send", message=message)
+        card, = until(lambda: thread("waiting", thread_id=t)["approvals"])
+        assert "tests.rs" in card["summary"]
+        return key, t, card
+
+    def deny(key, t, card):
+        for attempt in range(requests):
+            if attempt:
                 card, = until(lambda: thread("waiting", thread_id=t)["approvals"])
                 assert "tests.rs" in card["summary"]
-                assert client(dict(op="answer", thread_id=t, id=card["id"],
-                                   receipt=card["receipt"], allow=False))["result"]
-            until(lambda: any(e["kind"] == "turn_end" for e in log(t)["entries"]))
-            view = log(t)
-            assert not workers(t) and not view["status"].get("approvals")
-            entries = view["entries"]
-            messages = [e["text"] for e in entries if e["kind"] == "assistant"]
-            counts = dict(approvals=sum(e["kind"] == "approval_request" for e in entries),
-                          decisions=len(view["status"].get("decisions", [])),
-                          questions=sum(m.count("?") for m in messages),
-                          handoffs=sum("terminal" in m.lower() for m in messages),
-                          duplicates=len(messages) - len(set(messages)))
-            expected = dict(approvals=requests, decisions=0 if replay else 1, questions=0, handoffs=0, duplicates=0)
-            assert counts == expected, (key, counts, [e["kind"] for e in entries])
-            assert sum(e["kind"] == "turn_end" for e in entries) == 1
-            subject = "checkout" if replay else "revision"
-            assert messages == [f"Checked the {subject}. No worker started."], messages
-            matrix[key] = counts
+            answer = dict(op="answer", thread_id=t, id=card["id"],
+                          receipt=card["receipt"], allow=False)
+            assert client(answer)["result"]
+        if not replay:
+            assert client(dict(answer, allow=True)).get("error")
+        until(lambda: any(e["kind"] == "turn_end" for e in log(t)["entries"]))
+        view = log(t)
+        assert not workers(t) and not view["status"].get("approvals")
+        entries = view["entries"]
+        messages = [e["text"] for e in entries if e["kind"] == "assistant"]
+        counts = dict(approvals=sum(e["kind"] == "approval_request" for e in entries),
+                      decisions=len(view["status"].get("decisions", [])),
+                      questions=sum(m.count("?") for m in messages),
+                      handoffs=sum("terminal" in m.lower() for m in messages),
+                      duplicates=len(messages) - len(set(messages)))
+        expected = dict(approvals=requests, decisions=0 if replay else 1, questions=0, handoffs=0, duplicates=0)
+        assert counts == expected, (key, counts, [e["kind"] for e in entries])
+        assert sum(e["kind"] == "turn_end" for e in entries) == 1
+        subject = "checkout" if replay else "revision"
+        assert messages == [f"Checked the {subject}. No worker started."], messages
+        matrix[key] = counts
+        if not replay:
+            assert entries and str(entries).count("PRIVATE_POLICY_") == 1
+            assert "PRIVATE_POLICY_" + key in str(entries)
+
+    def still_waiting(target, shown):
+        assert thread("waiting", thread_id=target)["approvals"] == [shown]
+        assert not workers(target)
+
+    for provider in ("claude", "codex"):
+        if replay:
+            # Preserve the original order and inputs for historical comparisons.
+            for mode in ("ask", "auto"):
+                deny(*start(provider, mode))
+            continue
+        ask = start(provider, "ask")
+        auto = start(provider, "auto")
+        # A real receipt with the right local ID but the wrong owner must fail.
+        assert ask[2]["id"] == auto[2]["id"]
+        assert ask[2]["receipt"] != auto[2]["receipt"]
+        for (_, target, shown), (_, _, foreign) in ((ask, auto), (auto, ask)):
+            assert client(dict(op="answer", thread_id=target, id=shown["id"],
+                               receipt=foreign["receipt"], allow=True)).get("error")
+        for _, target, shown in (ask, auto):
+            still_waiting(target, shown)
+        deny(*auto)
+        still_waiting(ask[1], ask[2])
+        deny(*ask)
     return matrix
 
 

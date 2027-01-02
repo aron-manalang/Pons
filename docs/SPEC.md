@@ -2773,7 +2773,13 @@ chosen answer starts a follow-up. The check counts the provider calls.
 The restart and historical denial replay modes are mutually exclusive.
 
 Four additional conversations exercise Ask and Auto with each of Claude
-and Codex. Two read-only project checks must run without approval. Repeating
+and Codex. For each provider the two chats request the same worker
+in the same checkout. While both approvals are pending with the same
+local ID, swapping receipts must fail in both directions. Answering the
+newer request first must leave the older card intact. Replaying a denial
+as an approval must fail. Each transcript and scripted provider input
+must contain only its own private marker. Two read-only project checks
+must run without approval. Repeating
 a retention proposal must leave one decision card. Declining a worker must
 prevent another approval or launch on retry in the same turn. The
 `permissions` results count approval requests, pending cards, question

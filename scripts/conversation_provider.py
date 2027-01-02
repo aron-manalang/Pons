@@ -58,8 +58,14 @@ def enforced(server):
         yield call, thread
 
 
-def permissions(server, provider):
-    expected, mode = (HOME / "expected-policy").read_text().split("-")
+def permissions(server, provider, prompt):
+    if (HOME / "denial-replay").exists():
+        expected, mode = (HOME / "expected-policy").read_text().split("-")
+    else:
+        # The two pending turns share a checkout but must never share input.
+        keys = [f"{backend}-{mode}" for backend in ("claude", "codex") for mode in ("ask", "auto")]
+        key, = [key for key in keys if f"PRIVATE_POLICY_{key}" in prompt]
+        expected, mode = key.split("-")
     assert expected == provider
     with enforced(server) as (call, thread):
         replay = (HOME / "denial-replay").exists()
@@ -123,7 +129,7 @@ def deployment_reply(server, row, provider, send=None):
 
 def codex_reply(server, prompt):
     if "CHECK_POLICY" in prompt:
-        return permissions(server, "codex")
+        return permissions(server, "codex", prompt)
     return deployment_reply(server, prompt, "codex")
 
 
@@ -151,7 +157,7 @@ def turn(row, session, server):
             phrase = deployment_reply(server, row, "claude", send)
         elif "CHECK_POLICY" in row:
             assert server["args"] == ["mcp", "--enforce", session]
-            phrase = permissions(server, "claude")
+            phrase = permissions(server, "claude", row)
         else:
             with (HOME / "first-turns").open("a") as out:
                 print(session, file=out)
