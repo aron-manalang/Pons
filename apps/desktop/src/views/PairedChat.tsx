@@ -3,7 +3,7 @@ import { workerNotice } from "../../../../packages/pons-client/src/workerNotice.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { activityRoute } from "../checkoutCompare";
 import { api, onEvent, type MachineEvent } from "../api";
-import { peerWorkers, peerRows, type PeerRow, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination, type PeerDecision } from "../pairedChat";
+import { peerReadDelay, peerWorkers, peerRows, type PeerRow, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination, type PeerDecision } from "../pairedChat";
 
 export function PairedChat({ target, name, project, close, online }: {
   online: boolean;
@@ -47,9 +47,7 @@ export function PairedChat({ target, name, project, close, online }: {
     let nextCatalog = 0;
     // Reopen after a send attempt or reconnect, even if no entries changed.
     let refreshGuard = true;
-    // Give a newly acknowledged reply two early reads. Worker-only
-    // polling and steady streams keep their existing cadence.
-    let earlyReads = 0;
+    const readDelay = peerReadDelay();
     let paused = false;
     if (!selected) feed.current = undefined;
     else if (!feed.current?.matches(machine, path, selected)) feed.current = peerWindow(machine, path, selected);
@@ -102,10 +100,8 @@ export function PairedChat({ target, name, project, close, online }: {
           if (!fast) nextCatalog = 0;
           // An event during the request needs at most one follow-up, and
           // none if this response already included the committed result.
-          const starting = current.running && fast && !paused && !preview && earlyReads < 2;
-          const delay = notified && windowForChat.behind() ? 0 :
-            starting ? [75, 140][earlyReads++] : fast ? 400 : 5000;
-          if (!starting) earlyReads = 2;
+          const delay = readDelay(fast, !!current.running && fast && !paused,
+            !!preview, notified && windowForChat.behind());
           timer = window.setTimeout(read, delay);
         }
         markStale(false);

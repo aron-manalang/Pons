@@ -2690,7 +2690,10 @@ running turn, after catching up to the transcript. A preview replaces the
 previous preview without advancing the history cursor. It disappears on
 disconnect, hold, archive or completion. Only saved replies enter history.
 A newly opened or refreshed running turn without visible prose gets up to
-two early reads before normal polling resumes.
+two early reads. After the first preview, check once after 210 ms for
+a saved short reply. Keep the original 400 ms deadline for the next read
+unless the early request has already crossed it. Then resume normal polling.
+An immediate catch-up read takes precedence over the extra check.
 When the latest completed desktop reply is taller than the transcript,
 “Start of reply” below it moves keyboard focus and scrolls to its opening.
 Normal end-following resumes when the reader returns to the bottom.

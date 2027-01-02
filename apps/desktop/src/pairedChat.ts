@@ -7,6 +7,37 @@ import { activityRoute, type CheckoutReport } from "./checkoutCompare.ts";
 import { acknowledge, requestKey, type Conversation } from "./threadRules.ts";
 import type { ChatLog, Decision, MachineEvent } from "./api";
 
+/** One budget per selected view or send. A changing preview must never
+ * restart fast polling. Events that already need a read take precedence. */
+export function peerReadDelay(now = () => performance.now()) {
+  let regularDue: number | undefined;
+  let starts = 0;
+  let sawPreview = false;
+  return (fast: boolean, running: boolean, preview: boolean, behind: boolean) => {
+    const firstPreview = running && preview && !sawPreview;
+    if (firstPreview) sawPreview = true;
+    const starting = running && !preview && starts < 2;
+    if (!starting) starts = 2;
+    if (!fast || behind) {
+      regularDue = undefined;
+      return behind ? 0 : 5000;
+    }
+    if (firstPreview) {
+      regularDue = now() + 400;
+      return 210;
+    }
+    if (regularDue !== undefined) {
+      // Preserve the original read deadline. A slow request that already
+      // crossed it counts as that read, without a catch-up loop.
+      const remaining = regularDue - now();
+      regularDue = undefined;
+      return remaining > 0 ? remaining : 400;
+    }
+    if (starting) return [75, 140][starts++];
+    return 400;
+  };
+}
+
 export type PeerOperation =
   | { op: "checkout_probe"; selector: string }
   | { op: "list" }

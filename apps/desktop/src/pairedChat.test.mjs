@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { peerWorkers, peerWindow, peerCatalog, peerRows, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
+import { peerReadDelay, peerWorkers, peerWindow, peerCatalog, peerRows, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
 
 const path = "/Atlas";
 const row = { sendCursor: "a".repeat(64), repo: path, thread_id: crypto.randomUUID(), archived: false, held: false, title: "Test" };
@@ -335,4 +335,23 @@ test("only a verified open supplies the paired reply guard", async () => {
   assert.equal(await send(fresh),42);
   assert.deepEqual(attempts.map(op=>op.cursor),[row.sendCursor,fresh]);
   assert.equal(attempts[0].request_id,attempts[1].request_id);
+});
+
+test("a paired preview gets one early completion check per view", () => {
+  let now = 0;
+  const delay = peerReadDelay(() => now);
+  const read = preview => delay(true, true, preview, false);
+  assert.deepEqual([false, false, false, true].map(read), [75, 140, 400, 210]);
+  now = 245;
+  assert.deepEqual([true, false, true].map(read), [155, 400, 400]);
+  const slow = peerReadDelay(() => now);
+  assert.equal(slow(true, true, true, false), 210);
+  now += 500;
+  assert.equal(slow(true, true, true, false), 400);
+  assert.equal(delay(false, false, false, false), 5000);
+  const reopened = peerReadDelay();
+  assert.equal(reopened(true, true, true, true), 0);
+  assert.equal(reopened(true, true, true, false), 400);
+  assert.equal(peerReadDelay()(true, false, false, false), 400);
+  assert.equal(peerReadDelay()(false, false, true, false), 5000);
 });
