@@ -619,7 +619,7 @@ impl JournalPoll {
 
     fn dispatched(&mut self, now: Instant) {
         self.due = now + POLL;
-        self.probes = 2;
+        self.probes = 3;
     }
 
     fn wait(&mut self, now: Instant, awaiting: bool) -> Duration {
@@ -632,8 +632,11 @@ impl JournalPoll {
         }
         let remaining = self.due.duration_since(now);
         let early = match self.probes {
-            2 => 10,
-            1 => 30,
+            3 => 10,
+            2 => 30,
+            // A background conversation has no foreground reader to
+            // notice journal growth after the first two probes.
+            1 => 45,
             _ => return remaining,
         };
         self.probes -= 1;
@@ -1315,7 +1318,12 @@ mod tests {
         poll.dispatched(start);
         assert_eq!(poll.wait(start, true), ms(10));
         assert_eq!(poll.wait(start + ms(11), true), ms(30));
-        assert_eq!(poll.wait(start + ms(46), true), POLL - ms(46));
+        assert_eq!(poll.wait(start + ms(46), true), ms(45));
+        assert_eq!(poll.wait(start + ms(91), true), POLL - ms(91));
+        poll.dispatched(start);
+        assert_eq!(poll.wait(start, true), ms(10));
+        assert_eq!(poll.wait(start + ms(10), true), ms(30));
+        assert_eq!(poll.wait(start + ms(140), true), ms(10));
         assert_eq!(poll.wait(start + Duration::from_secs(300), true), POLL);
     }
 

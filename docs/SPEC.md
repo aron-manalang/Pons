@@ -2505,7 +2505,9 @@ journal has grown past the reader’s offset. This covers a provider echo
 before a turn exists. Unsent input alone cannot trigger this check.
 The read never parses or advances the journal or authorizes a tool.
 After dispatch to an idle live provider, the runner
-checks for acknowledgement after up to two early waits of 10 and 30 ms.
+checks for acknowledgement after up to three early waits of 10, 30 and
+45 ms. This covers background chats without a client reading the log.
+Stop early checks as soon as the acknowledgement arrives.
 The regular journal deadline stays anchored to dispatch through those
 checks and wake hints. Missed polls are skipped after suspension. The runner rechecks eligibility under the chat lock.
 With PONS_CHAT_TIMING=1 the host replaces a private dispatch-timing.json
