@@ -576,7 +576,7 @@ impl Facts {
     async fn gather(root: &Path) -> Facts {
         let mut runs = HashMap::new();
         // Newest first: keep each lane's latest.
-        for run in crate::agent_list(Some(root)).unwrap_or_default() {
+        for run in crate::agents::agent_list(Some(root)).unwrap_or_default() {
             runs.entry(run.lane.clone()).or_insert(run);
         }
         let lanes = match dispatch(root, Request::Lanes).await {
@@ -1084,7 +1084,7 @@ fn soft_cap_warning(file: &TasksFile, root: &Path, task_id: &str, n: usize) -> O
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
         })?;
-    let running = crate::agent_list(Some(root))
+    let running = crate::agents::agent_list(Some(root))
         .unwrap_or_default()
         .iter()
         .filter(|r| r.running)
@@ -1405,7 +1405,7 @@ async fn failure_summary(root: &Path, task: &Task, lane: &str) -> String {
             .clone()
             .unwrap_or_else(|| "it didn't finish".into()),
     ];
-    if let Ok(log) = crate::agent_log(root, lane, 4096)
+    if let Ok(log) = crate::agents::agent_log(root, lane, 4096)
         && let Some(answer) = log.answer
     {
         parts.push(format!("Its last answer: {}", answer.trim()));
@@ -2120,7 +2120,7 @@ pub async fn task_rm(
     }
     let mut stopped = Vec::new();
     if options.stop {
-        let running: BTreeSet<String> = crate::agent_list(Some(&root))
+        let running: BTreeSet<String> = crate::agents::agent_list(Some(&root))
             .unwrap_or_default()
             .into_iter()
             .filter(|r| r.running)

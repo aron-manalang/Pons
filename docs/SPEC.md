@@ -9061,7 +9061,9 @@ daemon dispatch. CLI and MCP calls from the legacy General workspace
 require the same live turn before and after each scan, including errors.
 This does not change owner access or the background registry used by watches.
 
-For local project chat reads from General, the launching client checks
+Local project reads from General include chat, lane reviews, worker
+listings and worker logs. Ping and version checks remain available.
+For project reads the launching client checks
 the active session and turn before the request and again on reply, including
 long polls. This applies to CLI and MCP using either the daemon or in-process
 execution. The owner and General's own history remain accessible.

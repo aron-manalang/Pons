@@ -17,7 +17,7 @@ use anyhow::Result;
 use pons_api::chat::approvals::{self, RunVars};
 use pons_api::machines::elsewhere;
 use pons_api::mcp_connections as connections;
-use pons_api::{Request, dispatch};
+use pons_api::{Request, dispatch_command as dispatch};
 use pons_core::Actor;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;

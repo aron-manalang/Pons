@@ -82,8 +82,8 @@ pub use agent_queue::{
 };
 pub use agent_setup::{AgentCli, AgentSetup, agent_setup, extend_process_path};
 pub use agents::{
-    AgentLog, AgentRun, AgentStartOptions, Step, agent_list, agent_log, agent_start,
-    agent_start_scoped, agent_start_with, agent_stop, check_codex_lane_binding, render_log,
+    AgentLog, AgentRun, AgentStartOptions, Step, agent_start, agent_start_scoped, agent_start_with,
+    agent_stop, check_codex_lane_binding, render_log,
 };
 pub use ask::{AskChange, AskContext, AskFile, AskMatch, AskOptions, AskOutcome, ask};
 pub use chat::approvals::{Approval, ApprovalAnswer, ApprovalRequest, ApprovalStatus};
@@ -2473,6 +2473,17 @@ fn read_inventory<T>(scan: impl FnOnce() -> Result<T, String>) -> Result<T, Stri
     result
 }
 
+/// Worker state for CLI and MCP readers. Internal task reconciliation
+/// uses the underlying records even when a client loses read access.
+pub fn agent_list(repo: Option<&Path>) -> Result<Vec<AgentRun>, String> {
+    read_inventory(|| agents::agent_list(repo))
+}
+
+/// Read worker output only while the requesting turn remains current.
+pub fn agent_log(repo: &Path, lane: &str, max_bytes: usize) -> Result<AgentLog, String> {
+    read_inventory(|| agents::agent_log(repo, lane, max_bytes))
+}
+
 /// Repos this machine's Pons knows about (`pons init` adds them), each with
 /// its git remote, if any (read from git config, no network).
 pub fn repos() -> Result<Vec<RepoListing>, String> {
@@ -3080,6 +3091,25 @@ pub fn socket_path() -> PathBuf {
     }
     let home = pons_platform::home_dir().unwrap_or_else(|| PathBuf::from("."));
     pons_platform::local::default_address(&home.join(".pons"))
+}
+
+/// Guard project data returned directly to a CLI or MCP caller. Internal
+/// checks for a submitted operation (e.g. confirming an approved review
+/// still matches) must follow its original authorization through completion.
+pub async fn dispatch_command(repo: &Path, request: Request) -> Result<Value, String> {
+    if request.is_write()
+        || request.is_chat()
+        || matches!(
+            request,
+            Request::ChatBriefing | Request::Ping | Request::Version
+        )
+    {
+        return dispatch(repo, request).await;
+    }
+    let access = GeneralProjectRead::for_projects(Some(repo))?;
+    let result = dispatch(repo, request).await;
+    access.verify()?;
+    result
 }
 
 // Only the launching process knows the runner identity. Check here for

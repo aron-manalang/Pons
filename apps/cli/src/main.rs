@@ -14,7 +14,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use pons_api::TestedLanding;
 use pons_api::chat::decisions::{self, Decision};
-use pons_api::{Request, dispatch};
+use pons_api::{Request, dispatch_command as dispatch};
 use pons_core::issues::{Issue, IssueRef, IssueState};
 use pons_core::{Actor, CheckStatus, HandoffNote, QueueEntry, QueueStatus};
 use pons_engine::{
