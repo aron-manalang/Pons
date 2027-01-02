@@ -3823,6 +3823,8 @@ fn general_inventory_reads_expire_with_the_turn() {
     let inventories = [
         ("pons_lanes", ["lane", "list"]),
         ("pons_agents", ["agent", "list"]),
+        ("pons_tasks", ["task", "tree"]),
+        ("pons_set_list", ["set", "list"]),
         ("pons_repos", ["repos", "list"]),
         ("pons_machines", ["machines", "list"]),
         ("pons_assets", ["assets", "list"]),
@@ -3849,8 +3851,17 @@ fn general_inventory_reads_expire_with_the_turn() {
         assert!(String::from_utf8_lossy(&denied.stderr).contains("active General turn"));
         env.ok(&args);
     }
-    let (err, text) = mcp.call_tool("pons_agent_log", json!({"lane": "absent"}));
-    assert!(err && text.contains("active General turn"), "{text}");
+    for (tool, args) in [
+        ("pons_agent_log", json!({"lane": "absent"})),
+        ("pons_task_status", json!({"task": "absent"})),
+        ("pons_set_status", json!({"set": "absent"})),
+    ] {
+        let (err, text) = mcp.call_tool(tool, args);
+        assert!(
+            err && text.contains("active General turn"),
+            "{tool}: {text}"
+        );
+    }
     child.kill().unwrap();
 }
 

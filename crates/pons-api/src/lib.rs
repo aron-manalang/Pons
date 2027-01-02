@@ -123,16 +123,15 @@ pub use secrets::{
 };
 pub use sets::{
     SetCreated, SetLandOptions, SetLandOutcome, SetLane, SetMemberLanding, SetMemberStatus,
-    SetNewOptions, SetStatusView, set_attach, set_detach, set_land, set_list, set_new, set_remove,
-    set_status,
+    SetNewOptions, SetStatusView, set_attach, set_detach, set_land, set_new, set_remove,
 };
 
 pub use tasks::{
     Attempt, MAX_LAYER, STEP_ROLES, StepRun, SubTaskSpec, TASK_STEP_ROLES, Task, TaskCaller,
     TaskKind, TaskLandOptions, TaskLanded, TaskMark, TaskNewOptions, TaskRemoveOptions,
     TaskRemoved, TaskRetried, TaskRetryOptions, TaskSplit, TaskSplitOptions, TaskStatus,
-    TaskStepOptions, TaskStepped, TaskView, check_agent_start, task_get, task_land, task_new,
-    task_retry, task_rm, task_split, task_status, task_step, task_tree,
+    TaskStepOptions, TaskStepped, TaskView, check_agent_start, task_land, task_new, task_retry,
+    task_rm, task_split, task_step,
 };
 
 pub use trunk::{
@@ -2484,6 +2483,29 @@ pub fn agent_log(repo: &Path, lane: &str, max_bytes: usize) -> Result<AgentLog, 
     read_inventory(|| agents::agent_log(repo, lane, max_bytes))
 }
 
+/// Change sets can include multiple repositories.
+pub fn set_list() -> Result<Vec<pons_core::sets::ChangeSet>, String> {
+    read_inventory(sets::set_list)
+}
+
+pub async fn set_status(set_ref: &str) -> Result<SetStatusView, String> {
+    read_project_data(None, sets::set_status(set_ref)).await
+}
+
+// Check before polling the refresh future and again before disclosing
+// results. Submitted task operations use the internal views directly.
+pub async fn task_tree(repo: &Path) -> Result<Vec<TaskView>, String> {
+    read_project_data(None, tasks::task_tree(repo)).await
+}
+
+pub async fn task_status(repo: &Path, id: &str) -> Result<TaskView, String> {
+    read_project_data(None, tasks::task_status(repo, id)).await
+}
+
+pub fn task_get(repo: &Path, id: &str) -> Result<Task, String> {
+    read_inventory(|| tasks::task_get(repo, id))
+}
+
 /// Repos this machine's Pons knows about (`pons init` adds them), each with
 /// its git remote, if any (read from git config, no network).
 pub fn repos() -> Result<Vec<RepoListing>, String> {
@@ -3106,8 +3128,15 @@ pub async fn dispatch_command(repo: &Path, request: Request) -> Result<Value, St
     {
         return dispatch(repo, request).await;
     }
-    let access = GeneralProjectRead::for_projects(Some(repo))?;
-    let result = dispatch(repo, request).await;
+    read_project_data(Some(repo), dispatch(repo, request)).await
+}
+
+async fn read_project_data<T>(
+    repo: Option<&Path>,
+    read: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let access = GeneralProjectRead::for_projects(repo)?;
+    let result = read.await;
     access.verify()?;
     result
 }
