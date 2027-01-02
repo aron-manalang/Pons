@@ -1,4 +1,5 @@
-import { useEffect, useId, useState } from "react";
+import { duplicateLabels } from "../../../packages/pons-client/src/threadLabels.ts";
+import { useEffect, useId, useMemo, useState } from "react";
 import { ChatIcon, FoldIcon, PlusIcon } from "./icons";
 import { api, GENERAL_CHAT, inTauri, watchedName, type AgentQueue, type AgentRun, type LaneView as Lane, type RepoEntry } from "./api";
 import { isRemote, machineRepo, parseRepo, repoFolder, repoPath } from "./machineRoute";
@@ -104,6 +105,7 @@ export function App() {
   }, [route]);
 
   const threads = catalog.data?.threads ?? [];
+  const chatLabels = useMemo(() => duplicateLabels(threads), [threads]);
   const conflict = catalog.data?.ownership_conflict ?? false;
   const blocked = waitingThreads(threads);
   const selected = route?.kind === "thread" ? threads.find((t) => t.thread_id === route.id) : null;
@@ -200,7 +202,7 @@ export function App() {
         <div className="side-scroll" data-tour="projects">
           <DecisionsRow open={undecided} blocked={blocked.length} conflict={conflict} active={route?.kind === "decisions"} go={go} />
           <div className="side-results">
-          <ConversationRows threads={threads} route={route} query={query} go={go} />
+          <ConversationRows labels={chatLabels} threads={threads} route={route} query={query} go={go} />
           {[...new Set([generalRepo, ...generalChats.map((g) => g.repo)])]
             .filter((repo) => repo !== GENERAL_CHAT || pollLocalHistory)
             .map((repo) => (
@@ -274,7 +276,7 @@ export function App() {
           <p className="muted">Choose New Chat or open an earlier conversation from the sidebar.</p>
         </div>}
         {route?.kind === "thread" && (selected
-          ? <ConversationView key={selected.thread_id} thread={selected} go={go} repos={repos.data ?? []} reload={catalog.reload} />
+          ? <ConversationView label={chatLabels.get(selected.thread_id)} key={selected.thread_id} thread={selected} go={go} repos={repos.data ?? []} reload={catalog.reload} />
           : <div className="chat-empty muted">{catalog.error ?? "Opening conversation…"}</div>)}
         {route?.kind === "lane" && (
           <LaneView key={`${route.repo}/${route.lane}`} repo={route.repo} lane={route.lane} go={go}
@@ -293,7 +295,7 @@ export function App() {
         )}
         {route?.kind === "general" && <GeneralChat go={go} chat={route.chat} />}
         {route?.kind === "decisions" && (
-          <DecisionsPage reloadCatalog={catalog.reload} blocked={blocked} conflict={conflict} catalogUnavailable={!!catalog.error || catalog.loading} byChat={decisions.byChat} onDone={decisions.close} go={go}
+          <DecisionsPage labels={chatLabels} reloadCatalog={catalog.reload} blocked={blocked} conflict={conflict} catalogUnavailable={!!catalog.error || catalog.loading} byChat={decisions.byChat} onDone={decisions.close} go={go}
             chats={[
               ...generalChats,
               ...sorted.map((r) => ({ repo: r.path, name: fullName(r) })),

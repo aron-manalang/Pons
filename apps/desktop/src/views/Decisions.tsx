@@ -313,7 +313,8 @@ function InboxCards({ row, open, done }: {
 }
 
 /** The Decisions page: what waits for the owner, then every chat's open decisions. */
-export function DecisionsPage({ chats, byChat, onDone, go, blocked, conflict, catalogUnavailable, reloadCatalog }: {
+export function DecisionsPage({ labels, chats, byChat, onDone, go, blocked, conflict, catalogUnavailable, reloadCatalog }: {
+  labels: ReadonlyMap<string, string>;
   reloadCatalog: () => Promise<void>;
   blocked: Conversation[];
   conflict: boolean;
@@ -342,13 +343,14 @@ export function DecisionsPage({ chats, byChat, onDone, go, blocked, conflict, ca
             <section>
               <h3>Chats waiting for you</h3>
               {blocked.map(t => {
+                const label = labels.get(t.thread_id);
                 const open = () => go({ kind: "thread", id: t.thread_id });
                 const available = !catalogUnavailable && t.has_decisions === true && !t.archived &&
                   t.held === false && t.legacy_route == null && Number.isSafeInteger(t.last_seq);
                 const expanded = available && review === t.thread_id;
                 return <div className="inbox-thread" key={JSON.stringify([t.thread_id, t.repo])}>
                   <div className="row">
-                    <span className="grow">{t.title}</span>
+                    <span className="grow">{label ? t.title + " · " + label : t.title}</span>
                     {t.archived && <span className="muted small-text">Archived</span>}
                     {available && <button type="button" className="btn small" aria-expanded={expanded}
                       onClick={() => setReview(expanded ? undefined : t.thread_id)}>

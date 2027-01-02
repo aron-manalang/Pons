@@ -1,4 +1,3 @@
-import { duplicateLabels } from "../../../../packages/pons-client/src/threadLabels.ts";
 import { CheckoutComparison } from "./CheckoutComparison";
 import { workerReadWindow } from "../../../../packages/pons-client/src/workerNotice.ts";
 import { separateCheckout } from "../../../../packages/pons-client/src/newBrief.ts";
@@ -41,11 +40,10 @@ export function NewChat({ created, route }: { created: (thread: Conversation) =>
   );
 }
 
-export function ConversationRows({ threads, route, query, go }: {
-  threads: Conversation[]; query: string; route: Route | null; go: Go;
+export function ConversationRows({ labels, threads, route, query, go }: {
+  labels: ReadonlyMap<string, string>; threads: Conversation[]; query: string; route: Route | null; go: Go;
 }) {
   useLayoutEffect(() => conversationReads.baseline(threads), [threads]);
-  const labels = useMemo(() => duplicateLabels(threads), [threads]);
   const matches = threads.filter((t) => matchesSearch(t.title, query));
   const row = (t: Conversation) => {
     const active = (route?.kind === "thread" && route.id === t.thread_id)
@@ -82,7 +80,7 @@ export function ConversationRows({ threads, route, query, go }: {
   );
 }
 
-function OperationDetails({ thread, reload }: { thread: Conversation; reload: () => Promise<void> }) {
+function OperationDetails({ displayTitle, thread, reload }: { displayTitle: string; thread: Conversation; reload: () => Promise<void> }) {
   const [report, setReport] = useState<Awaited<ReturnType<typeof api.threadEvidence>>>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -97,16 +95,16 @@ function OperationDetails({ thread, reload }: { thread: Conversation; reload: ()
     setBusy(true);
     try {
       if (op === "hold" && !(await confirmDialog(
-        "Place new operations in “" + thread.title + "” on hold? Active processes continue. Only the owner can release the hold.",
+        "Place new operations in “" + displayTitle + "” on hold? Active processes continue. Only the owner can release the hold.",
         "Place hold",
       ))) return;
       const cursor = op === "observe_reviewed" ? report?.observe : report?.release;
       if (op === "observe_reviewed" && (!cursor || !(await confirmDialog(
-        "Save the current evidence for “" + thread.title + "”? Pons keeps the previous checkpoint and any interrupted write. The hold stays in place and no work resumes.",
+        "Save the current evidence for “" + displayTitle + "”? Pons keeps the previous checkpoint and any interrupted write. The hold stays in place and no work resumes.",
         "Save checkpoint",
       )))) return;
       if (op === "release_reviewed" && (!cursor || !(await confirmDialog(
-        "Release the hold in “" + thread.title + "”? This allows new requests. No work resumes automatically and pending approvals stay unanswered.",
+        "Release the hold in “" + displayTitle + "”? This allows new requests. No work resumes automatically and pending approvals stay unanswered.",
         "Release hold",
       )))) return;
       if (!alive.current) return;
@@ -155,10 +153,12 @@ function OperationDetails({ thread, reload }: { thread: Conversation; reload: ()
   );
 }
 
-export function ConversationView({ thread, repos, reload, go }: {
+export function ConversationView({ label, thread, repos, reload, go }: {
+  label?: string;
   thread: Conversation; repos: RepoEntry[]; reload: () => Promise<void>; go: Go;
 }) {
   const id = thread.thread_id;
+  const displayTitle = label ? thread.title + " · " + label : thread.title;
   const labels = useMemo(() => repoLabels(repos), [repos]);
   const [choosing, setChoosing] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -253,14 +253,14 @@ export function ConversationView({ thread, repos, reload, go }: {
   useEffect(() => { if (!editing) setName(thread.title); }, [thread.title, editing]);
   return (
     <>
-      <TopBar title={thread.title} tip={thread.title}>
+      <TopBar title={displayTitle} tip={displayTitle}>
         <button type="button" className="btn ghost small" onClick={() => setEditing(!editing)}>Rename</button>
         <button type="button" className="btn ghost small" disabled={busy}
           onClick={() => update(thread.archived ? "restore" : "archive")}>{thread.archived ? "Restore" : "Archive"}</button>
       </TopBar>
       <div className="thread-actions chat-column">
         {!thread.archived && <CheckoutComparison source={id} go={go} repos={repos} />}
-        <OperationDetails key={id} thread={thread} reload={reload} />
+        <OperationDetails displayTitle={displayTitle} key={id} thread={thread} reload={reload} />
         {thread.origin === "discord" && (
           <details className="muted small-text">
             <summary>Started in Discord · Private replies</summary>
