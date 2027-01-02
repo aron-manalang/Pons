@@ -2240,6 +2240,32 @@ fn earlier_settings_and_local_refusals_do_not_create_a_workspace() {
     assert_eq!(env.json(&["chat", "mode"])["approval_mode"], "auto");
 }
 
+#[test]
+fn runners_cannot_create_or_revive_general_by_sending_a_message() {
+    let env = Env::new();
+    let denied = |var: &str, value: &str| {
+        let out = env
+            .command()
+            .env(var, value)
+            .args(["chat", "--general", "send", "worker update"])
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && error.contains("legacy General"),
+            "{error}"
+        );
+    };
+    denied("PONS_LANE", "worker");
+    assert!(!env.home.join("general").exists());
+    env.ok(&["chat", "--general", "send", "owner", "--wait"]);
+    let history = || env.json(&["chat", "--general", "log"])["entries"].clone();
+    let before = history();
+    assert!(!before.as_array().unwrap().is_empty());
+    denied("PONS_CHAT", env.root.to_str().unwrap());
+    assert_eq!(before, history());
+}
+
 /// The general chat (L112): a main chat not tied to a repo, in its own
 /// workspace, reached with `--general` (CLI) or `repo: "@general"` (MCP).
 #[test]
@@ -4093,7 +4119,6 @@ fn general_lands_a_projects_review_after_the_owner_answers() {
                     assert_eq!(a["category"], "protected_paths");
                     assert_eq!(a["lane"], "work");
                     env.ok(&["chat", "--general", "answer", &a["id"].to_string(), "allow"]);
-                    finish_general_turn(&env);
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(50));
@@ -4107,6 +4132,14 @@ fn general_lands_a_projects_review_after_the_owner_answers() {
         assert!(!is_error, "{text}");
     });
     assert_eq!(git(&env.root, &["show", "main:safe/file"]), "review me");
+    // The landing rechecks the live turn after approval. Keep the fake
+    // provider running until that check and the landing have both finished.
+    finish_general_turn(&env);
+    let (err, text) = mcp.call_tool(
+        "pons_land",
+        json!({ "repo": env.root, "lane": "work", "test": true }),
+    );
+    assert!(err && text.contains("active General turn"), "{text}");
     child.kill().unwrap();
 }
 

@@ -9072,8 +9072,9 @@ session handoff, watch, relay awaiting a reply, task, shell, decision, approval,
 secret request or connector request keeps its original controls. A client
 cannot grant access by changing this flag. The host checks its own state
 when a runner starts protected work. Credentials and work stay in place.
-Older clients retain explicit compatibility operations. New Chat creates
-a separate conversation without importing history.
+Older clients retain explicit owner operations. Direct agent messages cannot
+create or restart General. Watches and tracked replies keep their existing
+delivery paths. New Chat creates a separate conversation without importing history.
 
 Each earlier ID must match its original project path or General workspace.
 If two records claim the same resolved workspace, both stay out of the list

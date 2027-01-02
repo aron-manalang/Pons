@@ -1191,6 +1191,14 @@ pub fn execute_chat(
     fn json<T: Serialize>(value: &T) -> Result<Value, String> {
         serde_json::to_value(value).map_err(|e| e.to_string())
     }
+    // Check before ensure() so a refused send cannot create a legacy profile.
+    // Watch events and tracked replies have their own delivery paths.
+    if matches!(&request, Request::ChatSend { from: Some(from), .. }
+        if from.trim().starts_with("agent:"))
+        && chat::general::is_general(root)
+    {
+        return Err("Agents cannot send directly to legacy General. Return results to the originating conversation.".into());
+    }
     // Stopping a watch never needs a new workspace. A runner starting
     // one must already have a live General turn.
     let existing_only = matches!(&request, Request::GeneralUnwatch { .. })
