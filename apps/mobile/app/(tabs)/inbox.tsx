@@ -2,16 +2,17 @@
 // for, lanes whose protected files need an approval, and the notifications
 // that came in while the app was open. Answering is the human path: agents
 // never answer approvals.
-import { GENERAL_CHAT, type SecretRequest, timeAgo, type ChatApproval, type Decision, type RepoEntry, type Review } from "@pons/client";
+import { duplicateLabels } from "../../../../packages/pons-client/src/threadLabels.ts";
+import { GENERAL_CHAT, type ChatThread, type SecretRequest, timeAgo, type ChatApproval, type Decision, type RepoEntry, type Review } from "@pons/client";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { SecretRequestCard, secretActions } from "../../components/Secrets";
 import { CatalogConflict } from "../../components/CatalogConflict";
 import { ThreadRequest } from "../../components/ThreadRequest";
 import { blockedChats, earlierTarget, conversationInbox, inboxRequests, requestExpiry, requestKey } from "../../lib/inboxRequests";
 import { Decisions } from "../../components/Decisions";
-import { sessionKey } from "../../lib/threadMemory";
+import { rememberLabel, sessionKey, threadMemory } from "../../lib/threadMemory";
 import { ApprovalCard } from "../../components/Chat";
 import { ConnectionNote } from "../../components/HostBar";
 import { Screen } from "../../components/Screen";
@@ -115,6 +116,13 @@ function HostInbox() {
   const visible = (row: { offset: number }, expires?: number | null) =>
     !requestExpiry(expires, now + row.offset).expired;
   const requests = data?.chats.rows.filter(row => visible(row, row.card.expires_at)) ?? [];
+  const catalog = data?.chats.catalog;
+  const labels = useMemo(() => duplicateLabels(catalog ?? []), [catalog]);
+  const openThread = (thread: ChatThread) => {
+    if (!host || !fresh) return;
+    rememberLabel(threadMemory(client, thread.thread_id), thread.title, labels.get(thread.thread_id));
+    router.push({ pathname: "/thread", params: { hostId: host.id, id: thread.thread_id } });
+  };
   const conversations = blockedChats(data?.chats.blocked ?? [], requests);
   const approvals = data?.approvals.filter(row => visible(row, row.approval.expires_at)) ?? [];
   const secrets = data?.secrets.filter(row => visible(row, row.request.expires_at)) ?? [];
@@ -198,19 +206,17 @@ function HostInbox() {
         ))}
         {fresh && host && client.threads && conversations.map(thread => (
           <View key={thread.thread_id} style={s.row}>
-            <Text style={{ flex: 1, color: t.text }}>{[host.label, thread.title,
+            <Text style={{ flex: 1, color: t.text }}>{[host.label, thread.title, labels.get(thread.thread_id),
               thread.archived ? "Archived" : null].filter(Boolean).join(" · ")}</Text>
-            <Button title="Open chat" onPress={() => router.push({ pathname: "/thread",
-              params: { hostId: host.id, id: thread.thread_id } })} />
+            <Button title="Open chat" onPress={() => openThread(thread)} />
           </View>
         ))}
         {fresh && host && client.threads && requests.map(({ thread, card, offset }) => (
           <View key={card.receipt} style={{ gap: space.xs }}>
             <View style={s.row}>
-              <Text style={{ flex: 1, color: t.text2 }}>{[host.label, thread.title, card.lane,
+              <Text style={{ flex: 1, color: t.text2 }}>{[host.label, thread.title, labels.get(thread.thread_id), card.lane,
                 requestExpiry(card.expires_at, now + offset).label].filter(Boolean).join(" · ")}</Text>
-              <Button title="Open chat" onPress={() => router.push({ pathname: "/thread",
-                params: { hostId: host.id, id: thread.thread_id } })} />
+              <Button title="Open chat" onPress={() => openThread(thread)} />
             </View>
             <ThreadRequest card={card} api={client.threads!} reload={reload} />
           </View>

@@ -15,7 +15,7 @@ import { useFollowChat, useReadPosition } from "../lib/chat";
 import { confirm } from "../lib/confirm";
 import { useAction } from "../lib/hooks";
 import { useSession } from "../lib/session";
-import { sendOnce, sessionKey, threadMemory, type ThreadMemory } from "../lib/threadMemory";
+import { displayTitle, sendOnce, sessionKey, threadMemory, type ThreadMemory } from "../lib/threadMemory";
 import { space, useTheme } from "../lib/theme";
 
 export default function ThreadScreen() {
@@ -80,7 +80,7 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
   };
 
   return <>
-    <Stack.Screen options={{ title: thread.title, ...headerAction(t, editing ? "Done" : "Options", toggle) }} />
+    <Stack.Screen options={{ title: displayTitle(memory, thread.title), ...headerAction(t, editing ? "Done" : "Options", toggle) }} />
     {editing && <ScrollView keyboardShouldPersistTaps="handled" style={{ flexGrow: 0, maxHeight: "45%" }}
       contentContainerStyle={{ paddingHorizontal: space.lg, gap: space.sm }}>
       <View style={{ flexDirection: "row", alignItems: "center" }}>

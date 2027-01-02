@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { draftText, threadMemory, sendOnce, sessionKey, handoff, newBrief } from "./threadMemory.ts";
+import { displayTitle, rememberLabel, draftText, threadMemory, sendOnce, sessionKey, handoff, newBrief } from "./threadMemory.ts";
 
 test("a local conversation id never bridges client sessions", () => {
   const a = {}, b = {};
@@ -257,4 +257,16 @@ test("paired GitHub picker rechecks the active session after origin lookup", asy
     assert.deepEqual(attempts, leave ? [undefined] : [undefined, "/b"]);
     assert.equal(memory.text, leave ? text : "");
   }
+});
+
+test("duplicate numbers follow the selected title only within its paired session", () => {
+  const host = {};
+  const selected = threadMemory(host, "2");
+  rememberLabel(selected, "Review", "Chat 3");
+  assert.equal(displayTitle(threadMemory(host, "2"), "Review"), "Chat 3 · Review");
+  assert.equal(displayTitle(selected, "Renamed"), "Renamed");
+  assert.equal(displayTitle(threadMemory(host, "1"), "Review"), "Review");
+  assert.equal(displayTitle(threadMemory({}, "2"), "Review"), "Review");
+  rememberLabel(selected, "Review");
+  assert.equal(displayTitle(selected, "Review"), "Review");
 });

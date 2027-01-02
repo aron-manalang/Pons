@@ -2678,6 +2678,9 @@ When titles repeat, desktop and phone chat lists show “Chat 1”, “Chat 2”
 and so on in creation order across the host's recent and archived chats.
 Desktop Inbox rows, open chat titles and hold or checkpoint confirmations
 use the same numbers, even when only one chat needs attention.
+Phone Inbox numbers also include chats outside Inbox. Opening a chat from
+Recents or Inbox carries its number into the header while the title matches,
+without adding titles to navigation URLs or fetching the catalog again.
 The paired Mac project list and open chat use the same host numbering
 even when other chats are outside that project. The hints stay in place
 through search and activity changes. Renaming a

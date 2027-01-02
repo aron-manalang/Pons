@@ -9,7 +9,7 @@ import { Screen } from "../../components/Screen";
 import { Button, Empty, ErrorBox, Spinner } from "../../components/ui";
 import { anyChange, useAction, usePoll } from "../../lib/hooks";
 import { projectShortcut } from "../../lib/inboxRequests";
-import { requestId, sessionKey, threadMemory } from "../../lib/threadMemory";
+import { rememberLabel, requestId, sessionKey, threadMemory } from "../../lib/threadMemory";
 import { useSession } from "../../lib/session";
 import { space, useTheme } from "../../lib/theme";
 
@@ -85,6 +85,7 @@ function ChatList() {
     if (thread.legacy_route) {
       router.push({ pathname: "/chat", params: { repo: thread.legacy_route, legacyId: thread.thread_id, hostId: host?.id } });
     } else if (host) {
+      rememberLabel(threadMemory(client, thread.thread_id), thread.title, labels.get(thread.thread_id));
       router.push({ pathname: "/thread", params: { id: thread.thread_id, hostId: host.id } });
     }
   };

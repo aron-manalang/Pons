@@ -6,6 +6,7 @@ import type { ChatThread, ChatThreads } from "@pons/client";
 // Never store chat text in navigation URLs or the device's public storage.
 export interface ThreadMemory {
   text: string;
+  titleHint?: { title: string; label: string };
   offset?: number;
   seen?: number;
   checkoutRequest?: { path: string; id: string };
@@ -26,6 +27,17 @@ export function threadMemory(client: object, id: string): ThreadMemory {
   let memory = chats.get(id);
   if (!memory) chats.set(id, memory = { text: "" });
   return memory;
+}
+
+// Carry the selected row's hint without putting titles in navigation URLs
+// or polling the entire host catalog while following a single chat.
+export function rememberLabel(memory: ThreadMemory, title: string, label?: string) {
+  memory.titleHint = label ? { title, label } : undefined;
+}
+
+export function displayTitle(memory: ThreadMemory, title: string) {
+  const hint = memory.titleHint;
+  return hint && hint.title === title ? hint.label + " · " + title : title;
 }
 
 // Attachments remain in the mounted composer. Restored text must not refer
