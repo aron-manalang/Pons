@@ -2698,6 +2698,10 @@ fn command_hold(
     let (tool, input) = match command {
         Command::Init { .. } => ("pons_init", Value::Null),
         Command::DiskGuard(DiskGuardCommand::Clean) => ("pons_disk_guard_clean", Value::Null),
+        Command::Lane(LaneCommand::Clean { dry_run: false, .. }) => {
+            ("pons_lane_clean", Value::Null)
+        }
+        Command::Lane(LaneCommand::Rm { .. }) => ("pons_lane_rm", Value::Null),
         Command::Repos(ReposCommand::Add { .. }) => ("pons_repo_add", Value::Null),
         Command::Repos(ReposCommand::Rm { .. }) => ("pons_repo_remove", Value::Null),
         Command::Land { .. } => ("pons_land", Value::Null),

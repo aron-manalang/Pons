@@ -1731,6 +1731,7 @@ impl DispatchHold {
                 tool,
                 "pons_init"
                     | "pons_disk_guard_clean"
+                    | "pons_lane_rm"
                     | "pons_repo_add"
                     | "pons_repo_remove"
                     | "pons_land"
@@ -1754,6 +1755,7 @@ impl DispatchHold {
                     | "pons_push"
                     | "pons_trunk_revert"
             )
+            || (tool == "pons_lane_clean" && input["dry_run"] != true)
             || (tool == "pons_agent_queue" && input["resume"] == true)
             || (tool == "pons_publish" && !local_publish_status(tool, input))
             || (tool == "pons_deploy" && (input["set"].is_string() || input["clear"] == true))
@@ -2588,6 +2590,39 @@ pub fn prompt_reply(allow: bool, input: &Value, message: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lane_deletion_cannot_cross_a_hold_and_release() {
+        use crate::chat::{self, checkpoint};
+        use crate::{GeneralProjectAccess, Request};
+
+        assert!(DispatchHold::protected("pons_lane_rm", &json!({})));
+        assert!(DispatchHold::protected("pons_lane_clean", &json!({})));
+        assert!(!DispatchHold::protected(
+            "pons_lane_clean",
+            &json!({"dry_run": true})
+        ));
+        let root = chat::tests::temp_home().join("lane-hold");
+        std::fs::create_dir_all(&root).unwrap();
+        chat::open(&root, None).unwrap();
+        let pending = DispatchHold::capture(&root).unwrap();
+        checkpoint::hold(&root, None).unwrap();
+        checkpoint::release_hold(&root, None).unwrap();
+        CALL_HOLD.sync_scope(pending, || {
+            for request in [
+                Request::LaneClean {
+                    lane: None,
+                    finished: true,
+                    dry_run: false,
+                },
+                Request::LaneRemove { lane: "x".into() },
+                Request::LaneRemoveFinished { lane: "x".into() },
+            ] {
+                let error = GeneralProjectAccess::begin(&root, &request).err().unwrap();
+                assert!(error.contains("hold"), "{error}");
+            }
+        });
+    }
 
     #[test]
     fn project_connection_cannot_outlive_a_hold_during_setup() {

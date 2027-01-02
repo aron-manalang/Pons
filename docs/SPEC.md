@@ -9090,6 +9090,11 @@ after waiting for the machine cleanup lock. An expired turn cannot receive
 the cleanup report. Owner access, automatic disk checks and the background
 registry used by watches are unchanged.
 
+Manual lane cleanup and both forms of lane removal check the launching
+conversation’s hold before dispatch and again after connecting to the
+daemon. A held project chat can still preview cleanup with a dry run.
+An idle General runner cannot inspect, clean or remove a project lane.
+
 Local project reads from General include chat, lane reviews, worker
 listings, worker logs, task trees and change sets. Task and set status
 reads check the turn before refreshing and again before returning a

@@ -406,9 +406,17 @@ fn idle_general_cannot_inspect_or_clean_registered_projects() {
     env.landed("done", 8);
     env.disk(1000 * G, 37 * G);
     std::fs::create_dir_all(env.home.join("general")).unwrap();
-    for action in ["show", "clean"] {
+    for args in [
+        &["disk-guard", "show"][..],
+        &["disk-guard", "clean"],
+        &["lane", "clean", "done", "--dry-run"],
+        &["lane", "clean", "done"],
+        &["lane", "clean", "--finished"],
+        &["lane", "rm", "done", "--if-finished"],
+        &["lane", "rm", "done"],
+    ] {
         let out = env
-            .command(&["disk-guard", action])
+            .command(args)
             .env(
                 "PONS_CHAT",
                 env.home.join("general").canonicalize().unwrap(),
