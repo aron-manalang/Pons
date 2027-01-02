@@ -2777,6 +2777,15 @@ must survive the restart and fail in the other conversation. Only the
 chosen answer starts a follow-up. The check counts the provider calls.
 The restart and historical denial replay modes are mutually exclusive.
 
+The combined check reports `calls` by scenario. It counts scripted provider
+turns and completed MCP `tools/call` requests from those providers. The
+`rejected` count is a subset of `tool_calls`. Owner polling, tool discovery
+and worker processes are excluded. The coordinator must use one turn
+and two delegation calls even through the progress burst and worker
+returns. Each status turn reads one snapshot and deliberately tries one
+forbidden cross-chat listing. The control row includes the warmup. The
+counters record only scenario names and outcomes.
+
 Four additional conversations exercise Ask and Auto with each of Claude
 and Codex. For each provider the two chats request the same worker
 in the same checkout. While both approvals are pending with the same

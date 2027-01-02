@@ -34,18 +34,29 @@ def worker(lane):
     emit("result", subtype="success", result=reply, is_error=False)
 
 
+def record_turn(scenario):
+    # One append per observation across concurrent providers. Never record
+    # prompts, arguments, replies or session identifiers in the counters.
+    with (HOME / "calls").open("a") as counts:
+        print(scenario, "turn", file=counts)
+
+
 @contextmanager
-def enforced(server):
-    with subprocess.Popen([server["command"], *server["args"]],
-                          env={**os.environ, **server["env"]}, text=True,
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as mcp:
+def enforced(server, scenario):
+    with (HOME / "calls").open("a") as counts, subprocess.Popen(
+            [server["command"], *server["args"]], env={**os.environ, **server["env"]},
+            text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as mcp:
         def call(method, **params):
             msg = dict(jsonrpc="2.0", method=method, params=params)
             if method != "notifications/initialized":
                 msg["id"] = 1
             print(json.dumps(msg), file=mcp.stdin, flush=True)
             if "id" in msg:
-                return json.loads(mcp.stdout.readline())["result"]
+                result = json.loads(mcp.stdout.readline())["result"]
+                if method == "tools/call":
+                    outcome = "rejected" if result.get("isError") else "accepted"
+                    print(scenario, outcome, file=counts, flush=True)
+                return result
 
         def thread(**args):
             result = call("tools/call", name="pons_chat_threads", arguments=args)
@@ -67,7 +78,9 @@ def permissions(server, provider, prompt):
         key, = [key for key in keys if f"PRIVATE_POLICY_{key}" in prompt]
         expected, mode = key.split("-")
     assert expected == provider
-    with enforced(server) as (call, thread):
+    scenario = provider + "_" + mode
+    record_turn(scenario)
+    with enforced(server, scenario) as (call, thread):
         replay = (HOME / "denial-replay").exists()
         if replay:
             # Only use operations available on both sides of the policy change.
@@ -106,7 +119,9 @@ def deployment_reply(server, row, provider, send=None):
     assert all(marker not in row for marker in ("CHECK_A", "CHECK_B", "CHECK_C", "WORKER_RESULT_"))
     receipt = json.loads((HOME / "remote-receipt").read_text())
     assert receipt["running"] and receipt["host"] == "remote"
-    with enforced(server) as (_, thread):
+    scenario = provider + "_deployment"
+    record_turn(scenario)
+    with enforced(server, scenario) as (_, thread):
         status = thread(op="project_check", expected_revision=receipt["revision"])
     assert status["revision"] and not status["changes_allowed"]
     if deployment == QUESTIONS[0]:
@@ -139,8 +154,7 @@ def turn(row, session, server):
 
     if "My answer: 30 days" in row:
         assert "How long should we keep logs?" in row
-        with (HOME / "turns").open("a") as out:
-            print("d", file=out)
+        record_turn("decision")
         send("system", subtype="init", model="fixture")
         send("user", uuid=json.loads(row)["uuid"], isReplay=True,
              message={"role": "user", "content": "ack"})
@@ -159,6 +173,7 @@ def turn(row, session, server):
             assert server["args"] == ["mcp", "--enforce", session]
             phrase = permissions(server, "claude", row)
         else:
+            record_turn("first_use")
             with (HOME / "first-turns").open("a") as out:
                 print(session, file=out)
             phrase = "Ready."
@@ -173,13 +188,20 @@ def turn(row, session, server):
     if casual:
         assert "laptop_dependency" not in row and "release-repo" not in row
         assert str(HOME / "repo") not in row and "WORKER_RESULT_" not in row
-    with (HOME / "turns").open("a") as out:
-        print("d" if decision else "a" if owner else "c" if casual else "b", file=out)
+    if decision:
+        scenario = "decision"
+    elif owner:
+        scenario = "coordinator"
+    elif casual:
+        scenario = "standalone"
+    else:
+        scenario = "parallel" if (HOME / "go").exists() else "control"
+    record_turn(scenario)
     send("system", subtype="init", model="fixture")
     send("user", uuid=json.loads(row)["uuid"], isReplay=True,
          message={"role": "user", "content": "ack"})
     assert server["args"] == ["mcp", "--enforce", session]
-    with enforced(server) as (call, thread):
+    with enforced(server, scenario) as (call, thread):
         if decision:
             tools = call("tools/list")["tools"]
             assert [t["name"] for t in tools] == ["pons_chat_threads"]

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """macOS combined check for #300. Supply the directory containing pons and ponsd."""
 import argparse
+from collections import Counter
 import hashlib
 import http.client
 import json
@@ -47,6 +48,39 @@ def observe_preview(client, operation, phrase):
                         preview_ms=round((time.monotonic() - start) * 1000, 1), polls=polls)
         time.sleep(.015)
     raise TimeoutError("missing streamed preview")
+
+
+def observations(home):
+    """Count only provider work, excluding owner polling and MCP setup."""
+    rows = {}
+    for line in (home / "calls").read_text().splitlines():
+        scenario, event = line.split()
+        rows.setdefault(scenario, Counter())[event] += 1
+    return rows
+
+
+def call_counts(home):
+    """Check both useful work and deliberately rejected isolation probes."""
+    rows = observations(home)
+    expected = {
+        "coordinator": (1, 2, 0),
+        "control": (3, 3, 3),  # includes the warmup
+        "parallel": (2, 2, 2),
+        "standalone": (1, 1, 1),
+        "first_use": (4, 0, 0),
+        "decision": (3, 8, 14),
+    }
+    for provider in ("claude", "codex"):
+        expected[provider + "_deployment"] = (3, 3, 0)
+        for mode in ("ask", "auto"):
+            expected[provider + "_" + mode] = (1, 6, 2)
+    assert rows.keys() == expected.keys(), rows
+    for key, (turns, accepted, rejected) in expected.items():
+        actual = rows[key]
+        assert (actual["turn"], actual["accepted"], actual["rejected"]) == (
+            turns, accepted, rejected), (key, actual)
+    return {key: dict(provider_turns=row["turn"], tool_calls=row["accepted"] + row["rejected"],
+                      rejected=row["rejected"]) for key, row in sorted(rows.items())}
 
 
 def exercise(home, mcp, client, replay, observe, restart, advance):
@@ -286,7 +320,9 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
     assert overlap.exists(), "deployment missed the project burst"
     remaining = int(overlap.read_text())
     assert 0 < remaining < 256
-    assert sorted((home / "turns").read_text().splitlines()) == ["a", "b", "b", "b", "b", "b", "c"]
+    observed = observations(home)
+    turns = sum(observed[key]["turn"] for key in ("coordinator", "control", "parallel", "standalone"))
+    assert turns == 7, observed
     sessions = first_use(home, client, thread, until)
     # Exercise the enforced model route, then the paired owner route. A
     # clarification and a dismissal must never start another provider turn.
@@ -345,7 +381,7 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
     assert client(resolve)["result"]["decision"]["state"] == "dismissed"
     assert client(resolve).get("error")
     assert not log(d)["status"].get("decisions")
-    assert (home / "turns").read_text().splitlines().count("d") == 2
+    assert observations(home)["decision"]["turn"] == 2
     assert client(dict(resolve, thread_id=linked)).get("error")
     answer = dict(resolve, thread_id=linked, receipt=second["thread_decision"]["receipt"],
                   reply=dict(kind="option", label="30 days"))
@@ -357,16 +393,19 @@ def exercise(home, mcp, client, replay, observe, restart, advance):
     assert sum(e["kind"] == "user" for e in answered["entries"]) == 2
     assert [e["text"] for e in answered["entries"] if e["kind"] == "assistant"][-1] == "Noted."
     assert "My answer" not in str(log(d))
-    decision_turns = (home / "turns").read_text().splitlines().count("d")
+    decision_turns = observations(home)["decision"]["turn"]
     assert decision_turns == 3
     matrix = permission_matrix(home, root, thread, client, log, workers, until)
+    calls = call_counts(home)
+    deployment_turns = sum(calls[p + "_deployment"]["provider_turns"] for p in deployments)
     timings = samples["parallel"]
     print(json.dumps(dict(permissions=matrix, ack_ms=timings["ack_ms"], preview_ms=timings["preview_ms"],
                           complete_ms=timings["complete_ms"], status_samples=samples,
                           release_to_results_ms=release_to_results_ms,
                           snapshot_bytes=int((home / "snapshot-size").read_text()),
                           casual_preview_ms=drink["preview_ms"], casual_controller_ms=casual_elapsed,
-                          restarts=2 if restart else 0, turns=7, deployment_turns=6, stale_checks=4,
+                          restarts=2 if restart else 0, turns=turns, calls=calls,
+                          deployment_turns=deployment_turns, stale_checks=4,
                           decision_turns=decision_turns, deployment_updates=32, burst_updates_remaining=remaining,
                           first_use_turns=sessions, workers=2, progress_updates=256)), flush=True)
 
