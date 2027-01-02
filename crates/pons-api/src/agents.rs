@@ -443,6 +443,8 @@ pub(crate) async fn start_bound(
     options: &AgentStartOptions,
     owner: Option<&crate::chat::threads::Launch>,
 ) -> Result<AgentRun, String> {
+    // A split can reach this worker after another one has started.
+    crate::chat::approvals::DispatchHold::recheck_current()?;
     let receipt = crate::chat::tool_policy::worker_launch();
     let task = options.task.trim();
     let issue: Option<pons_core::issues::Issue> = match &options.issue {
@@ -489,6 +491,9 @@ pub(crate) async fn start_bound(
     if let Some(owner) = owner {
         owner.check(repo)?;
     }
+    // Disk checks and a soft-cap delay can outlive a hold and release.
+    // Check before committing to a lane so a fresh retry can use its name.
+    crate::chat::approvals::DispatchHold::recheck_current()?;
     let view: pons_engine::LaneView = crate::decode(
         dispatch(
             repo,

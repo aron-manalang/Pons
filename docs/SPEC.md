@@ -9128,6 +9128,12 @@ uses the same check before asking for approval. Task and set status remain
 available to held project chats. These checks leave owner actions and
 previously started work alone.
 
+Each task worker checks the original hold generation before creating
+its lane, after disk checks and any soft-cap delay. A queued task step
+checks again before entering the queue. A hold followed by release
+during the delay still blocks the stale start. The split keeps workers
+already started and reports the blocked subtask for a fresh retry.
+
 The CLI checks the same rules as MCP before a run can land a lane, set
 or task, undo a landing, add or run a queue, queue an exit, push trunk or
 a lane, change deployment settings, revert trunk or publish. The launch

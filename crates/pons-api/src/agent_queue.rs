@@ -450,6 +450,9 @@ pub async fn agent_start_queued(
     }
     let owner = crate::chat::tool_policy::queue_owner(&root)?;
     let queued = update(&root_s, lane, |f| {
+        // Revalidate a delayed task step before it can enter the durable
+        // queue, including time spent waiting for this queue lock.
+        crate::chat::approvals::DispatchHold::recheck_current()?;
         if idle && f.items.is_empty() && f.paused.is_none() {
             // Asked for in an idle lane: it starts now, whatever the last
             // run did.

@@ -203,6 +203,55 @@ fn status(v: &Value) -> (&str, Option<&str>) {
 }
 
 #[test]
+fn hold_and_release_during_a_split_keeps_the_first_worker_and_blocks_the_next() {
+    let env = Env::new();
+    env.ok(&["chat", "open"]);
+    let threads = env.json(&["chat", "threads", "list"]);
+    let thread = threads[0]["thread_id"].as_str().unwrap();
+    env.ok(&["agent", "config", "set", "soft_cap", "1"]);
+    env.ok(&["agent", "config", "set", "soft_cap_mode", "slow"]);
+    env.ok(&["task", "new", "Delayed split"]);
+    let split = env
+        .command()
+        .env("PONS_CHAT", &env.root)
+        .args([
+            "--json",
+            "task",
+            "split",
+            "t1",
+            "-g",
+            "SLEEP first",
+            "-g",
+            "second",
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    env.prompt_with("Pons task t2");
+    let hold = env.json(&["chat", "threads", "hold", "--thread-id", thread]);
+    env.ok(&[
+        "chat",
+        "threads",
+        "release_reviewed",
+        "--thread-id",
+        thread,
+        "--cursor",
+        hold["release_cursor"].as_str().unwrap(),
+    ]);
+    let out = split.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let result: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["runs"].as_array().unwrap().len(), 1, "{result}");
+    assert_eq!(result["runs"][0]["lane"], "t2");
+    assert!(result["warnings"].to_string().contains("changed the hold"));
+    assert!(!env.root.parent().unwrap().join("lanes/t3").exists());
+    assert_eq!(env.prompts().len(), 1);
+    env.ok(&["task", "retry", "t3"]);
+    env.prompt_with("Pons task t3");
+    assert_eq!(env.prompts().len(), 2);
+}
+
+#[test]
 fn split_steps_and_land_as_one_unit() {
     let env = Env::new();
     let root = env.json(&["task", "new", "Build the feature", "--step", "tester"]);
