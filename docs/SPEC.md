@@ -1402,7 +1402,12 @@ discard the frame and cancel pending requests. Equivalent card refreshes
 preserve the current frame and pending capture. Each owner connection
 supplies its own stable preview callback. Changing or losing that callback
 clears the preview and requires a new opt-in. This is view-only.
-Production chat sources do not yet provide the frame transport.
+For WebKit hosts that expand binary responses into JSON number arrays,
+the local adapter accepts base64 RGBA with explicit host, conversation,
+revision and dimensions. It checks scope, cancellation and size before
+decoding. The host must still authenticate the owner and recheck consent
+before releasing the frame. Production chat sources do not yet provide
+the frame transport.
 
 Only the test harness can inject a synthetic page. The driver exposes no
 navigation, arbitrary CDP commands, profile selection or agent tools.

@@ -44,12 +44,40 @@ export interface BrowserFrame {
   readonly rgba: Uint8ClampedArray<ArrayBuffer>;
 }
 
+function validSize(width: number, height: number): boolean {
+  return Number.isInteger(width) && width > 0 && width <= 2560
+    && Number.isInteger(height) && height > 0 && height <= 1600;
+}
+
 export function matchesBrowserFrame(control: BrowserControl, frame: BrowserFrame): boolean {
   const { card } = control;
   return card.approved && matchesBrowserReview(control, frame.repo, frame.conversation)
     && frame.revision === card.revision
-    && Number.isInteger(frame.width) && frame.width > 0 && frame.width <= 2560
-    && Number.isInteger(frame.height) && frame.height > 0 && frame.height <= 1600
+    && validSize(frame.width, frame.height)
     && frame.rgba instanceof Uint8ClampedArray && frame.rgba.buffer instanceof ArrayBuffer
     && frame.rgba.length === frame.width * frame.height * 4;
+}
+
+// Create once per trusted local connection and conversation. WebKit may
+// expand binary IPC responses to JSON arrays with one number per byte.
+export function localBrowserPreview(
+  repo: string,
+  conversation: string,
+  read: (revision: string, signal: AbortSignal) => Promise<Omit<BrowserFrame, "rgba"> & { rgba: string }>,
+): NonNullable<BrowserControl["preview"]> {
+  return async (revision, signal) => {
+    signal.throwIfAborted();
+    if (!repo || !conversation || !/^[a-f0-9]{32}$/.test(revision)) throw new Error("Invalid preview request");
+    const frame = await read(revision, signal);
+    signal.throwIfAborted();
+    const { width, height, rgba: encoded } = frame;
+    if (frame.repo !== repo || frame.conversation !== conversation || frame.revision !== revision ||
+        !validSize(width, height) || typeof encoded !== "string" ||
+        encoded.length !== 4 * Math.ceil(width * height * 4 / 3)) throw new Error("Invalid preview response");
+    const bytes = atob(encoded);
+    if (bytes.length !== width * height * 4) throw new Error("Incomplete preview");
+    const rgba = new Uint8ClampedArray(bytes.length);
+    for (let i = 0; i < bytes.length; i++) rgba[i] = bytes.charCodeAt(i);
+    return { repo, conversation, revision, width, height, rgba };
+  };
 }

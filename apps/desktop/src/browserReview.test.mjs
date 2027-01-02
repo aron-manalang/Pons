@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { matchesBrowserFrame, matchesBrowserReview } from './browserReview.ts';
+import { localBrowserPreview, matchesBrowserFrame, matchesBrowserReview } from './browserReview.ts';
 
 const card = { conversation: 'chat A', actor: 'agent', run: '42', origin: 'https://example.test:8443',
   revision: 'f'.repeat(32), approved: false };
@@ -35,4 +35,28 @@ test('viewport pixels require the active approved host, chat, revision and exact
     {rgba:new Uint8ClampedArray(7)}, {rgba:new Uint8Array(8)}]) {
     assert.equal(matchesBrowserFrame(control, { ...frame, ...wrong }), false);
   }
+});
+
+test('compact previews validate scope and byte count before presentation', async () => {
+  const frame = { repo: 'book', conversation: card.conversation, revision: card.revision,
+    width: 1, height: 1, rgba: '/wAA/w==' };
+  const decode = changes => localBrowserPreview(frame.repo, frame.conversation,
+    async () => ({ ...frame, ...changes }))(card.revision, new AbortController().signal);
+  assert.deepEqual((await decode({})).rgba, new Uint8ClampedArray([255, 0, 0, 255]));
+  for (const bad of [{ repo: 'mini' }, { conversation: 'other' }, { revision: '0'.repeat(32) },
+    { width: 2561 }, { height: -1 }, { rgba: '/wAA' }, { rgba: 'AAAAAAAA' }, { rgba: '!!!!!!!!' }]) {
+    await assert.rejects(decode(bad));
+  }
+});
+
+test('cancelled previews skip the request or discard its result before decoding', async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const preview = localBrowserPreview('book', card.conversation, async () => {
+    calls++;
+    controller.abort();
+    return null;
+  });
+  for (let i = 0; i < 2; i++) await assert.rejects(preview(card.revision, controller.signal), { name: 'AbortError' });
+  assert.equal(calls, 1);
 });
