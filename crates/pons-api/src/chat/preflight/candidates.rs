@@ -158,6 +158,19 @@ pub(super) fn compare(
     let mut reads = Vec::new();
     let mut paths = Vec::new();
     let mut read_gaps = Vec::new();
+    // With no local pin, none of the reports can settle a disagreement.
+    // Never use the first device as a tie-breaker or let an untagged
+    // device bypass a conflict between the others.
+    let ambiguous_origin = origin.is_none()
+        && rows
+            .iter()
+            .filter_map(|r| r.origin_tag.as_deref())
+            .collect::<BTreeSet<_>>()
+            .len()
+            > 1;
+    if ambiguous_origin {
+        conflicts.insert("origin_mismatch");
+    }
     for (index, row) in rows.iter().enumerate() {
         if row.module_key != module || row.target_tag != rows[0].target_tag {
             return Err("compare one module and destination at a time".into());
@@ -216,6 +229,7 @@ pub(super) fn compare(
             gaps.insert("preview");
         }
         let identity = match (origin, row.origin_tag.as_deref()) {
+            (None, _) if ambiguous_origin => Capability::Unknown,
             (Some(_), None) => Capability::Unknown,
             (Some(pin), Some(tag)) if pin != tag => {
                 conflicts.insert("origin_mismatch");
@@ -278,6 +292,18 @@ pub(super) fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn complete_path() -> ReadPath {
+        use Capability::Available;
+        ReadPath {
+            device_policy: Available,
+            repository_policy: Available,
+            execution_identity: Available,
+            required_tool: Available,
+            target_reachability: Available,
+            resource_permission: Available,
+        }
+    }
 
     fn device(tag: &str) -> Candidate {
         Candidate {
@@ -375,14 +401,7 @@ mod tests {
     #[test]
     fn missing_capabilities_never_combine_across_devices() {
         use Capability::*;
-        let full = ReadPath {
-            device_policy: Available,
-            repository_policy: Available,
-            execution_identity: Available,
-            required_tool: Available,
-            target_reachability: Available,
-            resource_permission: Available,
-        };
+        let full = complete_path();
         let mut a = device("1");
         let mut b = device("2");
         let mut c = device("3");
@@ -420,16 +439,8 @@ mod tests {
 
     #[test]
     fn device_holds_gate_both_lists_even_with_a_complete_read_path() {
-        use Capability::Available;
         let mut clear = device("1");
-        clear.read_path = Some(ReadPath {
-            device_policy: Available,
-            repository_policy: Available,
-            execution_identity: Available,
-            required_tool: Available,
-            target_reachability: Available,
-            resource_permission: Available,
-        });
+        clear.read_path = Some(complete_path());
         let mut held = clear.clone();
         held.device_tag = "2".repeat(64);
         held.held = Some(true);
@@ -457,6 +468,40 @@ mod tests {
         assert_eq!(stopped["read_indexes_to_recheck"], json!([]));
         assert_eq!(stopped["complete_read_indexes_to_recheck"], json!([]));
         assert_eq!(stopped["missing"], json!(["matching_read_path"]));
+    }
+
+    #[test]
+    fn unpinned_comparison_cannot_pick_an_origin_by_order_or_omission() {
+        let mut first = device("1");
+        first.read_path = Some(complete_path());
+        let mut missing = first.clone();
+        missing.device_tag = "3".repeat(64);
+        first.origin_tag = Some("a".repeat(64));
+        let mut second = first.clone();
+        second.device_tag = "2".repeat(64);
+        let mut rows = [first, second, missing];
+        let compatible = check(&rows[..2]).unwrap();
+        assert_eq!(
+            compatible["complete_read_indexes_to_recheck"],
+            json!([0, 1])
+        );
+        rows[1].origin_tag = Some("b".repeat(64));
+        for _ in 0..rows.len() {
+            rows.rotate_left(1);
+            let report = check(&rows).unwrap();
+            assert_eq!(report["conflicts"], json!(["origin_mismatch"]));
+            assert_eq!(report["read_indexes_to_recheck"], json!([]));
+            assert_eq!(report["complete_read_indexes_to_recheck"], json!([]));
+            assert_eq!(report["missing"], json!(["matching_read_path"]));
+            for i in 0..rows.len() {
+                assert_eq!(
+                    report["read_gaps"][i],
+                    json!({"index":i,"capability":"checkout_origin","status":"unknown"})
+                );
+            }
+        }
+        rows[0].resource_read = Read::Denied;
+        assert_eq!(check(&rows).unwrap()["read_gaps"][0]["status"], "denied");
     }
 
     #[test]
@@ -502,18 +547,10 @@ mod tests {
 
     #[test]
     fn local_holds_suppress_suggestions_without_hiding_conflicts() {
-        use Capability::Available;
         let mut row = device("1");
         row.module_key = crate::chat::threads::fingerprint("pons-module-v1/");
         row.recreation = Some(true);
-        row.read_path = Some(ReadPath {
-            device_policy: Available,
-            repository_policy: Available,
-            execution_identity: Available,
-            required_tool: Available,
-            target_reachability: Available,
-            resource_permission: Available,
-        });
+        row.read_path = Some(complete_path());
         let rows = [row];
         for (held, reason) in [
             (Some(true), "owner_release"),

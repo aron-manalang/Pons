@@ -3216,9 +3216,13 @@ A conversation pinned to a GitHub repository reports a module-specific
 `origin_tag` after checking its local origin. Copy each device’s own tag
 into its candidate. A pinned comparison excludes devices with missing or
 different tags from both suggestion lists, even at identical HEAD. A
-different tag also reports `origin_mismatch`. Unpinned comparisons keep
-their existing behavior. These tags compare local metadata only. They do
-not authenticate a remote, establish access or authorize execution.
+different tag also reports `origin_mismatch`. Without a local pin, two
+distinct reported origins leave the intended repository unknown. The
+comparison reports the conflict and withholds both suggestion lists,
+including devices without tags. Pin the intended repository and compare
+fresh reports to resolve the ambiguity. These tags compare local metadata
+only. They cannot authenticate a remote, establish access or authorize
+execution.
 
 Copy the effective `held` value from each device’s fresh preflight.
 Only explicit false allows that device into either read suggestion list.
