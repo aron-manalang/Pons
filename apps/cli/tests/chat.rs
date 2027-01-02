@@ -1061,6 +1061,17 @@ fn protected_cli_commands_check_the_launching_chat_before_dispatch() {
             &["push"],
             &["push", "--lane", "queued"],
             &["unland", "queued"],
+            &[
+                "set", "new", "work", "--intent", "test", "--repo", ".", "--repo", "other",
+            ],
+            &["set", "attach", "work", "--repo", "."],
+            &["set", "detach", "work", "--repo", "."],
+            &["set", "rm", "work"],
+            &["task", "new", "work"],
+            &["task", "split", "t1", "--goal", "test"],
+            &["task", "retry", "t1"],
+            &["task", "step", "t1"],
+            &["task", "rm", "t1"],
             &["set", "land", "work"],
             &["task", "land", "work"],
             &["exit", "queue"],
@@ -3986,6 +3997,15 @@ fn settled_general_cannot_start_protected_work() {
             if tool == "pons_repo_add" {
                 input["name"] = json!("unexpected");
             }
+            let (err, text) = mcp.call_tool(tool, input.clone());
+            assert!(err && text.contains("settled history"), "{tool}: {text}");
+            let reply = prompt(&mut mcp, &format!("mcp__pons__{tool}"), input);
+            assert_eq!(reply["behavior"], "deny", "{reply}");
+        }
+        for (tool, input) in [
+            ("pons_set_remove", json!({"set": "work"})),
+            ("pons_task_new", json!({"goal": "work", "repo": env.root})),
+        ] {
             let (err, text) = mcp.call_tool(tool, input.clone());
             assert!(err && text.contains("settled history"), "{tool}: {text}");
             let reply = prompt(&mut mcp, &format!("mcp__pons__{tool}"), input);

@@ -9121,7 +9121,12 @@ the original hold generation and reviewed change.
 The CLI and MCP check the launch hold before repository initialization,
 registration (including a display name change) or removal. Registration
 and removal recheck the hold generation after resolving the target.
-These checks leave owner actions and previously started work alone.
+Admission also checks the launching conversation before creating,
+attaching, detaching or removing a change set and before creating,
+splitting, retrying, stepping or removing a task. The permission callback
+uses the same check before asking for approval. Task and set status remain
+available to held project chats. These checks leave owner actions and
+previously started work alone.
 
 The CLI checks the same rules as MCP before a run can land a lane, set
 or task, undo a landing, add or run a queue, queue an exit, push trunk or
