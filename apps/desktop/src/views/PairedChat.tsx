@@ -32,7 +32,7 @@ export function PairedChat({ target, name, project, close, online }: {
 
   const feed = useRef<ReturnType<typeof peerWindow> | undefined>(undefined);
   const [stale, markStale] = useState(false);
-  const [latest, update] = useState<PeerRow>();
+  const [latest, update] = useState<PeerRow & { preview?: string }>();
   const unavailable = stale || !online;
   const recheck = useRef(false);
   const { report } = target;
@@ -47,6 +47,9 @@ export function PairedChat({ target, name, project, close, online }: {
     let nextCatalog = 0;
     // Reopen after a send attempt or reconnect, even if no entries changed.
     let refreshGuard = true;
+    // Give a newly acknowledged reply two early reads. Worker-only
+    // polling and steady streams keep their existing cadence.
+    let earlyReads = 0;
     let paused = false;
     if (!selected) feed.current = undefined;
     else if (!feed.current?.matches(machine, path, selected)) feed.current = peerWindow(machine, path, selected);
@@ -78,10 +81,12 @@ export function PairedChat({ target, name, project, close, online }: {
             checkCatalog && !windowForChat.needsStatus(row) && !windowForChat.waiting() && !row.running && row.last_seq !== undefined &&
             row.last_seq === windowForChat.cursor();
           let current = row;
+          let preview: string | undefined;
           if (!unchanged) {
             const value = await api.pairedChat(machine, windowForChat.operation());
             if (cancelled) return;
             const next = windowForChat.append(value);
+            preview = next.preview;
             setCards(next.cards);
             setResultSeq(next.resultSeq);
             show(next.messages);
@@ -92,12 +97,15 @@ export function PairedChat({ target, name, project, close, online }: {
           paused = current.held !== false || current.archived;
           refreshGuard = false;
           setRefreshing(false);
-          update({...current, sendCursor: paused ? undefined : windowForChat.sendCursor()});
+          update({...current, preview, sendCursor: paused ? undefined : windowForChat.sendCursor()});
           const fast = (current.running || windowForChat.waiting()) && !current.blocked;
           if (!fast) nextCatalog = 0;
           // An event during the request needs at most one follow-up, and
           // none if this response already included the committed result.
-          const delay = notified && windowForChat.behind() ? 0 : fast ? 400 : 5000;
+          const starting = current.running && fast && !paused && !preview && earlyReads < 2;
+          const delay = notified && windowForChat.behind() ? 0 :
+            starting ? [75, 140][earlyReads++] : fast ? 400 : 5000;
+          if (!starting) earlyReads = 2;
           timer = window.setTimeout(read, delay);
         }
         markStale(false);
@@ -189,6 +197,8 @@ export function PairedChat({ target, name, project, close, online }: {
         }
         return <p key={m.seq}><strong>{m.kind === "user" ? "You" : "Assistant"}</strong><br />{m.text}</p>;
       })}
+      {!unavailable && !refreshing && current?.preview &&
+        <p className="peer-preview"><strong>Assistant</strong><br />{current.preview}</p>}
       {!unavailable && <div role="status" className="muted">{current?.blocked ? "Waiting for input" : current?.running ? "Working…" : "Recent messages"}</div>}
       {current &&
         <FollowUp paused={unavailable || refreshing || !current.sendCursor || current.archived || current.held !== false || !!current.blocked} key={current.thread_id} target={target} row={current} name={name} reload={() => { setRefreshing(true); refresh(n => n + 1); }} />}

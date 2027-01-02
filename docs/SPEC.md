@@ -2685,6 +2685,12 @@ The paired Mac project list and open chat use the same host numbering
 even when other chats are outside that project. The hints stay in place
 through search and activity changes. Renaming a
 chat can change the numbering. Only the thread ID controls routing.
+The paired desktop view shows the host’s live prose only for the selected
+running turn, after catching up to the transcript. A preview replaces the
+previous preview without advancing the history cursor. It disappears on
+disconnect, hold, archive or completion. Only saved replies enter history.
+A newly opened or refreshed running turn without visible prose gets up to
+two early reads before normal polling resumes.
 When the latest completed desktop reply is taller than the transcript,
 “Start of reply” below it moves keyboard focus and scrolls to its opening.
 Normal end-following resumes when the reader returns to the bottom.

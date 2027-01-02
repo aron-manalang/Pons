@@ -92,6 +92,30 @@ test("paired reads advance over raw events and apply later withdrawals without r
   assert.equal(feed.operation().since,44);
 });
 
+test("paired previews replace in place and never advance the conversation cursor", () => {
+  const feed = peerWindow("mini", path, row.thread_id);
+  const read = (status={}, entries=[], thread=row) => feed.append({thread, log:{entries,
+    status:{last_seq:1, running:true, turn:1, prose_preview:{turn:1,text:"First"}, ...status}}});
+  const first = read({}, [{seq:1, kind:"user", text:"Question"}]);
+  assert.equal(first.preview, "First");
+  assert.equal(first.messages.length, 1);
+  const next = read({prose_preview:{turn:1,text:"First line"}});
+  assert.equal(next.preview, "First line");
+  assert.deepEqual(next.messages, first.messages);
+  assert.equal(feed.operation().since, 1);
+  for (const patch of [{turn:2}, {running:false}, {last_seq:2}, {prose_preview:null},
+    {prose_preview:{turn:1,text:" "}}, {prose_preview:{turn:1,text:{}}}]) {
+    assert.equal(read(patch).preview, undefined);
+  }
+  for (const patch of [{archived:true}, {held:true}, {held:null}]) {
+    assert.equal(read({}, [], {...row,...patch}).preview, undefined);
+  }
+  assert.throws(() => read({}, [], {...row,thread_id:"sibling"}));
+  const final = read({running:false,last_seq:2}, [{seq:2,kind:"assistant",text:"First line"}]);
+  assert.equal(final.preview, undefined);
+  assert.deepEqual(final.messages.map(m => m.text), ["Question", "First line"]);
+});
+
 test("paired reads recover from gaps and rolled back sequences with a fresh window", () => {
   const feed = peerWindow("mini", path, row.thread_id);
   const append = (seq, thread=row) => feed.append({thread,log:{entries:[{seq,kind:"assistant",text:"answer"}],status:{last_seq:seq}}});

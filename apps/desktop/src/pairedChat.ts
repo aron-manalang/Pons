@@ -1,3 +1,4 @@
+import { previewTurn } from "./threadPolling.ts";
 import { duplicateLabels } from "../../../packages/pons-client/src/threadLabels.ts";
 import { decisionBinding, decisionNotice } from "./decisionFollowUp.ts";
 import { readWorkers } from "./threadWorkers.ts";
@@ -174,7 +175,14 @@ export function peerWindow(machine: string, path: string, id: string) {
       const cards = thread.archived || thread.held !== false ? [] : peerDecisions(log.status.decisions ?? [], id);
       hasCards = cards.length > 0;
       sendCursor = thread.archived === false && thread.held === false && validCursor(send_cursor) ? send_cursor : undefined;
-      return { cards, resultSeq, messages: groupWorkerReturns(visible), archived: thread.archived, held: thread.held,
+      // Preview text belongs to this snapshot only. Never fold it into
+      // committed history, worker notices or the raw sequence cursor.
+      const prose = log.status.prose_preview;
+      const preview = cursor === tail && thread.archived === false && thread.held === false &&
+        log.status.running === true && prose && typeof prose.text === "string" &&
+        Number.isSafeInteger(prose.turn) && prose.turn > 0 && previewTurn(log.status) !== undefined
+        ? prose.text : undefined;
+      return { preview, cards, resultSeq, messages: groupWorkerReturns(visible), archived: thread.archived, held: thread.held,
         running: log.status.running || log.status.queued > 0 || cursor < tail,
         blocked: !!log.status.approvals?.length || !!log.status.decisions?.some(d => !d || d.state === "open") };
     },
