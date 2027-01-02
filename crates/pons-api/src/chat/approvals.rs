@@ -1734,6 +1734,8 @@ impl DispatchHold {
                     | "pons_repo_remove"
                     | "pons_land"
                     | "pons_unland"
+                    | "pons_agent_start"
+                    | "pons_agent_send"
                     | "pons_set_new"
                     | "pons_set_attach"
                     | "pons_set_detach"
@@ -1751,6 +1753,7 @@ impl DispatchHold {
                     | "pons_push"
                     | "pons_trunk_revert"
             )
+            || (tool == "pons_agent_queue" && input["resume"] == true)
             || (tool == "pons_publish" && !local_publish_status(tool, input))
             || (tool == "pons_deploy" && (input["set"].is_string() || input["clear"] == true))
     }

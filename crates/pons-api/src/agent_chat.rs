@@ -1174,6 +1174,8 @@ pub async fn agent_send(
         if c.state.archived.is_some() {
             return Err(format!("the agent chat in lane {lane:?} is archived"));
         }
+        // The lane lookup or chat lock may have outlasted a hold and release.
+        chat::approvals::DispatchHold::recheck_current()?;
         let files = chat::attachments::store(&dir, c.state.last_seq + 1, loaded)?;
         let id = c.push(
             None,

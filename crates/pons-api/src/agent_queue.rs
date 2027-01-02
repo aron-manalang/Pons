@@ -541,6 +541,7 @@ pub async fn agent_queue(repo: &Path, lane: &str, resume: bool) -> Result<AgentQ
     let (root, root_s) = root_string(repo)?;
     if resume {
         let was = update(&root_s, lane, |f| {
+            crate::chat::approvals::DispatchHold::recheck_current()?;
             let was = f.paused.take();
             // The failed run stays judged: resuming moves past it.
             Ok(was)

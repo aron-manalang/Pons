@@ -2701,6 +2701,11 @@ fn command_hold(
         Command::Repos(ReposCommand::Rm { .. }) => ("pons_repo_remove", Value::Null),
         Command::Land { .. } => ("pons_land", Value::Null),
         Command::Unland { .. } => ("pons_unland", Value::Null),
+        Command::Agent(AgentCommand::Start { .. }) => ("pons_agent_start", Value::Null),
+        Command::Agent(AgentCommand::Send { .. }) => ("pons_agent_send", Value::Null),
+        Command::Agent(AgentCommand::Queue { resume, .. }) => {
+            ("pons_agent_queue", json!({"resume": resume}))
+        }
         Command::Set(SetCommand::New { .. }) => ("pons_set_new", Value::Null),
         Command::Set(SetCommand::Attach { .. }) => ("pons_set_attach", Value::Null),
         Command::Set(SetCommand::Detach { .. }) => ("pons_set_detach", Value::Null),

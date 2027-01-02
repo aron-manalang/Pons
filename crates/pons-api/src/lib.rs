@@ -77,8 +77,8 @@ pub use agent_options::{
     orchestrator_default, resolve_agent,
 };
 pub use agent_queue::{
-    AgentQueue, AgentStartResult, QueuePause, QueuedAgent, agent_queue, agent_queue_items,
-    agent_start_queued, agent_unqueue, existing_lane_scope, queued_item, resolve_queued,
+    AgentQueue, AgentStartResult, QueuePause, QueuedAgent, agent_queue_items, agent_start_queued,
+    agent_unqueue, existing_lane_scope, queued_item, resolve_queued,
 };
 pub use agent_setup::{AgentCli, AgentSetup, agent_setup, extend_process_path};
 pub use agents::{
@@ -2481,6 +2481,17 @@ pub fn agent_list(repo: Option<&Path>) -> Result<Vec<AgentRun>, String> {
 /// Read worker output only while the requesting turn remains current.
 pub fn agent_log(repo: &Path, lane: &str, max_bytes: usize) -> Result<AgentLog, String> {
     read_inventory(|| agents::agent_log(repo, lane, max_bytes))
+}
+
+/// A queue view contains worker prompts. Resume is a separate, guarded
+/// operation whose admission must survive a turn ending after submission.
+pub async fn agent_queue(repo: &Path, lane: &str, resume: bool) -> Result<AgentQueue, String> {
+    let operation = agent_queue::agent_queue(repo, lane, resume);
+    if resume {
+        operation.await
+    } else {
+        read_project_data(None, operation).await
+    }
 }
 
 /// Change sets can include multiple repositories.

@@ -1053,6 +1053,10 @@ fn protected_cli_commands_check_the_launching_chat_before_dispatch() {
         };
         for args in [
             &["queue", "run"][..],
+            &["agent", "start", "work", "--task", "direct"],
+            &["agent", "start", "queued", "--task", "next", "--queue"],
+            &["agent", "send", "queued", "continue"],
+            &["agent", "queue", "queued", "--resume"],
             &["queue", "add", "queued"],
             &["init", "."],
             &["repos", "add", ".", "--name", "unexpected"],
@@ -4003,6 +4007,16 @@ fn settled_general_cannot_start_protected_work() {
             assert_eq!(reply["behavior"], "deny", "{reply}");
         }
         for (tool, input) in [
+            ("pons_agent_start", json!({"lane":"work","task":"direct"})),
+            (
+                "pons_agent_start",
+                json!({"lane":"work","task":"next","queue":true}),
+            ),
+            (
+                "pons_agent_send",
+                json!({"lane":"work","message":"continue"}),
+            ),
+            ("pons_agent_queue", json!({"lane":"work","resume":true})),
             ("pons_set_remove", json!({"set": "work"})),
             ("pons_task_new", json!({"goal": "work", "repo": env.root})),
         ] {

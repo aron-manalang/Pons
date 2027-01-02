@@ -9128,6 +9128,11 @@ uses the same check before asking for approval. Task and set status remain
 available to held project chats. These checks leave owner actions and
 previously started work alone.
 
+Direct worker starts, queued starts, follow-up messages and queue resumes
+also check the launching conversation. Follow-ups and resumes recheck
+the hold generation inside their write locks. Held project chats can
+inspect a queue. Idle General runners cannot read queued prompts.
+
 Each task worker checks the original hold generation before creating
 its lane, after disk checks and any soft-cap delay. A queued task step
 checks again before entering the queue. A hold followed by release
