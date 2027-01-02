@@ -135,6 +135,19 @@ impl Receipt {
         Ok(())
     }
 
+    // Both histories have already passed valid_history. Only a second
+    // gate and the final local confirmation can advance a pending claim.
+    pub(super) fn continues(&self, pending: &Self) -> bool {
+        self.attempt == pending.attempt
+            && self.conversation == pending.conversation
+            && self.target == pending.target
+            && self.lane == pending.lane
+            && self.change == pending.change
+            && self.plan == pending.plan
+            && self.claimed_ms == pending.claimed_ms
+            && self.approval_ids.starts_with(&pending.approval_ids)
+    }
+
     pub(super) fn unverified(&self) -> bool {
         matches!(self.outcome, Outcome::Unverified)
     }
@@ -291,6 +304,45 @@ mod tests {
         state.landing_receipts[0].target = fingerprint("origin");
         state.landing_receipts[0].conversation = fingerprint("different");
         assert!(summary(&state).is_err());
+    }
+
+    #[test]
+    fn pending_attempt_requires_the_same_plan_and_prior_gates() {
+        let first = receipt(1);
+        let mut both = first.clone();
+        both.approval_ids.push(2);
+        assert!(both.continues(&first));
+        assert!(!first.continues(&both));
+        let mut confirmed = both.clone();
+        confirmed.outcome = Outcome::RecordedLocally {
+            commit_id: "a".repeat(40),
+            verified_ms: 10,
+        };
+        assert!(confirmed.continues(&both));
+        assert!(confirmed.continues(&first));
+        for field in [
+            "attempt",
+            "conversation",
+            "target",
+            "lane",
+            "change",
+            "plan",
+            "claimed_ms",
+            "approval_ids",
+        ] {
+            let mut changed = serde_json::to_value(&confirmed).unwrap();
+            changed[field] = match field {
+                "claimed_ms" => serde_json::json!(2),
+                "approval_ids" => serde_json::json!([2, 1]),
+                _ => serde_json::json!(fingerprint("different")),
+            };
+            assert!(
+                !serde_json::from_value::<Receipt>(changed)
+                    .unwrap()
+                    .continues(&first),
+                "{field}"
+            );
+        }
     }
 
     #[test]

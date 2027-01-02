@@ -371,7 +371,18 @@ pub(super) fn project(
     let (session, mut now) = current(root, repo, source_revision, ci)?;
     let prior = previous(&dir, &now)?;
     let interrupted = exists(&dir.join(PENDING))?;
-    let mismatch = issue.is_some() || prior.as_ref().is_some_and(|old| {
+    // The live window is bounded. Rotation or a rewrite cannot prove
+    // that a previously claimed operation finished or can be retried.
+    let lost_pending = prior.as_ref().is_some_and(|old| {
+        old.landing_receipts.iter().any(|pending| {
+            pending.unverified()
+                && !now
+                    .landing_receipts
+                    .iter()
+                    .any(|row| row.continues(pending))
+        })
+    });
+    let mismatch = lost_pending || issue.is_some() || prior.as_ref().is_some_and(|old| {
         old.target != now.target
             || old.source_revision != now.source_revision
             || old.decisions_rev > now.decisions_rev
@@ -419,10 +430,11 @@ pub(super) fn project(
     if now.source_revision.is_none() {
         blockers.push("unknown_source_revision");
     }
-    if now
-        .landing_receipts
-        .iter()
-        .any(super::landing::Receipt::unverified)
+    if lost_pending
+        || now
+            .landing_receipts
+            .iter()
+            .any(super::landing::Receipt::unverified)
     {
         blockers.push("unverified_landing");
     }
@@ -474,7 +486,10 @@ pub(super) fn project(
         return Err("hold retained: review the current evidence before saving".into());
     }
     let reviewed_save = matches!(action, Action::ObserveReviewed(_));
-    let refresh = can_refresh && (reviewed_save || matches!(action, Action::Observe));
+    // Only a separately reviewed save under a hold may supersede a
+    // missing claim. Preserve the old file before saving that review.
+    let refresh =
+        can_refresh && (reviewed_save || (!lost_pending && matches!(action, Action::Observe)));
     if refresh && (interrupted || mismatch || reviewed_save && prior.is_some()) {
         let backup = dir.join(format!("checkpoint-recovery-{}", super::new_session_id()));
         fs::create_dir(&backup).map_err(|_| "cannot preserve checkpoint history")?;
@@ -662,6 +677,50 @@ mod tests {
         drop(writer);
         assert!(save().unwrap()["release_cursor"].is_null());
         assert!(held(&root).unwrap());
+    }
+
+    #[test]
+    fn ordinary_refresh_cannot_forget_a_saved_unverified_claim() {
+        let root = conversation("missing-landing");
+        let dir = chat_dir(&root);
+        chat::update(&root, |chat| {
+            let receipt = json!({
+                "attempt":digest("attempt"), "conversation":digest(&chat.state.repo),
+                "target":digest("project"), "lane":digest("lane"), "change":digest("change"),
+                "plan":digest("plan"), "approval_ids":[1], "claimed_ms":1,
+                "outcome":{"status":"unverified"}
+            });
+            chat.state
+                .landing_receipts
+                .push(serde_json::from_value(receipt).unwrap());
+            Ok(())
+        })
+        .unwrap();
+        observe(&root, None).unwrap();
+        let saved = fs::read(dir.join(FILE)).unwrap();
+        chat::update(&root, |chat| {
+            chat.state.landing_receipts.clear();
+            Ok(())
+        })
+        .unwrap();
+        let view = observe(&root, None).unwrap();
+        let blockers = view["blockers"].as_array().unwrap();
+        assert!(blockers.contains(&json!("evidence_changed")));
+        assert!(blockers.contains(&json!("unverified_landing")));
+        assert!(hold(&root, None).unwrap()["release_cursor"].is_null());
+        assert!(release_hold(&root, None).is_err());
+        assert_eq!(fs::read(dir.join(FILE)).unwrap(), saved);
+        let review = read(&root, None).unwrap();
+        let cursor = review["observe_cursor"].as_str().unwrap();
+        project(&root, None, None, Action::ObserveReviewed(cursor)).unwrap();
+        assert!(held(&root).unwrap());
+        assert!(fs::read_dir(&dir).unwrap().flatten().any(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("checkpoint-recovery-")
+                && fs::read(entry.path().join(FILE)).unwrap() == saved
+        }));
     }
 
     #[test]

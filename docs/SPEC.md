@@ -2639,6 +2639,15 @@ Validate both live and saved histories before refreshing a checkpoint.
 Preserve both files for recovery if either has more than 16 attempts,
 a repeated attempt or a missing, zero or repeated approval ID within
 an attempt. Project summaries apply the same checks.
+An unverified attempt in a saved checkpoint can gain a second approval
+and local confirmation while retaining its original plan, scope, claim
+time and approval order. If it disappears from the 16 latest attempts or
+those facts change, report changed evidence and an unverified landing.
+An ordinary refresh leaves the earlier checkpoint intact. Restoring the
+matching evidence clears the discrepancy. To replace the checkpoint
+without it, review and save the current evidence under a hold. Preserve
+the old file for recovery and keep the hold until a separate release.
+Saving evidence never confirms or retries the missing landing.
 The target, lane, change, conversation and reviewed plan are fingerprints.
 A local landing is recorded only when the returned commit, change and
 lane match the local landing database. This is historical local evidence.
