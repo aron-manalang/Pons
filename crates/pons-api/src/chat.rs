@@ -885,15 +885,41 @@ fn turn_file(dir: &Path, turn: u64, ext: &str) -> PathBuf {
     dir.join("turns").join(format!("{turn}.{ext}"))
 }
 
+// Only a missing file represents a new chat. Never recover or overwrite
+// an existing workspace using another conversation's state.
+fn load_owned_state(dir: &Path, root: &Path) -> Result<Option<ChatState>, String> {
+    match std::fs::read(dir.join("chat.json")) {
+        Ok(bytes) => {
+            let state: ChatState =
+                serde_json::from_slice(&bytes).map_err(|_| "conversation state unreadable")?;
+            if state.repo != root_string(root) {
+                return Err("conversation owner mismatch".into());
+            }
+            Ok(Some(state))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("conversation state unavailable".into()),
+    }
+}
+
+fn checked_state(root: &Path) -> Result<ChatState, String> {
+    load_owned_state(&chat_dir(root), root)?.ok_or_else(|| "conversation state unavailable".into())
+}
+
+fn empty_state(root: &Path) -> ChatState {
+    ChatState {
+        repo: root_string(root),
+        created_at: now_ms() / 1000,
+        ..Default::default()
+    }
+}
+
+fn owned_state(dir: &Path, root: &Path) -> Result<ChatState, String> {
+    Ok(load_owned_state(dir, root)?.unwrap_or_else(|| empty_state(root)))
+}
+
 fn read_state(dir: &Path, root: &Path) -> ChatState {
-    std::fs::read_to_string(dir.join("chat.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_else(|| ChatState {
-            repo: root_string(root),
-            created_at: now_ms() / 1000,
-            ..Default::default()
-        })
+    owned_state(dir, root).unwrap_or_else(|_| empty_state(root))
 }
 
 fn write_state(dir: &Path, state: &ChatState) -> Result<(), String> {
@@ -1056,7 +1082,7 @@ fn update_with_lock<T>(
         .open(dir.join("lock"))
         .map_err(|e| format!("opening chat lock: {e}"))?;
     let lock = mode.acquire(lock)?;
-    let mut state = read_state(&dir, root);
+    let mut state = owned_state(&dir, root)?;
     recover_unflushed(&dir, &mut state)?;
     let prior_seq = state.last_seq;
     let decisions_then = state.decisions.clone();

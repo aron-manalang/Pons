@@ -302,13 +302,13 @@ impl Record {
         waiting: &WaitingRoots,
         owner: bool,
         inbox_catalog: bool,
-    ) -> Value {
+    ) -> Option<Value> {
         let mut v = json!(self.thread);
         if self.legacy_root.is_some() {
             v["legacy_route"] = json!(self.thread.repo.as_deref().unwrap_or(general::GENERAL_ID));
         }
         let root = self.root(base);
-        let state = read_state(&chat_dir(&root), &root);
+        let state = super::owned_state(&chat_dir(&root), &root).ok()?;
         if self.legacy_root.is_none() {
             v["held"] = json!(checkpoint::held(&root).ok());
         }
@@ -333,7 +333,7 @@ impl Record {
         v["blocked"] = json!(
             !approvals::pending(&state).is_empty() || has_decisions || waiting.contains(&root)
         );
-        v
+        Some(v)
     }
 
     fn root(&self, base: &Path) -> PathBuf {
@@ -626,21 +626,20 @@ pub(super) fn checkout_status(repo: Option<&str>, expected: Option<&str>) -> &'s
     }
 }
 
-fn import(records: &mut Vec<Record>, root: PathBuf, title: String, repo: Option<String>) {
+fn import(records: &mut Vec<Record>, root: PathBuf, title: String, repo: Option<String>) -> bool {
     if records
         .iter()
         .any(|r| r.legacy_root.as_ref() == Some(&root))
     {
-        return;
+        return false;
     }
     let dir = chat_dir(&root);
     if !dir.join("chat.json").is_file() {
-        return;
+        return false;
     }
-    let state = read_state(&dir, &root);
-    if state.repo != root_string(&root) {
-        return;
-    }
+    let Ok(state) = checked_state(&root) else {
+        return true;
+    };
     records.push(Record {
         github_target: None,
         thread: Thread {
@@ -657,6 +656,7 @@ fn import(records: &mut Vec<Record>, root: PathBuf, title: String, repo: Option<
         custom_title: false,
         pending_send: None,
     });
+    false
 }
 
 /// Separate provider working directories and no repository briefing or lane access.
@@ -797,14 +797,21 @@ pub fn dispatch(
     }
     if inbox_catalog || matches!(op, Operation::List {}) {
         let before = records.len();
-        import(
+        let mut import_conflict = import(
             &mut records,
             pons_platform::paths::canonicalize(general::dir()).unwrap_or_else(|_| general::dir()),
             "Earlier conversations".into(),
             None,
         );
         for r in registry::list().map_err(|e| e.to_string())? {
-            import(&mut records, PathBuf::from(&r.path), r.name, Some(r.path));
+            if import(
+                &mut records,
+                PathBuf::from(&r.path),
+                r.name,
+                Some(r.path.clone()),
+            ) {
+                import_conflict |= authorized(&r.path);
+            }
         }
         if before != records.len() {
             persist(&path, &records)?
@@ -814,21 +821,25 @@ pub fn dispatch(
         let waiting = WaitingRoots::read();
         let invalid = invalid_earlier_ids(&records);
         let owner = inbox::require_owner(actor).is_ok();
-        let mut conflict = false;
+        let mut conflict = import_conflict;
         let threads = records
             .iter()
-            .filter(|r| {
+            .filter_map(|r| {
                 if duplicates.contains(&r.thread.thread_id)
                     || invalid.contains(r.thread.thread_id.as_str())
                 {
                     // Report only the fact that an otherwise visible record was
                     // withheld. Never give the client a route or a receipt for it.
                     conflict |= inbox_catalog && allowed(r);
-                    return false;
+                    return None;
                 }
-                allowed(r)
+                if !allowed(r) {
+                    return None;
+                }
+                let row = r.summary(&base, &waiting, owner, inbox_catalog);
+                conflict |= row.is_none();
+                row
             })
-            .map(|r| r.summary(&base, &waiting, owner, inbox_catalog))
             .collect::<Vec<_>>();
         return Ok(if inbox_catalog {
             json!({"threads":threads,"ownership_conflict":conflict})
@@ -960,6 +971,9 @@ pub fn dispatch(
     }
     if target.legacy_root.is_some() && invalid_earlier_ids(&records).contains(id.as_str()) {
         return Err("ambiguous earlier conversation".into());
+    }
+    if let Some(root) = &target.legacy_root {
+        super::owned_state(&chat_dir(root), root)?;
     }
     let record = &mut records[index];
     match op {
@@ -1682,18 +1696,6 @@ fn own_record(root: &Path) -> Result<Record, String> {
         return Err("conversation metadata unavailable".into());
     }
     Ok(record)
-}
-
-fn checked_state(root: &Path) -> Result<ChatState, String> {
-    let state: ChatState = serde_json::from_slice(
-        &fs::read(chat_dir(root).join("chat.json"))
-            .map_err(|_| "conversation state unavailable")?,
-    )
-    .map_err(|_| "conversation state unreadable")?;
-    if state.repo != root_string(root) {
-        return Err("conversation owner mismatch".into());
-    }
-    Ok(state)
 }
 
 fn stop_worker(
@@ -2705,6 +2707,41 @@ mod tests {
             invalid_earlier_ids(&records),
             std::collections::HashSet::from(["a", "b", "c", "d"])
         );
+    }
+
+    #[test]
+    fn earlier_state_cannot_change_owner_after_import() {
+        super::super::tests::temp_home();
+        let temp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(temp.path()).unwrap();
+        let dir = chat_dir(&root);
+        fs::create_dir_all(&dir).unwrap();
+        let mut records = Vec::new();
+        let import_here = |rows: &mut Vec<Record>| {
+            import(
+                rows,
+                root.clone(),
+                "Earlier".into(),
+                Some(root_string(&root)),
+            )
+        };
+        let file = dir.join("chat.json");
+        write_state(&dir, &empty_state(&root)).unwrap();
+        assert!(!import_here(&mut records));
+        let summary = || records[0].summary(&root, &WaitingRoots::read(), true, true);
+        assert!(summary().is_some());
+        for bad in [
+            serde_json::to_vec(&empty_state(&root.join("other"))).unwrap(),
+            b"{".to_vec(),
+        ] {
+            fs::write(&file, &bad).unwrap();
+            assert!(import_here(&mut Vec::new()));
+            assert!(summary().is_none());
+            assert!(update(&root, |_| Ok(())).is_err());
+            assert_eq!(fs::read(&file).unwrap(), bad);
+        }
+        write_state(&dir, &empty_state(&root)).unwrap();
+        assert!(summary().is_some());
     }
 
     #[test]

@@ -9325,3 +9325,13 @@ Inbox shortcut, including when archived. This keeps decisions discoverable
 without reading transcripts during Inbox polling. Opening the shortcut
 uses the paired host and conversation ID and does not restore or answer.
 Ambiguous IDs are withheld before reading requests.
+
+### Saved conversation ownership (#312)
+
+Before importing an earlier chat or showing its watches, check that the
+saved workspace matches the route. Withhold unreadable or mismatched
+state and report a conflict in the authorized owner's Inbox. Skip watch
+delivery while ownership is uncertain. Under the chat lock, check ownership
+before transcript recovery or any update. Preserve the original file for
+repair. A missing file still allows first use. Restoring valid state brings
+back the existing catalog ID and watch controls.

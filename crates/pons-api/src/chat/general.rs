@@ -622,16 +622,14 @@ fn state() -> Option<(PathBuf, super::ChatState)> {
         return None;
     }
     let root = canonical(&dir);
-    let chat = chat_dir(&root);
-    chat.join("chat.json")
-        .exists()
-        .then(|| (root.clone(), read_state(&chat, &root)))
+    let state = super::checked_state(&root).ok()?;
+    Some((root, state))
 }
 
 /// `pons general watches`: the general chat's watches.
 pub fn list(root: &Path) -> Result<Vec<Watch>, String> {
     require_general(root)?;
-    Ok(read_state(&chat_dir(root), root).watches)
+    Ok(super::owned_state(&chat_dir(root), root)?.watches)
 }
 
 /// The watches on now.
@@ -1050,7 +1048,7 @@ pub fn awaiting_elsewhere(machine: Option<&str>) -> Vec<(String, u64)> {
 
 pub fn overview(root: &Path) -> Result<Overview, String> {
     require_general(root)?;
-    let state = read_state(&chat_dir(root), root);
+    let state = super::owned_state(&chat_dir(root), root)?;
     let running = agents::running_runs();
     let secrets = super::secrets::open_all();
     let repos = repos()
