@@ -9105,10 +9105,15 @@ after waiting for the machine cleanup lock. An expired turn cannot receive
 the cleanup report. Owner access, automatic disk checks and the background
 registry used by watches are unchanged.
 
-Manual lane cleanup and both forms of lane removal check the launching
-conversation’s hold before dispatch and again after connecting to the
-daemon. A held project chat can still preview cleanup with a dry run.
-An idle General runner cannot inspect, clean or remove a project lane.
+Lane creation, scope edits, manual cleanup and both forms of lane removal
+check the launching conversation’s hold before dispatch and again after
+connecting to the daemon. A held project chat can still inspect a scope
+and preview cleanup with a dry run.
+An idle General runner cannot inspect, create, rescope, clean or remove a
+project lane. Changing an exclusive scope to shared is a write even when
+the glob list stays the same.
+Conversation workers cannot create lanes or change their scope. Standalone
+MCP clients can still attribute lane creation and scope edits to an actor.
 
 Local project reads from General include chat, lane reviews, worker
 listings, worker logs, task trees and change sets. Task and set status

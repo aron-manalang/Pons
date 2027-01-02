@@ -1412,6 +1412,12 @@ pub const OWN_LANE_TOOLS: &[&str] = &[
     "pons_preview_stop",
 ];
 
+// Both true and false write the exclusivity flag. Only absent or null
+// leaves it untouched. Use the same test for approval and hold checks.
+fn changes_lane_scope(input: &Value) -> bool {
+    !input["set"].is_null() || input["clear"] == true || !input["exclusive"].is_null()
+}
+
 /// Whether a lane agent's use of a lane tool changes a lane other than its
 /// own. Reading another lane's note or scope doesn't.
 pub(super) fn another_lane(requester: &Requester, tool: &str, input: &Value) -> bool {
@@ -1425,7 +1431,7 @@ pub(super) fn another_lane(requester: &Requester, tool: &str, input: &Value) -> 
     };
     let changes = match tool {
         "pons_note" => given("text") || given("clear"),
-        "pons_lane_scope" => given("set") || given("clear") || given("exclusive"),
+        "pons_lane_scope" => changes_lane_scope(input),
         _ => true,
     };
     let lane = input.get("lane").and_then(Value::as_str).map(str::trim);
@@ -1731,6 +1737,7 @@ impl DispatchHold {
                 tool,
                 "pons_init"
                     | "pons_disk_guard_clean"
+                    | "pons_lane_new"
                     | "pons_lane_rm"
                     | "pons_repo_add"
                     | "pons_repo_remove"
@@ -1755,6 +1762,7 @@ impl DispatchHold {
                     | "pons_push"
                     | "pons_trunk_revert"
             )
+            || (tool == "pons_lane_scope" && changes_lane_scope(input))
             || (tool == "pons_lane_clean" && input["dry_run"] != true)
             || (tool == "pons_agent_queue" && input["resume"] == true)
             || (tool == "pons_publish" && !local_publish_status(tool, input))
@@ -1777,6 +1785,17 @@ impl DispatchHold {
         }
         if !Self::protected(tool, input) {
             return Ok(Self(None));
+        }
+        // Standalone MCP clients set an actor for lane provenance without
+        // launching a chat or worker. These two lane tools remain available
+        // there. Never infer a launch conversation from the selected repo.
+        if matches!(tool, "pons_lane_new" | "pons_lane_scope") {
+            if std::env::var_os("PONS_CONVERSATION_WORKER").is_some() {
+                return Err("conversation workers cannot create lanes or change scopes".into());
+            }
+            if RunVars::from_env().is_none() {
+                return Ok(Self(None));
+            }
         }
         // Use the launcher's project even when the worker names another
         // target. The caller's arguments cannot select the governing hold.
@@ -2592,10 +2611,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn lane_deletion_cannot_cross_a_hold_and_release() {
+    fn lane_changes_cannot_cross_a_hold_and_release() {
         use crate::chat::{self, checkpoint};
         use crate::{GeneralProjectAccess, Request};
 
+        assert!(DispatchHold::protected("pons_lane_new", &json!({})));
+        for input in [
+            json!({"exclusive": false}),
+            json!({"exclusive": true}),
+            json!({"clear": true}),
+            json!({"set": []}),
+        ] {
+            assert!(DispatchHold::protected("pons_lane_scope", &input));
+        }
+        assert!(!DispatchHold::protected(
+            "pons_lane_scope",
+            &json!({"lane":"x", "clear":false, "exclusive":null, "set":null})
+        ));
         assert!(DispatchHold::protected("pons_lane_rm", &json!({})));
         assert!(DispatchHold::protected("pons_lane_clean", &json!({})));
         assert!(!DispatchHold::protected(
@@ -2610,6 +2642,12 @@ mod tests {
         checkpoint::release_hold(&root, None).unwrap();
         CALL_HOLD.sync_scope(pending, || {
             for request in [
+                Request::LaneScope {
+                    lane: "x".into(),
+                    set: None,
+                    clear: false,
+                    exclusive: Some(false),
+                },
                 Request::LaneClean {
                     lane: None,
                     finished: true,
@@ -3117,6 +3155,14 @@ mod tests {
                 &agent,
                 "pons_lane_scope",
                 json!({"lane": "other", "set": ["a/**"]})
+            ),
+            Decision::Ask
+        );
+        assert_eq!(
+            d(
+                &agent,
+                "pons_lane_scope",
+                json!({"lane": "other", "exclusive": false})
             ),
             Decision::Ask
         );

@@ -166,6 +166,30 @@ fn scopes_and_approvals_from_cli_and_mcp() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("lane \"a\""));
 
+    // Conversation workers can inspect their assignment, but cannot
+    // release its lock, replace it or create a less restricted lane.
+    let worker = |args: &[&str]| {
+        pons_cmd(&root, &socket)
+            .env("PONS_LANE", "a")
+            .env("PONS_AGENT_REPO", &root)
+            .env("PONS_CONVERSATION_WORKER", "1")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(worker(&["lane", "scope", "a"]).status.success());
+    for args in [
+        &["lane", "scope", "a", "--shared"][..],
+        &["lane", "scope", "a", "--clear"],
+        &["lane", "scope", "a", "--set", "**"],
+        &["lane", "new", "escape", "-i", "another lane"],
+    ] {
+        let out = worker(args);
+        assert!(!out.status.success());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("conversation workers"));
+    }
+    assert!(!tmp.path().join("lanes/escape").exists());
+
     // Show, switch to shared, and back.
     let shown = ok_json(&root, &socket, &["--json", "lane", "scope", "a"]);
     assert_eq!(shown["scope"]["exclusive"], json!(true));

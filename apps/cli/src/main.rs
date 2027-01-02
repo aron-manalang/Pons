@@ -2687,6 +2687,10 @@ async fn run(cli: Cli) -> Result<()> {
     run_command(cwd, out, cli.command).await
 }
 
+fn lane_lock_change(exclusive: bool, shared: bool) -> Option<bool> {
+    (exclusive || shared).then_some(exclusive)
+}
+
 /// Use the same launch identity and hold generation as MCP, including
 /// when a grouped landing later publishes from another checkout.
 fn command_hold(
@@ -2698,6 +2702,20 @@ fn command_hold(
     let (tool, input) = match command {
         Command::Init { .. } => ("pons_init", Value::Null),
         Command::DiskGuard(DiskGuardCommand::Clean) => ("pons_disk_guard_clean", Value::Null),
+        Command::Lane(LaneCommand::New { .. }) => ("pons_lane_new", Value::Null),
+        Command::Lane(LaneCommand::Scope {
+            set,
+            clear,
+            exclusive,
+            shared,
+            ..
+        }) => {
+            let lock = lane_lock_change(*exclusive, *shared);
+            (
+                "pons_lane_scope",
+                json!({"set":set,"clear":clear,"exclusive":lock}),
+            )
+        }
         Command::Lane(LaneCommand::Clean { dry_run: false, .. }) => {
             ("pons_lane_clean", Value::Null)
         }
@@ -2849,11 +2867,7 @@ async fn run_command(cwd: PathBuf, out: Output, command: Command) -> Result<()> 
             exclusive,
             shared,
         }) => {
-            let exclusive = match (exclusive, shared) {
-                (true, _) => Some(true),
-                (_, true) => Some(false),
-                _ => None,
-            };
+            let exclusive = lane_lock_change(exclusive, shared);
             let view: LaneView = call(
                 &cwd,
                 Request::LaneScope {

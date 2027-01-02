@@ -3179,13 +3179,16 @@ struct GeneralProjectAccess(Option<(String, u64)>);
 impl GeneralProjectAccess {
     fn begin(repo: &Path, request: &Request) -> Result<Self, String> {
         // Connection setup can outlive the hold that admitted the command.
-        // Check at the transport boundary, before cleanup reaches the repo.
+        // Recheck at the transport boundary, before writing to the repo.
         if matches!(
             request,
-            Request::LaneClean { dry_run: false, .. }
+            Request::LaneNew { .. }
+                | Request::LaneScope { .. }
+                | Request::LaneClean { .. }
                 | Request::LaneRemove { .. }
                 | Request::LaneRemoveFinished { .. }
-        ) {
+        ) && request.is_write()
+        {
             chat::approvals::DispatchHold::recheck_current()?;
             return Self::for_projects(Some(repo));
         }
