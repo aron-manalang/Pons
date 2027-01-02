@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { displayTitle, rememberLabel, draftText, threadMemory, sendOnce, sessionKey, handoff, newBrief } from "./threadMemory.ts";
+import { replyGuard, displayTitle, rememberLabel, draftText, threadMemory, sendOnce, sessionKey, handoff, newBrief } from "./threadMemory.ts";
 
 test("a local conversation id never bridges client sessions", () => {
   const a = {}, b = {};
@@ -269,4 +269,25 @@ test("duplicate numbers follow the selected title only within its paired session
   assert.equal(displayTitle(threadMemory({}, "2"), "Review"), "Review");
   rememberLabel(selected, "Review");
   assert.equal(displayTitle(selected, "Review"), "Review");
+});
+
+test("phone replies require a fresh open and preserve the retry key through a hold cycle", async () => {
+  const row = { archived: false, held: false };
+  const old = "a".repeat(64), fresh = "b".repeat(64);
+  for (const patch of [{held:true},{held:null},{held:undefined},{archived:true},{legacy_route:"old"}]) {
+    assert.ok(replyGuard({...row,...patch}, old, false).reason);
+  }
+  for (const cursor of [null, undefined, 2, "x".repeat(64)]) assert.ok(replyGuard(row, cursor, false).reason);
+  assert.ok(replyGuard(row, old, true).reason);
+  const memory = { text: "Review" }, attempts = [];
+  const send = cursor => sendOnce(memory, memory.text, async request => {
+    attempts.push([request, replyGuard(row, cursor, false).cursor]);
+    if (cursor === old) throw Error("hold changed");
+    return {message_id: 8};
+  });
+  await assert.rejects(send(old), /hold changed/);
+  assert.equal(memory.text, "Review");
+  assert.equal(await send(fresh), 8);
+  assert.equal(memory.text, "");
+  assert.deepEqual(attempts, [[attempts[0][0], old], [attempts[0][0], fresh]]);
 });

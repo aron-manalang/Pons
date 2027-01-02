@@ -15,7 +15,7 @@ import { useFollowChat, useReadPosition } from "../lib/chat";
 import { confirm } from "../lib/confirm";
 import { useAction } from "../lib/hooks";
 import { useSession } from "../lib/session";
-import { displayTitle, sendOnce, sessionKey, threadMemory, type ThreadMemory } from "../lib/threadMemory";
+import { replyGuard, displayTitle, sendOnce, sessionKey, threadMemory, type ThreadMemory } from "../lib/threadMemory";
 import { space, useTheme } from "../lib/theme";
 
 export default function ThreadScreen() {
@@ -39,16 +39,17 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
   // Repository events may belong to a different chat on the same project.
   // Follow only this thread's cursor and publish metadata with its log.
   const [workerRead] = useState(workerReadWindow);
-  const chat = useFollowChat<ChatStatus & { thread: ChatThread; requests?: ThreadApproval[]; pendingResult: boolean }>(id, async since => {
-    const { thread, log } = await api.open(id, since);
+  const chat = useFollowChat<ChatStatus & { thread: ChatThread; sendCursor?: string; requests?: ThreadApproval[]; pendingResult: boolean }>(id, async since => {
+    const { thread, log, send_cursor } = await api.open(id, since);
     const waiting = log.status.approvals?.some(a => a.status === "pending")
       ? await api.waiting(id).catch(() => null) : null;
-    return { entries: log.entries, status: { ...log.status, thread, pendingResult: workerRead(log.status), requests: waiting?.approvals } };
+    return { entries: log.entries, status: { ...log.status, thread, sendCursor: send_cursor, pendingResult: workerRead(log.status), requests: waiting?.approvals } };
   }, null, threadPollMs);
   const thread = chat.status?.thread;
   useReadPosition(thread ? memory : undefined, chat.entries.at(-1)?.seq);
   if (!thread) return chat.error ? <ErrorBox message={chat.error} /> : <Spinner />;
 
+  const guard = replyGuard(thread, chat.status?.sendCursor, !!chat.error);
   const cards = chat.error || thread.archived || thread.legacy_route ? []
     : chat.status?.decisions?.filter(card => api.canResolve(id, card)) ?? [];
   // The Undo timer retains this render's card and receipt across polling.
@@ -137,11 +138,21 @@ function Conversation({ api, id, memory }: { api: ChatThreads; id: string; memor
         )}
       </>}
       cantSend={thread.archived ? "Restore this chat in Options to send messages." : null}
+      sendPaused={guard.reason}
       empty="What would you like to explore?"
       onSend={async text => {
+        const cursor = guard.cursor;
+        if (!cursor) return false as const;
         const result = await transfer(text);
         if (result) return result === "cancelled" ? false as const : undefined;
-        const messageId = await sendOnce(memory, text, (request, repo) => api.send(id, request, text, repo), directPicker());
+        const messageId = await sendOnce(memory, text, async (request, repo) => {
+          try {
+            return await api.send(id, request, text, repo, cursor);
+          } catch (error) {
+            await chat.refresh();
+            throw error;
+          }
+        }, directPicker());
         if (messageId === false) return false as const;
         await chat.refresh();
         return messageId;

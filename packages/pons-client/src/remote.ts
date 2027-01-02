@@ -312,7 +312,7 @@ export function remoteClient(baseUrl: string, token: string, options: RemoteOpti
         if (state !== "open") decisions.delete(card);
         return done;
       },
-      send: (thread_id, request_id, message, repo) => thread<{ message_id: number }>({ op: "send", thread_id, request_id, message, repo }),
+      send: (thread_id, request_id, message, repo, cursor) => thread<{ message_id: number }>({ op: "send", thread_id, request_id, message, repo, cursor }),
       stop: (thread_id) => thread<ChatStatus>({ op: "stop", thread_id }),
       rename: (thread_id, title) => thread<ChatThread>({ op: "rename", thread_id, title }),
       connect: (thread_id, repo) => thread<ChatThread>({ op: "connect", thread_id, repo }),

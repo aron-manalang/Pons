@@ -93,6 +93,16 @@ async function withCheckout<T>(
   }
 }
 
+// Snapshot the guard when the owner taps Send, before any checkout picker.
+export function replyGuard(thread: ChatThread, cursor: unknown, stale: boolean) {
+  if (thread.held === true) return { reason: "Replies are on hold. Review the hold on the owning Mac." };
+  if (stale || thread.held !== false || thread.archived !== false || thread.legacy_route != null ||
+      typeof cursor !== "string" || !/^[a-f0-9]{64}$/.test(cursor)) {
+    return { reason: "Can’t verify that replies are allowed. Open the chat on the owning Mac to reply." };
+  }
+  return { cursor };
+}
+
 export async function sendOnce(
   memory: ThreadMemory, text: string, send: (id: string, repo?: string) => Promise<{ message_id: number }>,
   picker?: CheckoutPicker & { active: () => boolean },

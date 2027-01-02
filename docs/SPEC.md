@@ -3301,6 +3301,10 @@ conversation and hold generation under the catalog and chat locks, even
 on retries. A hold followed by release invalidates the previous cursor.
 A guarded client must stop on a missing cursor or rejected send. The
 cursor grants no permissions and does not replace the request ID.
+Phone follow-ups capture the cursor before checkout selection. A hold,
+stale read or older host without a cursor pauses sending while leaving
+draft editing and active turn cancellation available. A rejected send
+refreshes the chat and keeps the draft for an explicit retry.
 
 The desktop Activity panel remembers visibility per chat and becomes a
 sheet below 850px. Events, reported workers, captured logs, checks and

@@ -572,6 +572,7 @@ export interface ChatViewProps {
   error?: string | null;
   /** null: may send. Otherwise why not (shown instead of the composer). */
   cantSend: string | null;
+  sendPaused?: string;
   canAnswer: boolean;
   /** Resolves to the sent message's id where known. */
   onSend(text: string, attachments: AttachmentInput[]): Promise<number | void | false>;
@@ -856,6 +857,7 @@ export function ChatView(p: ChatViewProps) {
   };
 
   const send = async () => {
+    if (p.sendPaused) return;
     const body = text.trim();
     if (!body && !files.length) return;
     setSending(true);
@@ -1204,6 +1206,7 @@ export function ChatView(p: ChatViewProps) {
             Queued ({queue.length}): {queue.map((q) => q.text).join(" · ")}
           </Text>
         )}
+        {!p.cantSend && p.sendPaused && <Text style={[s.meta, { color: t.text2 }]}>{p.sendPaused}</Text>}
         {sendError && <ErrorBox message={sendError} />}
         {shellMode && (
           <Text numberOfLines={2} style={[s.meta, { color: t.text3 }]}>
@@ -1255,14 +1258,14 @@ export function ChatView(p: ChatViewProps) {
               multiline
               editable={!sending}
             />
-            {running && p.onStop && !text.trim() && !files.length ? (
+            {running && p.onStop && (p.sendPaused || (!text.trim() && !files.length)) ? (
               <Pressable onPress={() => void stop()} disabled={stopping} hitSlop={6} accessibilityRole="button" accessibilityLabel="Stop"
                 style={[s.round, { borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, opacity: stopping ? 0.5 : 1 }]}>
                 {stopping ? <ActivityIndicator size="small" color={t.text2} /> : <View style={[s.stopMark, { backgroundColor: t.text }]} />}
               </Pressable>
             ) : (() => {
               // Round, like the + and the field's ends.
-              const off = sending || (shellMode ? !text.trim() : !text.trim() && !files.length);
+              const off = !!p.sendPaused || sending || (shellMode ? !text.trim() : !text.trim() && !files.length);
               return (
                 <Pressable onPress={() => void send()} disabled={off} hitSlop={6} accessibilityRole="button"
                   accessibilityLabel={shellMode ? "Run" : "Send"}

@@ -505,3 +505,19 @@ test("paired decisions retain the rendered receipt across polls and verify the r
   await api.resolveDecision("a", shown, "dismiss");
   assert.equal(api.canResolve("a", shown), false);
 });
+
+test("a guarded phone reply uses the opened cursor and never retries unguarded", async () => {
+  const cursor = "a".repeat(64);
+  const { f, calls } = fakeFetch((_, init) => {
+    const { id, params } = JSON.parse(String(init.body));
+    const result = { thread: { thread_id: "a", held: false }, send_cursor: cursor, log: { status: {} } };
+    return { status: 200, body: params.operation.op === "open" ? { id, result } : { id, error: "hold changed" } };
+  });
+  const api = remoteClient("https://h.example", "pons_t", { fetch: f }).threads!;
+  const view = await api.open("a");
+  assert.equal(view.send_cursor, cursor);
+  await assert.rejects(api.send("a", "r1", "Check", "/repo", view.send_cursor));
+  assert.equal(calls.length, 2);
+  assert.deepEqual(JSON.parse(String(calls[1].init.body)).params.operation,
+    { op: "send", thread_id: "a", request_id: "r1", message: "Check", repo: "/repo", cursor });
+});
