@@ -14,12 +14,16 @@ function Review({ control }: { control: BrowserControl }) {
   const { actor, run, origin, approved, revision } = control.card;
   const pending = useRef<BrowserAction | null>(null);
   const [active, setActive] = useState<BrowserAction | null>(null);
-  const [show, setShow] = useState(false);
+  // Review is keyed by the full card identity. Keep the opted-in snapshot
+  // across equivalent refreshes, but revoke it when the owner source changes.
+  const [shown, setShown] = useState<BrowserControl | null>(null);
+  if (shown && shown.preview !== control.preview) setShown(null);
+  const show = shown !== null && shown.preview === control.preview;
   const busy = active !== null;
   const [uncertain, setUncertain] = useState(false);
   async function act(action: BrowserAction) {
     if (pending.current && (action !== "take_over" || pending.current === "take_over")) return;
-    setShow(false);
+    setShown(null);
     pending.current = action;
     setActive(action);
     try {
@@ -46,14 +50,14 @@ function Review({ control }: { control: BrowserControl }) {
           <button className="btn" type="button" disabled={busy} onClick={() => void act("deny")}>Deny</button>
         </>}
         {approved && control.preview && !uncertain && !busy &&
-          <button className="btn" type="button" aria-expanded={show} onClick={() => setShow(!show)}>
+          <button className="btn" type="button" aria-expanded={show} onClick={() => setShown(show ? null : control)}>
             {show ? "Hide preview" : "Show preview"}
           </button>}
         <button className={approved || uncertain ? "btn primary" : "btn"} type="button" disabled={active === "take_over"}
           onClick={() => void act("take_over")}>Take over</button>
       </div>
       {show && approved && control.preview && !busy && !uncertain &&
-        <Preview control={control} />}
+        <Preview control={shown} />}
     </section>
   );
 }

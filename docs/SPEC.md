@@ -1398,7 +1398,10 @@ source supplies the optional preview operation. It requests one frame at
 a time and waits 500 ms between frames. A hidden page, invalid response,
 failure or two-second request timeout clears the canvas and pauses updates
 until the owner reopens it. Hide preview, takeover and switching cards
-discard the frame and cancel pending requests. This is view-only.
+discard the frame and cancel pending requests. Equivalent card refreshes
+preserve the current frame and pending capture. Each owner connection
+supplies its own stable preview callback. Changing or losing that callback
+clears the preview and requires a new opt-in. This is view-only.
 Production chat sources do not yet provide the frame transport.
 
 Only the test harness can inject a synthetic page. The driver exposes no

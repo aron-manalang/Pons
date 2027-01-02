@@ -13,7 +13,9 @@ export interface BrowserControl {
   readonly repo: string;
   readonly card: BrowserReview;
   // A local owner source must recheck the lease and review before delivery.
-  preview?(revision: string, signal: AbortSignal): Promise<BrowserFrame>;
+  // Supply a stable, bound callback per owner connection. Rotate it on
+  // reconnect so an earlier opt-in cannot carry over to another source.
+  readonly preview?: (this: void, revision: string, signal: AbortSignal) => Promise<BrowserFrame>;
   // Resolve after refreshing the authoritative card, including on takeover.
   act(revision: string, action: BrowserAction): Promise<void>;
 }
