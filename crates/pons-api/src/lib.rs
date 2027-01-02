@@ -3183,6 +3183,9 @@ impl GeneralProjectAccess {
         if matches!(
             request,
             Request::LaneNew { .. }
+                | Request::Snapshot { .. }
+                | Request::Sync { .. }
+                | Request::Undo { .. }
                 | Request::LaneDescribe { .. }
                 | Request::Note { .. }
                 | Request::LaneScope { .. }

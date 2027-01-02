@@ -9123,6 +9123,10 @@ Changing a lane’s intent or setting or clearing its handoff note checks the
 launching chat’s hold before dispatch and after connection setup. Reading
 a note remains available to a held project chat. Conversation workers may
 update their assigned lane’s handoff only in the launching repository.
+Snapshot, sync and undo use the same checks. The CLI resolves an omitted
+lane before checking the assignment. Conversation workers cannot use
+these commands on the main checkout, even from inside their lane.
+Reading checkpoints remains available to a held project chat.
 
 Local project reads from General include chat, lane reviews, worker
 listings, worker logs, task trees and change sets. Task and set status

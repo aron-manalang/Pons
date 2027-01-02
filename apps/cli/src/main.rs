@@ -2675,12 +2675,24 @@ fn run_main() {
     }
 }
 
-async fn run(cli: Cli) -> Result<()> {
+async fn run(mut cli: Cli) -> Result<()> {
     let cwd = match &cli.dir {
         Some(dir) => dir.clone(),
         None => std::env::current_dir().context("reading current directory")?,
     };
     let out = Output { json: cli.json };
+    // Resolve the default lane once. Authorization and execution must
+    // use the same target, including an explicit sync --main from a lane.
+    match &mut cli.command {
+        Command::Snapshot { lane }
+        | Command::Sync { lane, main: false }
+        | Command::Undo { lane, .. }
+            if lane.is_none() =>
+        {
+            *lane = current_lane(&cwd)
+        }
+        _ => {}
+    }
     if let Some(hold) = command_hold(&cwd, &cli.command)? {
         return hold.during(run_command(cwd, out, cli.command)).await;
     }
@@ -2701,6 +2713,9 @@ fn command_hold(
     use serde_json::{Value, json};
     let (tool, input) = match command {
         Command::Init { .. } => ("pons_init", Value::Null),
+        Command::Snapshot { lane } => ("pons_snapshot", json!({"lane":lane})),
+        Command::Sync { lane, .. } => ("pons_sync", json!({"lane":lane})),
+        Command::Undo { lane, .. } => ("pons_undo", json!({"lane":lane})),
         Command::DiskGuard(DiskGuardCommand::Clean) => ("pons_disk_guard_clean", Value::Null),
         Command::Lane(LaneCommand::Describe { name, .. }) => {
             ("pons_lane_describe", json!({"lane":name}))
@@ -2970,7 +2985,6 @@ async fn run_command(cwd: PathBuf, out: Output, command: Command) -> Result<()> 
             out.print(&report, || render_lane_cost(&report))
         }
         Command::Snapshot { lane } => {
-            let lane = lane.or_else(|| current_lane(&cwd));
             let outcome: SnapshotOutcome =
                 call(&cwd, Request::Snapshot { lane: lane.clone() }).await?;
             out.print(&outcome, || {
@@ -2985,12 +2999,7 @@ async fn run_command(cwd: PathBuf, out: Output, command: Command) -> Result<()> 
                 }
             })
         }
-        Command::Sync { lane, main } => {
-            let lane = if main {
-                None
-            } else {
-                lane.or_else(|| current_lane(&cwd))
-            };
+        Command::Sync { lane, .. } => {
             let outcome: SyncOutcome = call(&cwd, Request::Sync { lane }).await?;
             out.print(&outcome, || {
                 let tip = short(&outcome.trunk_commit_id);
@@ -4039,7 +4048,7 @@ async fn run_command(cwd: PathBuf, out: Output, command: Command) -> Result<()> 
             out.print(&list, || render_checkpoints(&list))
         }
         Command::Undo { lane, to } => {
-            let lane = resolve_lane(&cwd, lane)?;
+            let lane = lane.context("not inside a lane; pass a lane name (see `pons lanes`)")?;
             let undone: UndoOutcome = call(&cwd, Request::Undo { lane, to }).await?;
             out.print(&undone, || {
                 let mut text = format!(

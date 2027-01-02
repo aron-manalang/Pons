@@ -1418,9 +1418,11 @@ fn changes_lane_scope(input: &Value) -> bool {
     !input["set"].is_null() || input["clear"] == true || !input["exclusive"].is_null()
 }
 
-fn changes_handoff(tool: &str, input: &Value) -> bool {
-    tool == "pons_lane_describe"
-        || (tool == "pons_note" && (input["text"].is_string() || input["clear"] == true))
+fn assigned_lane_write(tool: &str, input: &Value) -> bool {
+    matches!(
+        tool,
+        "pons_lane_describe" | "pons_snapshot" | "pons_sync" | "pons_undo"
+    ) || (tool == "pons_note" && (input["text"].is_string() || input["clear"] == true))
 }
 
 /// Whether a lane agent's use of a lane tool changes a lane other than its
@@ -1430,7 +1432,7 @@ pub(super) fn another_lane(requester: &Requester, tool: &str, input: &Value) -> 
         return false;
     };
     let changes = match tool {
-        "pons_note" => changes_handoff(tool, input),
+        "pons_note" => assigned_lane_write(tool, input),
         "pons_lane_scope" => changes_lane_scope(input),
         _ => true,
     };
@@ -1762,7 +1764,7 @@ impl DispatchHold {
                     | "pons_push"
                     | "pons_trunk_revert"
             )
-            || changes_handoff(tool, input)
+            || assigned_lane_write(tool, input)
             || (tool == "pons_lane_scope" && changes_lane_scope(input))
             || (tool == "pons_lane_clean" && input["dry_run"] != true)
             || (tool == "pons_agent_queue" && input["resume"] == true)
@@ -1775,8 +1777,8 @@ impl DispatchHold {
         Ok(Self(Some((root.to_owned(), generation))))
     }
 
-    fn handoff(ctx: Option<&RunContext>, cwd: &Path, input: &Value) -> Result<Self, String> {
-        // A worker may leave a handoff for its assignment. Its launch repo
+    fn for_lane_write(ctx: Option<&RunContext>, cwd: &Path, input: &Value) -> Result<Self, String> {
+        // A worker may update only its assigned lane. Its launch repo
         // must come from the runner, never a caller-selected checkout.
         if std::env::var_os("PONS_CONVERSATION_WORKER").is_some()
             || ctx.is_some_and(RunContext::conversation_worker)
@@ -1810,8 +1812,8 @@ impl DispatchHold {
         if !Self::protected(tool, input) {
             return Ok(Self(None));
         }
-        if changes_handoff(tool, input) {
-            return Self::handoff(RunContext::from_env(cwd).as_ref(), cwd, input);
+        if assigned_lane_write(tool, input) {
+            return Self::for_lane_write(RunContext::from_env(cwd).as_ref(), cwd, input);
         }
         // Standalone MCP clients set an actor for lane provenance without
         // launching a chat or worker. These two lane tools remain available
@@ -1984,7 +1986,9 @@ pub async fn permission_prompt(
         return ask_question(ctx, input, tool_use_id).await;
     }
     let hold = match tool.strip_prefix("mcp__pons__") {
-        Some(name) if changes_handoff(name, input) => DispatchHold::handoff(Some(ctx), cwd, input),
+        Some(name) if assigned_lane_write(name, input) => {
+            DispatchHold::for_lane_write(Some(ctx), cwd, input)
+        }
         Some(name) if DispatchHold::protected(name, input) => DispatchHold::capture(ctx.root()),
         _ => Ok(DispatchHold(None)),
     };
@@ -2640,7 +2644,14 @@ mod tests {
         use crate::chat::{self, checkpoint};
         use crate::{GeneralProjectAccess, Request};
 
-        assert!(DispatchHold::protected("pons_lane_describe", &json!({})));
+        for tool in [
+            "pons_lane_describe",
+            "pons_snapshot",
+            "pons_sync",
+            "pons_undo",
+        ] {
+            assert!(DispatchHold::protected(tool, &json!({})));
+        }
         assert!(DispatchHold::protected(
             "pons_note",
             &json!({"text":"next"})
@@ -2677,6 +2688,14 @@ mod tests {
         checkpoint::release_hold(&root, None).unwrap();
         CALL_HOLD.sync_scope(pending, || {
             for request in [
+                Request::Snapshot { lane: None },
+                Request::Sync {
+                    lane: Some("x".into()),
+                },
+                Request::Undo {
+                    lane: "x".into(),
+                    to: None,
+                },
                 Request::LaneDescribe {
                     lane: "x".into(),
                     intent: "next".into(),
