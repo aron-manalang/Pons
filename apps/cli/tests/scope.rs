@@ -178,11 +178,16 @@ fn scopes_and_approvals_from_cli_and_mcp() {
             .unwrap()
     };
     assert!(worker(&["lane", "scope", "a"]).status.success());
+    assert!(worker(&["note", "a", "ready to review"]).status.success());
+    assert!(worker(&["note", "a", "--clear"]).status.success());
     for args in [
         &["lane", "scope", "a", "--shared"][..],
         &["lane", "scope", "a", "--clear"],
         &["lane", "scope", "a", "--set", "**"],
         &["lane", "new", "escape", "-i", "another lane"],
+        &["note", "other", "redirect"],
+        &["note", "other", "--clear"],
+        &["lane", "describe", "other", "-i", "redirect"],
     ] {
         let out = worker(args);
         assert!(!out.status.success());

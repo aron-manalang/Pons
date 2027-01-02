@@ -3183,6 +3183,8 @@ impl GeneralProjectAccess {
         if matches!(
             request,
             Request::LaneNew { .. }
+                | Request::LaneDescribe { .. }
+                | Request::Note { .. }
                 | Request::LaneScope { .. }
                 | Request::LaneClean { .. }
                 | Request::LaneRemove { .. }

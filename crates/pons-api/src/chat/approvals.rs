@@ -1418,19 +1418,19 @@ fn changes_lane_scope(input: &Value) -> bool {
     !input["set"].is_null() || input["clear"] == true || !input["exclusive"].is_null()
 }
 
+fn changes_handoff(tool: &str, input: &Value) -> bool {
+    tool == "pons_lane_describe"
+        || (tool == "pons_note" && (input["text"].is_string() || input["clear"] == true))
+}
+
 /// Whether a lane agent's use of a lane tool changes a lane other than its
 /// own. Reading another lane's note or scope doesn't.
 pub(super) fn another_lane(requester: &Requester, tool: &str, input: &Value) -> bool {
     let Requester::Agent { lane: own, .. } = requester else {
         return false;
     };
-    let given = |key: &str| {
-        input
-            .get(key)
-            .is_some_and(|v| !v.is_null() && v != &Value::Bool(false))
-    };
     let changes = match tool {
-        "pons_note" => given("text") || given("clear"),
+        "pons_note" => changes_handoff(tool, input),
         "pons_lane_scope" => changes_lane_scope(input),
         _ => true,
     };
@@ -1762,6 +1762,7 @@ impl DispatchHold {
                     | "pons_push"
                     | "pons_trunk_revert"
             )
+            || changes_handoff(tool, input)
             || (tool == "pons_lane_scope" && changes_lane_scope(input))
             || (tool == "pons_lane_clean" && input["dry_run"] != true)
             || (tool == "pons_agent_queue" && input["resume"] == true)
@@ -1772,6 +1773,29 @@ impl DispatchHold {
     fn capture(root: &Path) -> Result<Self, String> {
         let generation = protected_generation(root)?;
         Ok(Self(Some((root.to_owned(), generation))))
+    }
+
+    fn handoff(ctx: Option<&RunContext>, cwd: &Path, input: &Value) -> Result<Self, String> {
+        // A worker may leave a handoff for its assignment. Its launch repo
+        // must come from the runner, never a caller-selected checkout.
+        if std::env::var_os("PONS_CONVERSATION_WORKER").is_some()
+            || ctx.is_some_and(RunContext::conversation_worker)
+        {
+            let target = input["repo"].as_str().map(Path::new).unwrap_or(cwd);
+            if let Some(RunContext::Agent { root, lane }) = ctx
+                && std::env::var("PONS_AGENT_REPO").is_ok_and(|s| !s.trim().is_empty())
+                && input["lane"].as_str() == Some(lane.as_str())
+                && pons_engine::find_root(target).ok().as_ref() == Some(root)
+            {
+                return Ok(Self(None));
+            }
+            return Err("conversation workers can only update their assigned lane".into());
+        }
+        // Preserve standalone attribution and ordinary lane-agent policy.
+        match ctx {
+            Some(RunContext::Chat { root }) => Self::capture(root),
+            _ => Ok(Self(None)),
+        }
     }
 
     pub fn check(cwd: &Path, tool: &str, input: &Value) -> Result<Self, String> {
@@ -1785,6 +1809,9 @@ impl DispatchHold {
         }
         if !Self::protected(tool, input) {
             return Ok(Self(None));
+        }
+        if changes_handoff(tool, input) {
+            return Self::handoff(RunContext::from_env(cwd).as_ref(), cwd, input);
         }
         // Standalone MCP clients set an actor for lane provenance without
         // launching a chat or worker. These two lane tools remain available
@@ -1956,16 +1983,14 @@ pub async fn permission_prompt(
     if tool == QUESTION_TOOL {
         return ask_question(ctx, input, tool_use_id).await;
     }
-    let hold = if tool
-        .strip_prefix("mcp__pons__")
-        .is_some_and(|name| DispatchHold::protected(name, input))
-    {
-        match DispatchHold::capture(ctx.root()) {
-            Ok(guard) => guard,
-            Err(why) => return prompt_reply(false, input, &why),
-        }
-    } else {
-        DispatchHold(None)
+    let hold = match tool.strip_prefix("mcp__pons__") {
+        Some(name) if changes_handoff(name, input) => DispatchHold::handoff(Some(ctx), cwd, input),
+        Some(name) if DispatchHold::protected(name, input) => DispatchHold::capture(ctx.root()),
+        _ => Ok(DispatchHold(None)),
+    };
+    let hold = match hold {
+        Ok(guard) => guard,
+        Err(why) => return prompt_reply(false, input, &why),
     };
     match run_decision(ctx, cwd, tool, input).await {
         Decision::Allow => prompt_reply(true, input, ""),
@@ -2615,6 +2640,16 @@ mod tests {
         use crate::chat::{self, checkpoint};
         use crate::{GeneralProjectAccess, Request};
 
+        assert!(DispatchHold::protected("pons_lane_describe", &json!({})));
+        assert!(DispatchHold::protected(
+            "pons_note",
+            &json!({"text":"next"})
+        ));
+        assert!(DispatchHold::protected("pons_note", &json!({"clear":true})));
+        assert!(!DispatchHold::protected(
+            "pons_note",
+            &json!({"text":null,"clear":false})
+        ));
         assert!(DispatchHold::protected("pons_lane_new", &json!({})));
         for input in [
             json!({"exclusive": false}),
@@ -2642,6 +2677,16 @@ mod tests {
         checkpoint::release_hold(&root, None).unwrap();
         CALL_HOLD.sync_scope(pending, || {
             for request in [
+                Request::LaneDescribe {
+                    lane: "x".into(),
+                    intent: "next".into(),
+                },
+                Request::Note {
+                    lane: "x".into(),
+                    text: None,
+                    clear: true,
+                    actor: None,
+                },
                 Request::LaneScope {
                     lane: "x".into(),
                     set: None,

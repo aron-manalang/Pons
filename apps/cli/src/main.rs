@@ -2702,6 +2702,12 @@ fn command_hold(
     let (tool, input) = match command {
         Command::Init { .. } => ("pons_init", Value::Null),
         Command::DiskGuard(DiskGuardCommand::Clean) => ("pons_disk_guard_clean", Value::Null),
+        Command::Lane(LaneCommand::Describe { name, .. }) => {
+            ("pons_lane_describe", json!({"lane":name}))
+        }
+        Command::Note {
+            lane, text, clear, ..
+        } => ("pons_note", json!({"lane":lane,"text":text,"clear":clear})),
         Command::Lane(LaneCommand::New { .. }) => ("pons_lane_new", Value::Null),
         Command::Lane(LaneCommand::Scope {
             set,

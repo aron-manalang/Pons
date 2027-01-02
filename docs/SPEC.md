@@ -9115,6 +9115,11 @@ the glob list stays the same.
 Conversation workers cannot create lanes or change their scope. Standalone
 MCP clients can still attribute lane creation and scope edits to an actor.
 
+Changing a lane’s intent or setting or clearing its handoff note checks the
+launching chat’s hold before dispatch and after connection setup. Reading
+a note remains available to a held project chat. Conversation workers may
+update their assigned lane’s handoff only in the launching repository.
+
 Local project reads from General include chat, lane reviews, worker
 listings, worker logs, task trees and change sets. Task and set status
 reads check the turn before refreshing and again before returning a
