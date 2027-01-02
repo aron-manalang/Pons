@@ -1,6 +1,7 @@
 import { errorText, type PonsEvent } from "@pons/client";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { pollGate } from "./pollGate";
 import { useSession } from "./session";
 
 export interface Polled<T> {
@@ -29,22 +30,21 @@ export function usePoll<T>(
   loadRef.current = load;
   const matchRef = useRef(matches);
   matchRef.current = matches;
-  const seq = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const focused = useRef(false);
 
-  const reload = useCallback(async () => {
-    const mine = ++seq.current;
+  const [poll] = useState(() => pollGate(async current => {
     try {
       const next = await loadRef.current();
-      if (mine !== seq.current) return;
+      if (!current()) return;
       setData(next);
       setError(null);
     } catch (e) {
-      if (mine === seq.current) setError(errorText(e));
+      if (current()) setError(errorText(e));
     } finally {
-      if (mine === seq.current) setLoading(false);
+      if (current()) setLoading(false);
     }
-  }, []);
+  }));
 
   // A different host: start over.
   useEffect(() => {
@@ -56,32 +56,32 @@ export function usePoll<T>(
   useFocusEffect(
     useCallback(() => {
       focused.current = true;
-      void reload();
+      void poll.reload();
       const every = intervalMs > 0 ? (live && matchRef.current ? intervalMs * 4 : intervalMs) : 0;
-      const id = every > 0 ? setInterval(() => void reload(), every) : null;
+      const id = every > 0 ? setInterval(poll.tick, every) : null;
       return () => {
         focused.current = false;
-        seq.current++;
+        poll.invalidate();
+        if (timer.current) clearTimeout(timer.current);
         if (id) clearInterval(id);
       };
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [reload, intervalMs, live, client, ...deps]),
+    }, [poll, intervalMs, live, client, ...deps]),
   );
 
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | null = null;
     const off = subscribe((e) => {
       if (!focused.current || !matchRef.current?.(e)) return;
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => void reload(), 250);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(poll.event, 250);
     });
     return () => {
       off();
-      if (timer) clearTimeout(timer);
+      if (timer.current) clearTimeout(timer.current);
     };
-  }, [subscribe, reload]);
+  }, [subscribe, poll]);
 
-  return { data, error, loading, reload };
+  return { data, error, loading, reload: poll.reload };
 }
 
 /** Events about one repo (writes, snapshots, chat, notifications). */
