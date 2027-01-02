@@ -9131,7 +9131,11 @@ previously started work alone.
 Direct worker starts, queued starts, follow-up messages and queue resumes
 also check the launching conversation. Follow-ups and resumes recheck
 the hold generation inside their write locks. Held project chats can
-inspect a queue. Idle General runners cannot read queued prompts.
+inspect a queue. Idle General runners cannot read queued prompts, worker
+transcripts or worker status. A long poll must still belong to the same
+turn when it returns. Stop and unqueue check that turn again after
+acquiring the worker or queue lock. The owner can still cancel work and
+read history during a hold.
 
 Each task worker checks the original hold generation before creating
 its lane, after disk checks and any soft-cap delay. A queued task step

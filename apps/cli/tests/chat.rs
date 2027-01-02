@@ -3867,6 +3867,9 @@ fn general_inventory_reads_expire_with_the_turn() {
         env.ok(&args);
     }
     for (tool, args) in [
+        ("pons_agent_chat_log", json!({"lane": "absent"})),
+        ("pons_agent_stop", json!({"lane": "absent"})),
+        ("pons_agent_unqueue", json!({"lane": "absent", "id": "q1"})),
         ("pons_agent_log", json!({"lane": "absent"})),
         ("pons_task_status", json!({"task": "absent"})),
         ("pons_set_status", json!({"set": "absent"})),

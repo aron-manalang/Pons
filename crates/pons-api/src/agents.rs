@@ -1429,7 +1429,9 @@ pub struct AgentLog {
 
 /// Stop a running agent (and anything it started). Its lane and edits stay.
 pub fn agent_stop(repo: &Path, lane: &str) -> Result<AgentRun, String> {
+    let access = crate::GeneralProjectAccess::for_projects(None)?;
     let (_slot, current) = lock_current(&find(repo, lane)?)?;
+    access.verify()?;
     stop_run(with_live_state(current), process::terminate)
 }
 

@@ -1866,7 +1866,9 @@ pub async fn task_step(
             // Other agents wait in the lane (or its queue is paused): don't
             // leave the step queued behind them.
             if let Some(item) = item {
-                let _ = crate::agent_unqueue(&root, &lane, &item.id);
+                // Roll back only the item we just submitted, even if the
+                // launching turn ended while waiting for the queue lock.
+                let _ = crate::agent_queue::remove_queued(&root, &lane, &item.id, || Ok(()));
             }
             return Err(match paused {
                 Some(p) => format!(

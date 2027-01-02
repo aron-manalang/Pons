@@ -68,7 +68,7 @@ pub use new_repo::{clone_dir_name, repo_clone, repo_create};
 
 pub use agent_chat::{
     AGENT_CHAT_MAX_WAIT_MS, AgentChatArchived, AgentChatLog, AgentChatStatus, AgentSendOptions,
-    AgentSent, agent_chat_dir, agent_chat_drain, agent_chat_log, agent_chat_status, agent_send,
+    AgentSent, agent_chat_dir, agent_chat_drain, agent_send,
 };
 pub use agent_options::{
     AgentChoice, AgentOptions, AgentRequest, AgentSettings, LIMIT_BACKOFF_SECS, Load, Preset,
@@ -2466,7 +2466,7 @@ impl RepoListing {
 // Inventory tools read local files directly, outside Client dispatch.
 // Recheck even on errors: a failed scan can also reveal project paths.
 fn read_inventory<T>(scan: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    let access = GeneralProjectRead::for_projects(None)?;
+    let access = GeneralProjectAccess::for_projects(None)?;
     let result = scan();
     access.verify()?;
     result
@@ -2481,6 +2481,25 @@ pub fn agent_list(repo: Option<&Path>) -> Result<Vec<AgentRun>, String> {
 /// Read worker output only while the requesting turn remains current.
 pub fn agent_log(repo: &Path, lane: &str, max_bytes: usize) -> Result<AgentLog, String> {
     read_inventory(|| agents::agent_log(repo, lane, max_bytes))
+}
+
+/// Check both sides of a long poll so an old turn cannot collect new output.
+pub async fn agent_chat_log(
+    repo: &Path,
+    lane: &str,
+    since: Option<u64>,
+    limit: Option<usize>,
+    wait: Option<std::time::Duration>,
+) -> Result<AgentChatLog, String> {
+    read_project_data(
+        None,
+        agent_chat::agent_chat_log(repo, lane, since, limit, wait),
+    )
+    .await
+}
+
+pub async fn agent_chat_status(repo: &Path, lane: &str) -> Result<AgentChatStatus, String> {
+    read_project_data(None, agent_chat::agent_chat_status(repo, lane)).await
 }
 
 /// A queue view contains worker prompts. Resume is a separate, guarded
@@ -3146,7 +3165,7 @@ async fn read_project_data<T>(
     repo: Option<&Path>,
     read: impl Future<Output = Result<T, String>>,
 ) -> Result<T, String> {
-    let access = GeneralProjectRead::for_projects(repo)?;
+    let access = GeneralProjectAccess::for_projects(repo)?;
     let result = read.await;
     access.verify()?;
     result
@@ -3155,9 +3174,9 @@ async fn read_project_data<T>(
 // Only the launching process knows the runner identity. Check here for
 // both local transports, including direct Client callers. An idle legacy
 // workspace may still read its own history.
-struct GeneralProjectRead(Option<(String, u64)>);
+struct GeneralProjectAccess(Option<(String, u64)>);
 
-impl GeneralProjectRead {
+impl GeneralProjectAccess {
     fn begin(repo: &Path, request: &Request) -> Result<Self, String> {
         if !(request.is_chat() || matches!(request, Request::ChatBriefing)) || request.is_write() {
             return Ok(Self(None));
@@ -3172,7 +3191,7 @@ impl GeneralProjectRead {
             return Ok(Self(None));
         }
         let turn = chat::general::overview_turn()
-            .ok_or("Reading project data from General requires an active General turn.")?;
+            .ok_or("Project access from General requires an active General turn.")?;
         Ok(Self(Some(turn)))
     }
 
@@ -3180,7 +3199,7 @@ impl GeneralProjectRead {
         if let Some(turn) = self.0
             && chat::general::overview_turn() != Some(turn)
         {
-            return Err("The General turn changed during the project read.".into());
+            return Err("The General turn changed during project access.".into());
         }
         Ok(())
     }
@@ -3253,7 +3272,7 @@ impl Client {
     }
 
     pub async fn call(&mut self, repo: &Path, request: Request) -> Result<Value, String> {
-        let read = GeneralProjectRead::begin(repo, &request)?;
+        let read = GeneralProjectAccess::begin(repo, &request)?;
         let guarded_removal = matches!(request, Request::LaneRemoveFinished { .. });
         let (id, reply) = self.roundtrip(repo, request).await?;
         read.verify()?;
@@ -3343,7 +3362,7 @@ pub async fn run_local(repo: PathBuf, mut request: Request) -> Result<Value, Str
     } else {
         repo
     };
-    let read = GeneralProjectRead::begin(&repo, &request)?;
+    let read = GeneralProjectAccess::begin(&repo, &request)?;
     // No ponsd between: the client is this process.
     request.arrived_locally(Some(std::process::id()));
     let handle = std::thread::spawn(move || {

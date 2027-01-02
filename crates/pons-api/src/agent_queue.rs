@@ -561,6 +561,16 @@ pub async fn agent_queue(repo: &Path, lane: &str, resume: bool) -> Result<AgentQ
 
 /// `pons agent unqueue <lane> <id>`: remove a waiting agent (`q2` or `2`).
 pub fn agent_unqueue(repo: &Path, lane: &str, id: &str) -> Result<AgentQueue, String> {
+    let access = crate::GeneralProjectAccess::for_projects(None)?;
+    remove_queued(repo, lane, id, || access.verify())
+}
+
+pub(crate) fn remove_queued(
+    repo: &Path,
+    lane: &str,
+    id: &str,
+    authorize: impl FnOnce() -> Result<(), String>,
+) -> Result<AgentQueue, String> {
     let (_, root_s) = root_string(repo)?;
     let id = id.trim();
     let id = if id.starts_with('q') {
@@ -569,6 +579,7 @@ pub fn agent_unqueue(repo: &Path, lane: &str, id: &str) -> Result<AgentQueue, St
         format!("q{id}")
     };
     let removed = update(&root_s, lane, |f| {
+        authorize()?;
         let before = f.items.len();
         let removed = f
             .items
