@@ -308,7 +308,7 @@ pub struct ThreadArgs {
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     since: Option<u64>,
-    /// Previous status cursor for snapshot. For observe_reviewed use the checkpoint's observe_cursor to save evidence while keeping the hold. For release_reviewed use release_cursor. Never fall back to observe or release_hold after a failed review.
+    /// For send, optionally copy send_cursor from open to reject an intervening hold, even after release. Do not retry without it. For snapshot, use the previous status cursor. For observe_reviewed use the checkpoint's observe_cursor to save evidence while keeping the hold. For release_reviewed use release_cursor. Never fall back to observe or release_hold after a failed review.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     cursor: Option<String>,

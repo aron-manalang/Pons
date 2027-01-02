@@ -92,6 +92,8 @@ pub enum Operation {
     },
     Send {
         #[serde(skip_serializing_if = "Option::is_none")]
+        cursor: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
         selector: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none")]
         repo: Option<String>,
@@ -1108,6 +1110,7 @@ pub fn dispatch(
             );
         }
         Operation::Send {
+            cursor,
             selector,
             repo: chosen,
             message,
@@ -1147,6 +1150,13 @@ pub fn dispatch(
                 fingerprint(text)
             };
             let (id, _) = update(&root, |chat| {
+                // The catalog lock serializes owner holds and releases with
+                // this send. Check even a retry before waking the runner.
+                if let Some(expected) = &cursor
+                    && *expected != send_cursor(&root, &records[index].thread.thread_id)?
+                {
+                    return Err("The conversation hold changed. Review it before sending.".into());
+                }
                 if let Some((original, id)) = chat.state.thread_receipts.get(&key) {
                     if original != &digest
                         || chosen
@@ -1258,6 +1268,12 @@ pub fn dispatch(
             let mut result = json!({"thread":thread,"log":log});
             if record.legacy_root.is_none() {
                 result["thread"]["held"] = json!(checkpoint::held(&root).ok());
+                if !record.thread.archived
+                    && result["thread"]["held"] == false
+                    && let Ok(cursor) = send_cursor(&root, &record.thread.thread_id)
+                {
+                    result["send_cursor"] = json!(cursor);
+                }
             }
             // A tool can arrive after the provider echoed the batch but
             // before the reader saw it. There is no turn or preview yet.
@@ -1512,6 +1528,11 @@ fn remember_worker(state: &mut ChatState, run: &agents::AgentRun, identity: Stri
         },
     );
     receipts.truncate(17);
+}
+
+fn send_cursor(root: &Path, id: &str) -> Result<String, String> {
+    let generation = checkpoint::dispatch_generation(root)?;
+    Ok(fingerprint(&json!(["send-v1", id, generation]).to_string()))
 }
 
 fn owner_key(root: &Path, owner: &str) -> Result<String, String> {
@@ -2145,6 +2166,67 @@ mod tests {
     }
 
     #[test]
+    fn guarded_sends_require_the_current_conversation_and_hold_generation() {
+        let _guard = super::super::tests::general_lock();
+        super::super::tests::temp_home();
+        let create = || {
+            serve(Operation::Create {
+                request_id: new_session_id(),
+                repo: None,
+                message: None,
+            })
+            .unwrap()["thread_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let id = create();
+        let open = |id: &str| {
+            serve(Operation::Open {
+                thread_id: id.into(),
+                since: None,
+            })
+            .unwrap()
+        };
+        let cursor = |id: &str| open(id)["send_cursor"].as_str().unwrap().to_owned();
+        let request_id = new_session_id();
+        let send = |cursor| {
+            dispatch(
+                Operation::Send {
+                    cursor,
+                    selector: None,
+                    repo: None,
+                    thread_id: id.clone(),
+                    request_id: request_id.clone(),
+                    message: "Check status".into(),
+                },
+                Some(&|_| {}),
+                None,
+                &|_| true,
+            )
+        };
+        let old = cursor(&id);
+        assert!(send(Some(cursor(&create()))).is_err());
+        serve(Operation::Hold {
+            thread_id: id.clone(),
+        })
+        .unwrap();
+        assert!(open(&id).get("send_cursor").is_none());
+        assert!(send(Some(old.clone())).is_err());
+        serve(Operation::ReleaseHold {
+            thread_id: id.clone(),
+        })
+        .unwrap();
+        assert!(send(Some(old)).is_err());
+        assert!(open(&id)["log"]["entries"].as_array().unwrap().is_empty());
+        let fresh = cursor(&id);
+        let receipt = send(Some(fresh.clone())).unwrap();
+        assert_eq!(send(Some(fresh)).unwrap(), receipt);
+        assert_eq!(send(None).unwrap(), receipt);
+        assert_eq!(open(&id)["log"]["entries"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
     fn origin_survives_reopen_without_disclosing_a_channel_or_grant() {
         let _guard = super::super::tests::general_lock();
         super::super::tests::temp_home();
@@ -2234,6 +2316,7 @@ mod tests {
         assert!(serve(open.clone()).unwrap()["thread"]["repo"].is_null());
         assert!(read().last().unwrap().pending_send.is_none());
         let send = Operation::Send {
+            cursor: None,
             selector: None,
             repo: None,
             thread_id,
@@ -2425,6 +2508,7 @@ mod tests {
         .unwrap();
         let id = blank["thread_id"].as_str().unwrap().to_owned();
         let send = Operation::Send {
+            cursor: None,
             selector: None,
             repo: None,
             thread_id: id.clone(),
@@ -2477,6 +2561,7 @@ mod tests {
         let submit = |repo: Option<&str>, text: &str, allow: bool| {
             dispatch(
                 Operation::Send {
+                    cursor: None,
                     selector: None,
                     thread_id: thread_id.clone(),
                     request_id: request_id.clone(),

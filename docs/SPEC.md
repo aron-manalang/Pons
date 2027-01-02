@@ -3294,6 +3294,14 @@ read-only. A stale save never falls back to unconditional observation.
 The cursor grants no permission. A failed release requires fresh review
 and never falls back to an unconditional request or resumes work.
 
+For an active independent chat, open returns send_cursor when the host
+can verify that operations are allowed by the hold state. A client that
+needs this check passes the value as cursor on send. Pons checks the
+conversation and hold generation under the catalog and chat locks, even
+on retries. A hold followed by release invalidates the previous cursor.
+A guarded client must stop on a missing cursor or rejected send. The
+cursor grants no permissions and does not replace the request ID.
+
 The desktop Activity panel remembers visibility per chat and becomes a
 sheet below 850px. Events, reported workers, captured logs, checks and
 sources come only from the loaded conversation. Routine events move to
