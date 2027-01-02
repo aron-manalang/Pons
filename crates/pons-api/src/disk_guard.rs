@@ -1003,15 +1003,24 @@ fn guard_lock(wait: Duration) -> Option<std::fs::File> {
 /// runtime). Cleaning modes wait (up to two minutes) for another process's
 /// cleaning check, then only look if it's still going.
 fn run_here(mode: Mode) -> Result<DiskGuardReport, String> {
+    run_checked(mode, || Ok(()))
+}
+
+fn run_checked(
+    mode: Mode,
+    admit: impl FnOnce() -> Result<(), String>,
+) -> Result<DiskGuardReport, String> {
     let guard = Guard::here()?;
     let cleans = matches!(mode, Mode::Check { .. } | Mode::CleanNow);
-    if !cleans {
-        return Ok(guard.run(mode));
-    }
-    match guard_lock(Duration::from_secs(120)) {
-        Some(_held) => Ok(guard.run(mode)),
-        None => Ok(guard.run(Mode::Reclaimable)),
-    }
+    let lock = cleans
+        .then(|| guard_lock(Duration::from_secs(120)))
+        .flatten();
+    admit()?;
+    Ok(guard.run(if cleans && lock.is_none() {
+        Mode::Reclaimable
+    } else {
+        mode
+    }))
 }
 
 /// Run `work` on a thread of its own (cleanup has its own runtime, and the
@@ -1036,19 +1045,22 @@ async fn on_own_thread<T: Send + 'static>(
 /// stale (otherwise only on volumes below the warning line, and from what
 /// was remembered).
 pub async fn show(reclaimable: bool) -> Result<DiskGuardReport, String> {
-    on_own_thread(move || {
-        let guard = Guard::here()?;
-        let low = guard
-            .measure_all()
-            .volumes
-            .values()
-            .any(|(s, _)| guard.settings.level(s.total, s.free) >= Level::Warn);
-        Ok(guard.run(if reclaimable || low {
-            Mode::Reclaimable
-        } else {
-            Mode::Look
-        }))
-    })
+    crate::read_project_data(
+        None,
+        on_own_thread(move || {
+            let guard = Guard::here()?;
+            let low = guard
+                .measure_all()
+                .volumes
+                .values()
+                .any(|(s, _)| guard.settings.level(s.total, s.free) >= Level::Warn);
+            Ok(guard.run(if reclaimable || low {
+                Mode::Reclaimable
+            } else {
+                Mode::Look
+            }))
+        }),
+    )
     .await
 }
 
@@ -1061,7 +1073,23 @@ pub async fn check() -> Result<DiskGuardReport, String> {
 /// `pons disk-guard clean`: clean finished lanes on every volume below the
 /// warning line now, oldest first, until it's back above it.
 pub async fn clean_now() -> Result<DiskGuardReport, String> {
-    on_own_thread(|| run_here(Mode::CleanNow)).await
+    // The cleanup lock can outlive the initiating turn. Carry the original
+    // task-local hold onto the blocking thread and check it after waiting.
+    let access = crate::GeneralProjectAccess::for_projects(None)?;
+    let hold = crate::chat::approvals::DispatchHold::current();
+    on_own_thread(move || {
+        let result = run_checked(Mode::CleanNow, || {
+            access.verify()?;
+            if let Some(hold) = hold {
+                hold.recheck()?;
+            }
+            Ok(())
+        });
+        // Even an error can contain project paths.
+        access.verify()?;
+        result
+    })
+    .await
 }
 
 /// What `pons disk-guard set` changes.

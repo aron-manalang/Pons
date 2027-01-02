@@ -1730,6 +1730,7 @@ impl DispatchHold {
             || matches!(
                 tool,
                 "pons_init"
+                    | "pons_disk_guard_clean"
                     | "pons_repo_add"
                     | "pons_repo_remove"
                     | "pons_land"

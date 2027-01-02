@@ -3195,9 +3195,9 @@ impl GeneralProjectAccess {
         Ok(Self(Some(turn)))
     }
 
-    fn verify(self) -> Result<(), String> {
-        if let Some(turn) = self.0
-            && chat::general::overview_turn() != Some(turn)
+    fn verify(&self) -> Result<(), String> {
+        if let Some(turn) = &self.0
+            && chat::general::overview_turn().as_ref() != Some(turn)
         {
             return Err("The General turn changed during project access.".into());
         }

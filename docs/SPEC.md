@@ -9082,10 +9082,13 @@ workspace before dispatch and the same session and turn before returning
 results, including after peer reads. A watch alone grants no overview
 access to an idle runner. Historical transcripts remain readable.
 
-Repository, machine, asset and drift listings read local inventory outside
+Repository, machine, asset, drift and disk guard reports read local inventory outside
 daemon dispatch. CLI and MCP calls from the legacy General workspace
 require the same live turn before and after each scan, including errors.
-This does not change owner access or the background registry used by watches.
+Explicit disk cleanup rechecks the originating turn and hold generation
+after waiting for the machine cleanup lock. An expired turn cannot receive
+the cleanup report. Owner access, automatic disk checks and the background
+registry used by watches are unchanged.
 
 Local project reads from General include chat, lane reviews, worker
 listings, worker logs, task trees and change sets. Task and set status

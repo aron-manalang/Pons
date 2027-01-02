@@ -400,6 +400,34 @@ fn settings_are_the_owners_and_checked() {
     assert_eq!(report["starts_refused"], true);
 }
 
+#[test]
+fn idle_general_cannot_inspect_or_clean_registered_projects() {
+    let env = Env::new();
+    env.landed("done", 8);
+    env.disk(1000 * G, 37 * G);
+    std::fs::create_dir_all(env.home.join("general")).unwrap();
+    for action in ["show", "clean"] {
+        let out = env
+            .command(&["disk-guard", action])
+            .env(
+                "PONS_CHAT",
+                env.home.join("general").canonicalize().unwrap(),
+            )
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        assert!(
+            stderr(&out).contains("active General turn"),
+            "{}",
+            stderr(&out)
+        );
+        assert!(out.stdout.is_empty());
+        assert!(env.lane("done").join("target/debug/app").exists());
+    }
+    env.ok(&["disk-guard", "clean"]);
+    assert!(!env.lane("done").join("target/debug/app").exists());
+}
+
 /// `pons disk-guard clean` below the warning line: finished lanes go,
 /// oldest first, until it's back above; unlanded work stays.
 #[test]
