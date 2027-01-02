@@ -141,7 +141,11 @@ impl Receipt {
 
     pub(super) fn valid(&self, scope: &str) -> bool {
         self.conversation == scope
-            && (1..=2).contains(&self.approval_ids.len())
+            && match self.approval_ids.as_slice() {
+                [a] => *a > 0,
+                [a, b] => *a > 0 && *b > 0 && a != b,
+                _ => false,
+            }
             && [
                 &self.attempt,
                 &self.lane,
@@ -156,6 +160,16 @@ impl Receipt {
                 Outcome::RecordedLocally { commit_id, .. } => valid_hash(commit_id),
             }
     }
+}
+
+// One row per attempt, including when the owner reviewed two gates.
+// A checkpoint can span projects. Only the project summary pins the target.
+pub(super) fn valid_history(rows: &[Receipt], scope: &str) -> bool {
+    let mut attempts = std::collections::HashSet::new();
+    rows.len() <= KEEP
+        && rows
+            .iter()
+            .all(|r| r.valid(scope) && attempts.insert(&r.attempt))
 }
 
 /// Only the project owner's snapshot has access to this projection. Do not
@@ -174,12 +188,7 @@ pub(super) struct Summary<'a> {
 pub(super) fn summary(state: &ChatState) -> Result<Summary<'_>, String> {
     let scope = fingerprint(&state.repo);
     let rows = &state.landing_receipts;
-    let mut attempts = std::collections::HashSet::new();
-    if rows.len() > KEEP
-        || rows
-            .iter()
-            .any(|r| !r.valid(&scope) || r.target != scope || !attempts.insert(&r.attempt))
-    {
+    if !valid_history(rows, &scope) || rows.iter().any(|r| r.target != scope) {
         return Err("Cannot verify project landing evidence".into());
     }
     let latest = rows
@@ -282,6 +291,27 @@ mod tests {
         state.landing_receipts[0].target = fingerprint("origin");
         state.landing_receipts[0].conversation = fingerprint("different");
         assert!(summary(&state).is_err());
+    }
+
+    #[test]
+    fn checkpoint_requires_bounded_unique_attempts_and_distinct_gates() {
+        let scope = fingerprint("origin");
+        let mut rows: Vec<_> = (1..=KEEP as u64).map(receipt).collect();
+        rows[0].approval_ids.push(20);
+        assert!(valid_history(&rows, &scope));
+        rows.push(receipt(21));
+        assert!(!valid_history(&rows, &scope));
+        rows.pop();
+        for gates in [vec![0], vec![1, 1], vec![0, 1], vec![1, 0]] {
+            rows[0].approval_ids = gates;
+            assert!(!valid_history(&rows, &scope));
+        }
+        rows[0] = receipt(2);
+        rows[0].outcome = Outcome::RecordedLocally {
+            commit_id: "a".repeat(40),
+            verified_ms: 10,
+        };
+        assert!(!valid_history(&rows, &scope));
     }
 
     #[test]

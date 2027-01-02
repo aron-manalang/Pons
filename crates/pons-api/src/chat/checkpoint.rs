@@ -156,7 +156,7 @@ fn current(
         return Err("conversation ownership mismatch".into());
     }
     let scope = digest(&state.repo);
-    if state.landing_receipts.iter().any(|r| !r.valid(&scope)) {
+    if !super::landing::valid_history(&state.landing_receipts, &scope) {
         return Err("invalid landing evidence, preserve for recovery".into());
     }
     let pending = approvals::pending(&state);
@@ -239,10 +239,7 @@ fn previous(dir: &Path, current: &Snapshot) -> Result<Option<Snapshot>, String> 
             .pending_fingerprint
             .as_deref()
             .is_some_and(|s| s.len() != 64 || !revision(s))
-        || prior
-            .landing_receipts
-            .iter()
-            .any(|r| !r.valid(&current.scope))
+        || !super::landing::valid_history(&prior.landing_receipts, &current.scope)
         || prior
             .target
             .as_deref()

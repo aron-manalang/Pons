@@ -2635,6 +2635,10 @@ lanes in order. The same check applies to direct tested landings.
 The chat records a protected landing attempt atomically with the first
 claimed card. A second gate for the same plan adds its approval ID to that
 attempt. Checkpoints expose the latest 16 attempts and flag truncation.
+Validate both live and saved histories before refreshing a checkpoint.
+Preserve both files for recovery if either has more than 16 attempts,
+a repeated attempt or a missing, zero or repeated approval ID within
+an attempt. Project summaries apply the same checks.
 The target, lane, change, conversation and reviewed plan are fingerprints.
 A local landing is recorded only when the returned commit, change and
 lane match the local landing database. This is historical local evidence.
