@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 const KEEP: usize = 16;
+const FULL: &str = "Landing history is full of unverified attempts. Check their outcomes before starting another landing.";
 const UNKNOWN: &str = "Landing outcome uncertain. Check the recorded change before retrying.";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,22 +77,39 @@ impl Receipt {
     }
 
     pub(super) fn record(&self, state: &mut ChatState, prior: Option<&Self>) -> Result<(), String> {
-        if self.conversation != fingerprint(&state.repo) {
-            return Err(UNKNOWN.into());
-        }
+        let scope = fingerprint(&state.repo);
         let rows = &mut state.landing_receipts;
+        if !self.valid(&scope) || !valid_history(rows, &scope) {
+            return Err("Invalid landing evidence. Preserve the history for recovery.".into());
+        }
         if let Some(old) = prior {
+            if !old.unverified() || !self.continues(old) {
+                return Err(UNKNOWN.into());
+            }
             let row = rows.iter_mut().find(|r| *r == old).ok_or(UNKNOWN)?;
             *row = self.clone();
         } else {
             if rows.iter().any(|r| r.attempt == self.attempt) {
                 return Err(UNKNOWN.into());
             }
-            rows.insert(0, self.clone());
-            if rows.len() > KEEP {
+            if rows.len() == KEEP {
+                // A late confirmation still needs its exact row, even if
+                // the owner has never saved a checkpoint. Break timestamp
+                // ties by evicting the earliest claim (last in the list).
+                let (index, _) = rows
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter_map(|(i, row)| match &row.outcome {
+                        Outcome::RecordedLocally { verified_ms, .. } => Some((i, *verified_ms)),
+                        Outcome::Unverified => None,
+                    })
+                    .min_by_key(|(_, time)| *time)
+                    .ok_or(FULL)?;
+                rows.remove(index);
                 state.landing_history_truncated = true;
-                rows.truncate(KEEP);
             }
+            rows.insert(0, self.clone());
         }
         Ok(())
     }
@@ -256,13 +274,62 @@ mod tests {
         let mut wrong = second.clone();
         wrong.conversation = fingerprint("another");
         assert!(wrong.record(&mut state, Some(&second)).is_err());
-        for id in 3..=18 {
+        for id in 3..=17 {
             receipt(id).record(&mut state, None).unwrap();
         }
+        let full = state.landing_receipts.clone();
+        assert!(receipt(18).record(&mut state, None).is_err());
+        assert_eq!(state.landing_receipts, full);
+        assert!(!state.landing_history_truncated);
+        let mut confirmed = second.clone();
+        confirmed.outcome = Outcome::RecordedLocally {
+            commit_id: "a".repeat(40),
+            verified_ms: 10,
+        };
+        assert!(receipt(3).record(&mut state, Some(&second)).is_err());
+        confirmed.record(&mut state, Some(&second)).unwrap();
+        assert!(second.record(&mut state, Some(&confirmed)).is_err());
+        receipt(18).record(&mut state, None).unwrap();
         assert!(state.landing_history_truncated);
         assert_eq!(state.landing_receipts.len(), KEEP);
         assert_eq!(state.landing_receipts[0], receipt(18));
         assert!(second.record(&mut state, Some(&second)).is_err());
+    }
+
+    #[test]
+    fn rotation_preserves_pending_and_recent_confirmations_in_claim_order() {
+        let mut state = ChatState {
+            repo: "origin".into(),
+            ..Default::default()
+        };
+        for id in 1..=16 {
+            receipt(id).record(&mut state, None).unwrap();
+        }
+        for (id, verified_ms) in [(5, 7), (6, 7), (2, 10)] {
+            let pending = receipt(id);
+            let mut done = pending.clone();
+            done.outcome = Outcome::RecordedLocally {
+                commit_id: "a".repeat(40),
+                verified_ms,
+            };
+            done.record(&mut state, Some(&pending)).unwrap();
+        }
+        receipt(17).record(&mut state, None).unwrap();
+        let rows = &state.landing_receipts;
+        assert_eq!(rows.len(), KEEP);
+        assert_eq!(rows.last(), Some(&receipt(1)));
+        assert_eq!(
+            rows.iter().map(|r| r.approval_ids[0]).collect::<Vec<_>>(),
+            (1..=17).rev().filter(|id| *id != 5).collect::<Vec<_>>()
+        );
+        let mut gate = receipt(1);
+        gate.approval_ids.push(18);
+        gate.record(&mut state, Some(&receipt(1))).unwrap();
+        assert_eq!(state.landing_receipts.last(), Some(&gate));
+        state.landing_receipts.push(receipt(19));
+        let malformed = state.landing_receipts.clone();
+        assert!(receipt(20).record(&mut state, None).is_err());
+        assert_eq!(state.landing_receipts, malformed);
     }
 
     #[test]

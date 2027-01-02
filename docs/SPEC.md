@@ -2634,14 +2634,20 @@ lanes in order. The same check applies to direct tested landings.
 
 The chat records a protected landing attempt atomically with the first
 claimed card. A second gate for the same plan adds its approval ID to that
-attempt. Checkpoints expose the latest 16 attempts and flag truncation.
+attempt. Checkpoints expose up to 16 attempts in claim order and flag
+truncation. Keep unverified attempts even before the first checkpoint.
+When full, remove the oldest local confirmation, breaking ties by the
+earliest claim. If every slot is unverified, refuse a new protected claim
+without consuming the approval or changing the lane. Existing attempts
+can still record a second gate or confirmation. A confirmation makes
+room for a fresh claim. Never trim malformed history to make it fit.
 Validate both live and saved histories before refreshing a checkpoint.
 Preserve both files for recovery if either has more than 16 attempts,
 a repeated attempt or a missing, zero or repeated approval ID within
 an attempt. Project summaries apply the same checks.
 An unverified attempt in a saved checkpoint can gain a second approval
 and local confirmation while retaining its original plan, scope, claim
-time and approval order. If it disappears from the 16 latest attempts or
+time and approval order. If it disappears from the retained history or
 those facts change, report changed evidence and an unverified landing.
 An ordinary refresh leaves the earlier checkpoint intact. Restoring the
 matching evidence clears the discrepancy. To replace the checkpoint
