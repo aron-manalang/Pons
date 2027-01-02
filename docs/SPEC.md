@@ -2950,11 +2950,11 @@ reads and ordinary messages do not trigger worker queries. Changing chats
 or losing contact clears the read-only report and stops these refreshes.
 Withdrawn messages and tool details are omitted. Approvals and holds
 stay on the owning computer. The paired reply box keeps its draft and
-pauses sending when the hold is active or unknown. Each transcript read
-refreshes hold status, falling back to the catalog for older peers.
-The owner checks the hold again under lock before a new paired enqueue.
-A committed retry can still recover its receipt during a hold. Ordinary
-local chat remains available.
+pauses sending when the hold is active or unknown. Paired desktop replies
+require the send cursor from the opened chat. Older peers remain readable.
+The host checks the hold generation under lock even on a retry. After an
+unconfirmed send the desktop refreshes the chat and retains the draft
+and request ID for an explicit retry. Ordinary local chat remains available.
 
 A follow-up carries the thread ID, registered path, checkout selector,
 message and retry key to the selected computer. Before enqueueing, the

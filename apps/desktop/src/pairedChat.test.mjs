@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { peerWorkers, peerWindow, peerCatalog, peerRows, peerMessages, projectLabel, replyOnPeer, startPairedChat } from "./pairedChat.ts";
 
 const path = "/Atlas";
-const row = { repo: path, thread_id: crypto.randomUUID(), archived: false, held: false, title: "Test" };
+const row = { sendCursor: "a".repeat(64), repo: path, thread_id: crypto.randomUUID(), archived: false, held: false, title: "Test" };
 const report = { paths: [path], selector: "v1.name." + "1".repeat(64), unavailable: 0 };
 const peer = { source: "source", machine: "mini", path, report };
 
@@ -67,7 +67,7 @@ test("a paired reply binds the checked path, host and thread across retries", as
   assert.equal(await reply(row,{...peer,source:"another"}),17);
   assert.deepEqual(attempts[0],attempts[3]);
   assert.equal(new Set(attempts.map(op=>op.request_id)).size,3);
-  assert.deepEqual(attempts[0], {op:"send",thread_id:row.thread_id,repo:path,selector:report.selector,
+  assert.deepEqual(attempts[0], {op:"send",cursor:row.sendCursor,thread_id:row.thread_id,repo:path,selector:report.selector,
     message:"Continue",request_id:attempts[0].request_id});
   await assert.rejects(reply({...row, archived:true}));
   await assert.rejects(reply({...row, repo:"/another"}));
@@ -284,4 +284,31 @@ test("paired chat hints match host numbering without listing other projects", ()
   ]);
   assert.equal(peerRows([b], path)[0].displayTitle, "Test");
   assert.throws(() => peerRows([c, c], path));
+});
+
+test("only a verified open supplies the paired reply guard", async () => {
+  const feed = peerWindow("mini", path, row.thread_id);
+  const read = (send_cursor, thread = row) => feed.append({send_cursor, thread, log:{entries:[],status:{last_seq:0}}});
+  read(row.sendCursor);
+  assert.equal(feed.sendCursor(),row.sendCursor);
+  for (const invalid of [null, undefined, "x".repeat(64), 1]) {
+    read(invalid);
+    assert.equal(feed.sendCursor(),undefined);
+    await assert.rejects(replyOnPeer(peer,{...row,sendCursor:invalid},"Hello",assert.fail,assert.fail,()=>true), /Unexpected conversation/);
+  }
+  read(row.sendCursor,{...row,held:true});
+  assert.equal(feed.sendCursor(),undefined);
+  const fresh = "b".repeat(64);
+  read(fresh);
+  assert.equal(feed.sendCursor(),fresh);
+  const attempts = [];
+  const send = sendCursor => replyOnPeer(peer,{...row,sendCursor},"Retry after hold",async()=>report,async op=>{
+    attempts.push(op);
+    if (op.cursor !== fresh) throw Error("changed");
+    return {message_id:42,thread_id:row.thread_id,request_id:op.request_id};
+  },()=>true);
+  await assert.rejects(send(row.sendCursor), /changed/);
+  assert.equal(await send(fresh),42);
+  assert.deepEqual(attempts.map(op=>op.cursor),[row.sendCursor,fresh]);
+  assert.equal(attempts[0].request_id,attempts[1].request_id);
 });

@@ -11,7 +11,7 @@ export type PeerOperation =
   | { op: "list" }
   | { op: "snapshot"; thread_id: string }
   | { op: "open"; thread_id: string; since?: number }
-  | { op: "send"; thread_id: string; repo: string; selector: string; message: string; request_id: string }
+  | { op: "send"; cursor: string; thread_id: string; repo: string; selector: string; message: string; request_id: string }
   | { op: "create"; repo: string; message: string; request_id: string };
 
 export interface Destination {
@@ -33,7 +33,11 @@ export function peerCatalog(value: unknown, path: string): Conversation[] {
   return rows.sort((a, b) => b.created_ms - a.created_ms);
 }
 
-export type PeerRow = Conversation & { displayTitle: string };
+export type PeerRow = Conversation & { displayTitle: string; sendCursor?: string };
+
+function validCursor(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+}
 
 export function peerRows(value: unknown, path: string): PeerRow[] {
   const rows = peerCatalog(value, path);
@@ -116,12 +120,15 @@ export function peerWindow(machine: string, path: string, id: string) {
   const workerRead = workerReadWindow();
   let waiting = false;
   let hasCards = false;
+  let sendCursor: string | undefined;
   let resultSeq = 0;
   let hinted = 0;
   let visible: ReturnType<typeof peerMessages> = [];
   return {
     matches: (host: string, repo: string, thread: string) => host === machine && repo === path && thread === id,
     cursor: () => cursor,
+    // Idle catalog polls can skip the transcript, but cannot issue a guard.
+    sendCursor: () => sendCursor,
     // A hint schedules a normal read. It never advances the trusted cursor.
     wake({machine: host, event}: MachineEvent) {
       const seq = event?.seq;
@@ -137,7 +144,7 @@ export function peerWindow(machine: string, path: string, id: string) {
     operation: () => ({ op: "open" as const, thread_id: id, ...(cursor !== undefined && { since: cursor }) }),
     append(value: unknown) {
       const incoming = peerMessages(value, path, id);
-      const {log, thread} = value as {log: ChatLog; thread: Conversation};
+      const {log, thread, send_cursor} = value as {log: ChatLog; thread: Conversation; send_cursor?: unknown};
       const tail = log.status.last_seq;
       let last = cursor;
       if (!Number.isSafeInteger(tail) || tail < 0 || tail < (last ?? 0)) {
@@ -166,6 +173,7 @@ export function peerWindow(machine: string, path: string, id: string) {
       // display again would lose the last raw sequence and timestamp.
       const cards = thread.archived || thread.held !== false ? [] : peerDecisions(log.status.decisions ?? [], id);
       hasCards = cards.length > 0;
+      sendCursor = thread.archived === false && thread.held === false && validCursor(send_cursor) ? send_cursor : undefined;
       return { cards, resultSeq, messages: groupWorkerReturns(visible), archived: thread.archived, held: thread.held,
         running: log.status.running || log.status.queued > 0 || cursor < tail,
         blocked: !!log.status.approvals?.length || !!log.status.decisions?.some(d => !d || d.state === "open") };
@@ -201,17 +209,18 @@ export async function startPairedChat(
 }
 
 export async function replyOnPeer(
-  target: Destination, row: Conversation, text: string,
+  target: Destination, row: Conversation & { sendCursor?: string }, text: string,
   probe: (selector: string) => Promise<unknown>,
   send: (op: Extract<PeerOperation, {op: "send"}>) => Promise<unknown>,
   active: () => boolean,
 ) {
   const message = text.trim();
-  if (!message || !target.machine || !belongs(row, target.path) || row.archived !== false || row.held !== false || row.blocked) {
+  const cursor = row.sendCursor;
+  if (!validCursor(cursor) || !message || !target.machine || !belongs(row, target.path) || row.archived !== false || row.held !== false || row.blocked) {
     throw new Error("Unexpected conversation");
   }
   return deliver(target, message, row.thread_id, probe, active, async request_id => {
-    const receipt = await send({op: "send", thread_id: row.thread_id, repo: target.path,
+    const receipt = await send({op: "send", cursor, thread_id: row.thread_id, repo: target.path,
       selector: target.report.selector, message, request_id}) as {message_id: number; thread_id?: string; request_id?: string};
     // Older paired daemons return only the message sequence.
     if (receipt && typeof receipt === "object" && ("thread_id" in receipt || "request_id" in receipt) &&

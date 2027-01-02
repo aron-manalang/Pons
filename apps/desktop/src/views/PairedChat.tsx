@@ -4,7 +4,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { activityRoute } from "../checkoutCompare";
 import { api, onEvent, type MachineEvent } from "../api";
 import { peerWorkers, peerRows, type PeerRow, peerWindow, peerMessages, projectLabel, replyOnPeer, startPairedChat, type Destination, type PeerDecision } from "../pairedChat";
-import type { Conversation } from "../threadRules";
 
 export function PairedChat({ target, name, project, close, online }: {
   online: boolean;
@@ -18,6 +17,7 @@ export function PairedChat({ target, name, project, close, online }: {
   const [error, fail] = useState("");
   const [rows, list] = useState<PeerRow[]>();
   const [revision, refresh] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [selected, select] = useState<string>();
   const [messages, show] = useState<ReturnType<typeof peerMessages>>();
   const [cards, setCards] = useState<PeerDecision[]>([]);
@@ -45,6 +45,9 @@ export function PairedChat({ target, name, project, close, online }: {
     let notified = false;
     let catalog: PeerRow[] = [];
     let nextCatalog = 0;
+    // Reopen after a send attempt or reconnect, even if no entries changed.
+    let refreshGuard = true;
+    let paused = false;
     if (!selected) feed.current = undefined;
     else if (!feed.current?.matches(machine, path, selected)) feed.current = peerWindow(machine, path, selected);
     const windowForChat = feed.current;
@@ -71,7 +74,8 @@ export function PairedChat({ target, name, project, close, online }: {
           const row = catalog.find(r => r.thread_id === selected);
           if (!row) throw new Error("Missing conversation");
           // An idle catalog with the same last sequence needs no transcript read.
-          const unchanged = checkCatalog && !windowForChat.needsStatus(row) && !windowForChat.waiting() && !row.running && row.last_seq !== undefined &&
+          const unchanged = !refreshGuard && !(paused && row.held === false && !row.archived) &&
+            checkCatalog && !windowForChat.needsStatus(row) && !windowForChat.waiting() && !row.running && row.last_seq !== undefined &&
             row.last_seq === windowForChat.cursor();
           let current = row;
           if (!unchanged) {
@@ -85,7 +89,10 @@ export function PairedChat({ target, name, project, close, online }: {
               // Older peers only report holds in the catalog. Null means unknown.
               held:next.held === undefined ? row.held : next.held, blocked:row.blocked || next.blocked};
           }
-          update(current);
+          paused = current.held !== false || current.archived;
+          refreshGuard = false;
+          setRefreshing(false);
+          update({...current, sendCursor: paused ? undefined : windowForChat.sendCursor()});
           const fast = (current.running || windowForChat.waiting()) && !current.blocked;
           if (!fast) nextCatalog = 0;
           // An event during the request needs at most one follow-up, and
@@ -97,6 +104,7 @@ export function PairedChat({ target, name, project, close, online }: {
       } catch {
         if (cancelled) return;
         nextCatalog = 0;
+        refreshGuard = true;
         recheck.current = true;
         markStale(true);
         timer = window.setTimeout(read, 2500);
@@ -183,7 +191,9 @@ export function PairedChat({ target, name, project, close, online }: {
       })}
       {!unavailable && <div role="status" className="muted">{current?.blocked ? "Waiting for input" : current?.running ? "Working…" : "Recent messages"}</div>}
       {current &&
-        <FollowUp paused={unavailable || current.archived || current.held !== false || !!current.blocked} key={current.thread_id} target={target} row={current} name={name} sent={() => refresh(n => n + 1)} />}
+        <FollowUp paused={unavailable || refreshing || !current.sendCursor || current.archived || current.held !== false || !!current.blocked} key={current.thread_id} target={target} row={current} name={name} reload={() => { setRefreshing(true); refresh(n => n + 1); }} />}
+      {current && !unavailable && !current.archived && current.held === false && !current.sendCursor &&
+        <div role="status">This computer couldn’t verify that replies are allowed. Open the chat on {name} to reply.</div>}
       {current && typeof current.held !== "boolean" && <div role="status">Could not verify holds on {name}. Sending is paused.</div>}
       {(current?.held === true || current?.blocked) && <div className="muted">Review holds and requests on {name}.</div>}
     </> : <>
@@ -254,9 +264,9 @@ function PeerWorkers({ machine, path, thread, resultSeq, paused }: {
   </section>;
 }
 
-function FollowUp({target, row, name, sent, paused}: {
+function FollowUp({target, row, name, reload, paused}: {
   paused: boolean;
-  target: Destination; row: Conversation; name: string; sent: () => void;
+  target: Destination; row: PeerRow; name: string; reload: () => void;
 }) {
   const [draft, edit] = useState("");
   const [busy, wait] = useState(false);
@@ -276,9 +286,9 @@ function FollowUp({target, row, name, sent, paused}: {
       const id = await replyOnPeer(target, row, draft,
         selector => api.peerCheckoutProbe(target.machine, selector),
         op => api.pairedChat(target.machine, op), () => live.current && allowed.current);
-      if (id && live.current) { edit(""); sent(); }
+      if (id && live.current) { edit(""); reload(); }
     } catch {
-      if (live.current) fail(true);
+      if (live.current) { fail(true); reload(); }
     } finally {
       if (live.current) wait(false);
     }
