@@ -3269,6 +3269,9 @@ After checkout probes, a save or release takes a shared chat lock from
 the canonical state read through publication. A concurrent writer makes
 the request fail immediately without changing evidence or clearing a hold.
 Reading a checkpoint and placing a hold remain available during a write.
+Chat updates and checkpoint operations explicitly unlock their files on
+success and error so a child process that inherited a descriptor cannot
+extend the lock past the operation.
 For held threads with changed evidence, the desktop can explicitly save
 a checkpoint using observe_reviewed in CLI and MCP. Its observe_cursor
 binds the current facts, hold generation, previous checkpoint and presence

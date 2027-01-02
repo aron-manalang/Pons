@@ -1020,6 +1020,27 @@ enum ChatLock {
     Try,
 }
 
+// On Unix a child between fork and exec can keep a duplicate descriptor.
+// Closing our file alone would then leave the lock held past publication.
+struct HeldLock(File);
+
+impl Drop for HeldLock {
+    fn drop(&mut self) {
+        // Closing the file remains the fallback on an unlock error.
+        let _ = self.0.unlock();
+    }
+}
+
+impl ChatLock {
+    fn acquire(self, file: File) -> Result<HeldLock, String> {
+        match self {
+            Self::Wait => file.lock().map_err(|e| format!("locking chat: {e}"))?,
+            Self::Try => file.try_lock().map_err(|e| format!("locking chat: {e}"))?,
+        }
+        Ok(HeldLock(file))
+    }
+}
+
 fn update_with_lock<T>(
     root: &Path,
     mode: ChatLock,
@@ -1034,10 +1055,7 @@ fn update_with_lock<T>(
         .write(true)
         .open(dir.join("lock"))
         .map_err(|e| format!("opening chat lock: {e}"))?;
-    match mode {
-        ChatLock::Wait => lock.lock().map_err(|e| format!("locking chat: {e}"))?,
-        ChatLock::Try => lock.try_lock().map_err(|e| format!("locking chat: {e}"))?,
-    }
+    let lock = mode.acquire(lock)?;
     let mut state = read_state(&dir, root);
     recover_unflushed(&dir, &mut state)?;
     let prior_seq = state.last_seq;

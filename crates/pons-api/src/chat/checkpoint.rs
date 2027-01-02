@@ -322,7 +322,7 @@ pub(super) fn project(
         let lock = pons_platform::private::append(&dir.join("checkpoint.lock"))
             .map_err(|_| "cannot open checkpoint lock")?;
         lock.lock().map_err(|_| "cannot lock checkpoint")?;
-        Some(lock)
+        Some(super::HeldLock(lock))
     };
     if matches!(action, Action::Hold) {
         pons_platform::private::append(&dir.join(HOLD))
@@ -368,7 +368,7 @@ pub(super) fn project(
                 .map_err(|_| "chat lock unavailable")?;
             lock.try_lock_shared()
                 .map_err(|_| "chat is updating: refresh the checkpoint")?;
-            Some(lock)
+            Some(super::HeldLock(lock))
         }
     };
     let (session, mut now) = current(root, repo, source_revision, ci)?;
@@ -613,7 +613,10 @@ mod tests {
             .write(true)
             .open(dir.join("lock"))
             .unwrap();
-        writer.lock().unwrap();
+        // Model a descriptor inherited across fork but not yet closed by exec.
+        #[cfg(unix)]
+        let _duplicate = writer.try_clone().unwrap();
+        let writer = chat::ChatLock::Wait.acquire(writer).unwrap();
         // An owner can always stop new operations and inspect the hold.
         hold(&root, None).unwrap();
         let review = read(&root, None).unwrap();
@@ -651,7 +654,10 @@ mod tests {
             .write(true)
             .open(dir.join("lock"))
             .unwrap();
-        writer.lock().unwrap();
+        // Model a descriptor inherited across fork but not yet closed by exec.
+        #[cfg(unix)]
+        let _duplicate = writer.try_clone().unwrap();
+        let writer = chat::ChatLock::Wait.acquire(writer).unwrap();
         assert!(save().is_err());
         assert!(observe(&root, None).is_err());
         assert_eq!(fs::read(dir.join(PENDING)).unwrap(), b"partial");
