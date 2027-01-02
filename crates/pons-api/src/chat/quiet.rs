@@ -412,17 +412,66 @@ fn driver() {
         body: String::new(),
         ..worker.clone()
     };
-    let sent = events::deliver(
-        root,
-        &[worker.clone(), worker.clone(), failed.clone(), approval],
-        &[],
+    // Reopen after a noisy status poll. Only verified transitions belong
+    // in activity. Neither their first delivery nor replay needs a runner.
+    std::fs::create_dir_all(root.join(".pons")).unwrap();
+    std::fs::write(root.join(".pons/config.toml"), "").unwrap();
+    let tasks = pons_core::registry::pons_home().join("tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    let project = pons_platform::paths::canonicalize(root).unwrap();
+    let key = crate::agents::key(&project.to_string_lossy(), "tasks");
+    let rows = ["t1", "t2"].map(|id| {
+        json!({
+            "id":id, "goal":"Run diagnostics", "layer":1, "kind":"root", "lane":"build",
+            "max_attempts":2, "status":"running", "step":"tester", "created_by":"human:owner",
+            "created_at":42, "updated_at":100
+        })
+    });
+    std::fs::write(
+        tasks.join(format!("{key}.json")),
+        json!({"tasks":rows}).to_string(),
     )
-    .unwrap()
     .unwrap();
+    let progress = |id: &str| Notification {
+        kind: NotifyKind::TaskStatus,
+        completion_id: None,
+        title: format!("Task {id} tester running"),
+        body: "Run diagnostics".into(),
+        ..worker.clone()
+    };
+    let burst = vec![progress("t1"); 128];
+    let before = reopened.entries.len();
+    for _ in 0..2 {
+        assert!(events::deliver(root, &burst, &[]).unwrap().is_none());
+        let quiet = open(root, None).unwrap();
+        assert!(quiet.status.queue.is_empty());
+        assert_eq!(quiet.entries.len(), before + 1);
+        assert!(
+            matches!(&quiet.entries[before].entry, ChatEntryKind::Event { source, text }
+            if source == "task_progress" && text == "Task t1 tester running")
+        );
+    }
+
+    // A fresh transition alongside a failure and approval stays out of
+    // the provider prompt, even when interleaved with duplicate results.
+    let second = progress("t2");
+    let mixed = [
+        worker.clone(),
+        second.clone(),
+        worker.clone(),
+        progress("t1"),
+        failed.clone(),
+        approval,
+        second.clone(),
+    ];
+    let sent = events::deliver(root, &mixed, &[]).unwrap().unwrap();
     drain(root, &|_| {}).unwrap();
     let log = open(root, None).unwrap();
     assert!(log.status.queue.is_empty());
     let rows = serde_json::to_value(&log.entries).unwrap();
+    assert_eq!(log.entries.len(), before + 6);
+    assert_eq!(rows[before + 1]["source"], "task_progress");
+    assert_eq!(rows[before + 1]["text"], "Task t2 tester running");
     let batch: Vec<_> = rows
         .as_array()
         .unwrap()
@@ -431,6 +480,15 @@ fn driver() {
         .collect();
     assert_eq!(batch.len(), 4, "{batch:?}");
     assert_eq!(batch[0]["source"], "agent_finished,approval_needed");
+    let message = batch[0]["text"].as_str().unwrap();
+    assert!(!message.contains("tester running"));
+    for fact in [
+        "Agent finished in build",
+        "Fixer failed in web",
+        "Approval needed for signing",
+    ] {
+        assert_eq!(message.matches(fact).count(), 1, "{message}");
+    }
     assert_eq!(batch[1]["messages"], json!([sent.id]));
     assert_eq!(
         batch[2]["text"],
@@ -438,7 +496,7 @@ fn driver() {
     );
     assert_eq!(batch[3]["exit_code"], 0);
     assert!(
-        events::deliver(root, &[worker, failed], &[])
+        events::deliver(root, &[worker, second, failed], &[])
             .unwrap()
             .is_none()
     );
